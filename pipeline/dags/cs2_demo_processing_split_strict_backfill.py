@@ -895,6 +895,12 @@ def build_split_control_parquet_payload(
                 "error_message": None,
             }
         )
+        part_selection = (normalized.get("normalization_stats") or {}).get("part_selection") or {}
+        for skipped_part in part_selection.get("skipped_parts") or []:
+            payload["warnings"].append(
+                f"split part {skipped_part.get('part')} skipped ({skipped_part.get('reason')}): "
+                f"{skipped_part.get('covered_by')} covers the whole map"
+            )
     except Exception as exc:
         local_parquet_path = str(parse_meta.get("local_parquet_path") or parse_meta.get("run_dir") or "")
         error_message = (
