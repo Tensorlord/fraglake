@@ -1,0 +1,151 @@
+{
+  "manifest_version": "1.1.0",
+  "fixture_root_policy": {
+    "repo_fixture_root": "cmd/bronze_parser/testdata/bronze/fixtures",
+    "storage_strategy": "Fixtures are stored outside git in the shared CS demo artifact store; this repo path is a local hydration target only.",
+    "source_of_truth_uri": "s3://example-smoke-corpus/v1/"
+  },
+  "quality_criteria": {
+    "readable": true,
+    "deterministic_invariants": true,
+    "representative_mr12": true,
+    "representative_overtime": true,
+    "representative_grenades": true,
+    "representative_bomb_states": true,
+    "allows_truncated_fixture": true
+  },
+  "fixtures": [
+    {
+      "id": "mr12_baseline",
+      "relative_path": "mr12_baseline.dem",
+      "scenarios": [
+        "mr12"
+      ],
+      "source_owner": "data-platform@cs-esports",
+      "source_uri": "https://example.com/matches/1001/team-alpha-vs-team-bravo-example-open",
+      "storage_object": "v1/mr12_baseline.dem",
+      "sha256": "7b156dfa3f53841dfa54162a51504f0ad8abe1c7018a020ba19330f7fe54ad60",
+      "size_bytes": 484064856,
+      "provenance": {
+        "provider": "example",
+        "download_url": "https://example.com/download/demo/1001",
+        "event": "Example Open",
+        "match": "Team Alpha vs Team Bravo",
+        "map": "Mirage",
+        "score": "Team Alpha 11 - 13 Team Bravo",
+        "local_seed_path": "cmd/sandbox_parser/team-alpha-vs-team-bravo-m1-mirage.dem",
+        "local_seed_status": "accepted for required MR12 coverage",
+        "parser_evidence": {
+          "round_events": 22,
+          "game_flow_events": 5,
+          "side_switch_events": 1,
+          "grenade_events": 483,
+          "bomb_abort_events": 1
+        }
+      },
+      "smoke_assertions": {
+        "min_round_events": 22,
+        "require_side_switch": false,
+        "require_bomb_abort_or_defuse_abort": false,
+        "require_grenade_events": false,
+        "allow_truncated_output": false,
+        "required_non_zero_streams": [
+          "round_events.json",
+          "damage_events.json",
+          "kill_events.json",
+          "economy_events.json",
+          "weapon_fire_events.json"
+        ]
+      }
+    },
+    {
+      "id": "overtime_sideswitch",
+      "relative_path": "overtime_sideswitch.dem",
+      "scenarios": [
+        "overtime_sideswitch",
+        "heavy_grenade",
+        "bomb_abort_retry"
+      ],
+      "source_owner": "data-platform@cs-esports",
+      "source_uri": "https://example.com/matches/1002/team-charlie-vs-team-delta-example-league",
+      "storage_object": "v1/overtime_sideswitch.dem",
+      "sha256": "e21dd6533e683cbb9289a70701dfb9db5d109ee0d835d7ce724aaeae87efe617",
+      "size_bytes": 1062742029,
+      "provenance": {
+        "provider": "example",
+        "download_url": "https://example.com/download/demo/1002",
+        "event": "Example League",
+        "match": "Team Charlie vs Team Delta",
+        "map": "Mirage",
+        "score": "Team Charlie 22 - 20 Team Delta",
+        "parser_evidence": {
+          "round_events": 42,
+          "game_flow_events": 20,
+          "side_switch_events": 4,
+          "grenade_events": 1048,
+          "bomb_abort_events": 5
+        }
+      },
+      "smoke_assertions": {
+        "min_round_events": 42,
+        "require_side_switch": true,
+        "require_bomb_abort_or_defuse_abort": true,
+        "require_grenade_events": true,
+        "allow_truncated_output": false,
+        "required_non_zero_streams": [
+          "round_events.json",
+          "grenade_events.json",
+          "bomb_events.json",
+          "damage_events.json",
+          "kill_events.json",
+          "economy_events.json",
+          "weapon_fire_events.json"
+        ]
+      }
+    },
+    {
+      "id": "truncated_eof",
+      "relative_path": "truncated_eof.dem",
+      "scenarios": [
+        "truncated_eof"
+      ],
+      "source_owner": "data-platform@cs-esports",
+      "source_uri": "https://example.com/matches/1001/team-alpha-vs-team-bravo-example-open",
+      "storage_object": "v1/truncated_eof.dem",
+      "sha256": "75317a16d5caa5fc718a43e80ee8864c6178ffa2fc4b92f5865dd6f78b3e2eae",
+      "size_bytes": 104857600,
+      "provenance": {
+        "provider": "example",
+        "download_url": "https://example.com/download/demo/1001",
+        "event": "Example Open",
+        "match": "Team Alpha vs Team Bravo",
+        "map": "Mirage",
+        "score": "Team Alpha 11 - 13 Team Bravo",
+        "derived_from_storage_object": "v1/mr12_baseline.dem",
+        "derivation": "first 104857600 bytes of accepted local seed to exercise unexpected EOF partial-output behavior",
+        "parser_evidence": {
+          "round_events": 6,
+          "game_flow_events": 1,
+          "side_switch_events": 0,
+          "grenade_events": 104,
+          "bomb_abort_events": 0,
+          "parse_warning": "unexpected EOF: demo stream ended unexpectedly (ErrUnexpectedEndOfDemo)"
+        }
+      },
+      "smoke_assertions": {
+        "min_round_events": 6,
+        "require_side_switch": false,
+        "require_bomb_abort_or_defuse_abort": false,
+        "require_grenade_events": false,
+        "allow_truncated_output": true,
+        "required_non_zero_streams": [
+          "round_events.json",
+          "damage_events.json",
+          "kill_events.json",
+          "economy_events.json",
+          "weapon_fire_events.json"
+        ]
+      }
+    }
+  ]
+}

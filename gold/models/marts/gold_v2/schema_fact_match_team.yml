@@ -1,0 +1,253 @@
+version: 2
+
+# ============================================================================
+# fact_match_team + its mart-local scoped ints — windowed DQ suite
+# (specs/fact_match_team.md §6, specs/_crosscutting.md DQ conventions).
+#
+# The terminal fact is a PYTHON model, so its schema contract uses the
+# schema_contract macro (DESCRIBEs the on-disk Delta table — delta_path
+# override to the v2 parallel prefix, DD18). The mart-local scoped ints are SQL
+# models writing dbt-internal DuckDB tables (no Delta to introspect), so they
+# carry NATIVE dbt contracts — the same documented deviation as the shared ints
+# (schema_int_intermediates.yml header).
+#
+# identity_canonical_coverage_windowed thresholds: rates-only, re-derived from
+# measured v2 window builds with a 5pp margin (card §6: derive_at_build; legacy
+# references 95.0/5.0 are documented but NOT copied as gates). Measured values
+# are recorded next to each instantiation and updated after the first build.
+# ============================================================================
+
+models:
+  # ------------------------------------------------------------------ #
+  # Mart-local scoped ints (fact_match_team.md §2)                     #
+  # ------------------------------------------------------------------ #
+  - name: int_match_team_bomb_plant_events_scoped
+    description: >
+      fact_match_team mart-local scoped read of silver.bomb_plant_events:
+      window predicate in the first CTE + int_run_scope round-key join;
+      absorbs the staging plant_event_status derivation and exposes the
+      dedupe-key columns (plant_start_tick + actor_steam_id) needed for the
+      card §4 plants_attempted concat-key COUNT DISTINCT.
+    contract:
+      enforced: true
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: plant_event_status, data_type: VARCHAR}
+      - {name: plant_start_tick, data_type: BIGINT}
+      - {name: actor_steam_id, data_type: BIGINT}
+      - {name: actor_team_id, data_type: INTEGER}
+      - {name: actor_team, data_type: VARCHAR}
+
+  - name: int_match_team_bomb_defuses_scoped
+    description: >
+      fact_match_team mart-local scoped read of silver.bomb_defuses: absorbs
+      the staging defuse_status derivation; exposes the dedupe key columns
+      plus aggregation-internal team id/name keying.
+    contract:
+      enforced: true
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: defuse_status, data_type: VARCHAR}
+      - {name: defuse_start_tick, data_type: BIGINT}
+      - {name: actor_steam_id, data_type: BIGINT}
+      - {name: actor_team_id, data_type: INTEGER}
+      - {name: actor_team, data_type: VARCHAR}
+
+  # ------------------------------------------------------------------ #
+  # fact_match_team — L4 terminal fact                                 #
+  # ------------------------------------------------------------------ #
+  - name: fact_match_team
+    description: >
+      gold_v2 L4 fact: one row per real-team side stint
+      (match_id, map_partition, team_identity_key, team_side,
+      side_stint_number). Stints end on EVERY side swap, INCLUDING the round-28
+      OT swap; halves are NOT stint boundaries. Home of the C6 canonical
+      win-after-opening-kill atoms and the C7 team trade-share population.
+      Spec card: specs/fact_match_team.md.
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            # v2 parallel prefix (DD18) — the macro default would resolve the
+            # FROZEN legacy warehouse/gold/ prefix.
+            delta_path: "{{ gold_v2_delta_path('fact_match_team') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: team_identity_key, data_type: VARCHAR}
+              - {name: team_side, data_type: VARCHAR}
+              - {name: side_stint_number, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_key, data_type: BIGINT}
+              # On-disk the write path casts NTZ -> UTC
+              # (delta_writer._cast_ntz_timestamps_to_utc), so DESCRIBE on the
+              # Delta reports TIMESTAMPTZ. The v2 "plain TIMESTAMP"
+              # standardization (_crosscutting.md) holds at the int/logical
+              # level; the physical type follows the shared writer.
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: team_identity_status, data_type: VARCHAR}
+              - {name: team_clan_name, data_type: VARCHAR}
+              - {name: team_id, data_type: INTEGER}
+              - {name: team_tier, data_type: VARCHAR}
+              - {name: team_world_rank, data_type: INTEGER}
+              - {name: start_round_num, data_type: INTEGER}
+              - {name: end_round_num, data_type: INTEGER}
+              - {name: rounds_played, data_type: BIGINT}
+              - {name: rounds_won, data_type: BIGINT}
+              - {name: rounds_lost, data_type: BIGINT}
+              - {name: kills, data_type: BIGINT}
+              - {name: deaths, data_type: BIGINT}
+              - {name: trade_kills, data_type: BIGINT}
+              - {name: traded_deaths, data_type: BIGINT}
+              - {name: damage_dealt, data_type: BIGINT}
+              - {name: team_damage, data_type: BIGINT}
+              - {name: opening_kills, data_type: BIGINT}
+              - {name: opening_kills_from_events, data_type: BIGINT}
+              - {name: rounds_won_after_opening_kill, data_type: BIGINT}
+              - {name: eco_rounds, data_type: BIGINT}
+              - {name: eco_round_wins, data_type: BIGINT}
+              - {name: force_rounds, data_type: BIGINT}
+              - {name: force_round_wins, data_type: BIGINT}
+              - {name: full_rounds, data_type: BIGINT}
+              - {name: full_round_wins, data_type: BIGINT}
+              - {name: multikill_players, data_type: BIGINT}
+              - {name: plants_attempted, data_type: BIGINT}
+              - {name: plants, data_type: BIGINT}
+              - {name: defuse_attempts, data_type: BIGINT}
+              - {name: successful_defuses, data_type: BIGINT}
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, team_identity_key, team_side, side_stint_number]
+          config:
+            tags: ['gold_v2', 'dq']
+      # Cross-column consistency (card §6; windowed).
+      - no_rows_where_windowed:
+          description: "rounds_won + rounds_lost = rounds_played"
+          arguments:
+            predicate: "rounds_won + rounds_lost <> rounds_played"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "start_round_num <= end_round_num"
+          arguments:
+            predicate: "start_round_num > end_round_num"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "rounds_played cannot exceed the stint round span."
+          arguments:
+            predicate: "rounds_played > end_round_num - start_round_num + 1"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "plants <= plants_attempted"
+          arguments:
+            predicate: "plants > plants_attempted"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "successful_defuses <= defuse_attempts"
+          arguments:
+            predicate: "successful_defuses > defuse_attempts"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "A traded death is a death: traded_deaths <= deaths."
+          arguments:
+            predicate: "traded_deaths > deaths"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "A trade kill is a kill: trade_kills <= kills."
+          arguments:
+            predicate: "trade_kills > kills"
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, tests: [not_null_windowed]}
+      - {name: map_partition, tests: [not_null_windowed]}
+      - {name: team_identity_key, tests: [not_null_windowed]}
+      - {name: team_side, tests: [not_null_windowed]}
+      - {name: side_stint_number, tests: [not_null_windowed]}
+      - {name: match_date, tests: [not_null_windowed]}
+      - {name: team_id, tests: [not_null_windowed]}
+      - {name: start_round_num, tests: [not_null_windowed]}
+      - {name: end_round_num, tests: [not_null_windowed]}
+      - name: team_side
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: team_hltv_id
+        description: >
+          Canonical HLTV team id (DD3: nullable, rows kept; C8 default
+          identity_policy for measures over this fact is strict_hltv).
+          FK to dim_team.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy reference 95.0/5.0 documented, not copied). Measured windows 2026-02-17..2026-02-24 (100.0% nonnull) and 2026-03-17..2026-03-24 (93.7% nonnull); floor set to 88.5 (5pp below the lower measured nonnull rate). Dangling 0.0% on both windows; ceiling 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 88.5
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team1_hltv_id
+        description: >
+          Match-metadata team1 HLTV id (context column, FK to dim_team).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy reference 95.0/5.0 documented, not copied). Measured 100.0% nonnull on both windows; floor 95.0 (5pp margin). Dangling 0.0%; ceiling 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: >
+          Match-metadata team2 HLTV id (context column, FK to dim_team).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy reference 95.0/5.0 documented, not copied). Measured 100.0% nonnull on both windows; floor 95.0 (5pp margin). Dangling 0.0%; ceiling 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team_tier
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                # policies.yaml graduated_bands.team_tier.bands (exclusive as-of bands).
+                values: ['top10', 'top20', 'top30', 'top50', 'ranked_other', 'unranked']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed

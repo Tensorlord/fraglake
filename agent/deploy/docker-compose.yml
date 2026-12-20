@@ -1,0 +1,378 @@
+name: cs2-analytics-agent
+
+# Defaults raised from 25m x 3 (=75MB) to 50m x 4 (=200MB) per the
+# audit-retention decision (docs/audit-retention-decision.md): this budget is
+# SHARED across ALL container stdout (audit events plus app/access/health
+# logs), size-based with no time component, and is the ACTUAL production
+# audit retention mechanism -- CS2_AGENT_OBSERVABILITY__LOG_RETENTION_DAYS is
+# a reported-only health-check field with no deletion job behind it. The
+# 200MB budget absorbs the ~30% fewer-retained-events cost of the
+# added audit fields with headroom to spare; it is a disk-cost mitigation
+# only, not a substitute for durable audit storage (see the decision doc for
+# the option (b) recommendation).
+x-json-file-logging: &json-file-logging
+  driver: json-file
+  options:
+    max-size: ${DOCKER_LOG_MAX_SIZE:-50m}
+    max-file: "${DOCKER_LOG_MAX_FILES:-4}"
+
+# ---------------------------------------------------------------------------
+# Query-engine profiles (DEFAULT later flipped to DuckDB)
+#
+# `agent-duckdb` has NO `profiles:` key, so it is in the compose DEFAULT set:
+# a bare `docker compose -f deploy/docker-compose.yml up` (no --profile flag)
+# boots ONLY `agent-duckdb` and its deps. It talks directly to the already-
+# running OVH Object Storage Delta lake via DuckDbQueryClient (httpfs+delta), no Trino/Hive
+# Metastore hop, no `trino` service at all. This is the accepted profile --
+# see docs/reports/duckdb_governed_parity.md for the acceptance evidence.
+#
+#   --profile trino   explicit opt-in only. Boots the original `agent` +
+#                      `trino` services (unchanged shape) -- this is the
+#                      PRESERVED ROLLBACK PATH, not the default anymore.
+#
+# Only run one profile at a time (both bind the same host port by default).
+#
+# IMPORTANT / compose-profiles gotcha, verified via `docker compose config`
+# (static render, no boot): because `agent-duckdb` has NO `profiles:` key it
+# is a compose DEFAULT service, which Compose starts REGARDLESS of any
+# `--profile` flag -- so a bare `docker compose --profile trino up` (no
+# service names) would ALSO try to start `agent-duckdb`, which binds the SAME
+# host port 8000 as `agent` by default -> port conflict. The trino rollback
+# path is therefore only conflict-free when the two trino-profile services are
+# named EXPLICITLY:
+#
+#   docker compose --profile trino up -d --build agent trino
+#
+# (verified: `docker compose --profile trino config agent trino` resolves to
+# exactly {agent, trino}, excluding agent-duckdb; a bare
+# `--profile trino config`, with no service names, resolves to all three).
+#
+# The duckdb (default) profile joins no external docker network. It reads gold
+# Delta tables directly from OVH Object Storage (bucket example-lake-bucket,
+# region waw) over HTTPS egress. The earlier external-network join for a local
+# MinIO remains in this file's git history for local-MinIO dev rollback.
+# ---------------------------------------------------------------------------
+
+services:
+  agent:
+    profiles:
+      - trino
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.agent
+      # OPTIONAL, registry-provenance only (Dockerfile.agent LABEL
+      # org.opencontainers.image.revision). Do NOT rely on this for runtime
+      # build_sha attribution -- the `environment:` block below is the
+      # binding mechanism resolve_build_sha() (logging_config.py)
+      # actually reads. See the docker-compose.yml module comment
+      # for why the compose-environment route was chosen
+      # over ARG-only plumbing (this build context is `agent/`; `.git` lives
+      # at the repo root, outside it, so a dirty-worktree marker cannot be
+      # computed inside the build regardless).
+      args:
+        BUILD_SHA: ${CS2_AGENT_BUILD_SHA:-unknown}
+      # cs-platform-common (repo-root common/) is the fifth wheel
+      # built into the image; the agent/ context cannot reach it, so Dockerfile
+      # .agent takes it through this NAMED context (`COPY --from=common`).
+      # Needs Docker Compose >= 2.17 with BuildKit (compose v1 cannot do it).
+      additional_contexts:
+        common: ../../common
+    image: ${CS2_AGENT_IMAGE:-cs2-analytics-agent:local}
+    restart: unless-stopped
+    depends_on:
+      trino:
+        condition: service_healthy
+    ports:
+      - "${CS2_AGENT_BIND_ADDR:-127.0.0.1}:${CS2_AGENT_API_PORT:-8000}:8000"
+    environment:
+      CS2_AGENT_ENVIRONMENT: ${CS2_AGENT_ENVIRONMENT:-production}
+      # Build-stamp binding. Set CS2_AGENT_BUILD_SHA in the caller's
+      # shell / deploy/.env (e.g. to `git rev-parse HEAD` from the repo root)
+      # to attribute every audit event's `build_sha` field to the deployed
+      # commit. Unset degrades to "unknown" without crashing
+      # (resolve_build_sha, logging_config.py). Verified safe against the
+      # settings.py env-var-name collision matrix: no SettingsGroup declares
+      # a field named `build_sha`, and resolve_build_sha() reads
+      # os.environ directly -- it never goes through pydantic-settings binding
+      # at all, so this var cannot collide with any settings group.
+      CS2_AGENT_BUILD_SHA: ${CS2_AGENT_BUILD_SHA:-unknown}
+      CS2_AGENT_PROVIDER__HOST: ${CS2_AGENT_PROVIDER__HOST:-https://ollama.com}
+      CS2_AGENT_PROVIDER__API_KEY: ${OLLAMA_API_KEY:?set OLLAMA_API_KEY in deploy/.env}
+      CS2_AGENT_PROVIDER__MODEL: ${CS2_AGENT_PROVIDER__MODEL:-gpt-oss:120b}
+      CS2_AGENT_QUERY_ENGINE__ENGINE: trino
+      CS2_AGENT_QUERY_ENGINE__DIALECT: trino
+      CS2_AGENT_QUERY_ENGINE__HOST: trino
+      CS2_AGENT_QUERY_ENGINE__PORT: 8080
+      CS2_AGENT_QUERY_ENGINE__CATALOG: main
+      CS2_AGENT_QUERY_ENGINE__SCHEMA_NAME: gold
+      CS2_AGENT_QUERY_ENGINE__TIMEOUT_SECONDS: ${CS2_AGENT_QUERY_TIMEOUT_SECONDS:-20}
+      CS2_AGENT_QUERY_ENGINE__MAX_ROWS: ${CS2_AGENT_QUERY_MAX_ROWS:-1000}
+      CS2_AGENT_QUERY_ENGINE__SEMANTIC_CONTRACT_SURFACE: main.gold_powerbi.v_semantic_contract_validation_summary
+      CS2_AGENT_CACHE__BASE_DIR: /var/lib/cs2-agent/cache
+      CS2_AGENT_CACHE__TOTAL_DISK_CAP_MB: ${CS2_AGENT_CACHE_TOTAL_DISK_CAP_MB:-1024}
+      CS2_AGENT_CACHE__RESULT_DISK_CAP_MB: ${CS2_AGENT_RESULT_CACHE_DISK_CAP_MB:-512}
+      CS2_AGENT_CACHE__COMPILED_QUERY_DISK_CAP_MB: ${CS2_AGENT_COMPILED_QUERY_CACHE_DISK_CAP_MB:-100}
+      CS2_AGENT_CACHE__HEALTH_DISK_CAP_MB: ${CS2_AGENT_HEALTH_CACHE_DISK_CAP_MB:-25}
+      CS2_AGENT_MEMORY_FINDINGS__FINDINGS_DIR: /var/lib/cs2-agent/findings
+      CS2_AGENT_MEMORY_FINDINGS__FINDINGS_RETENTION_DAYS: ${CS2_AGENT_FINDINGS_RETENTION_DAYS:-30}
+      CS2_AGENT_MEMORY_FINDINGS__FINDINGS_DISK_CAP_MB: ${CS2_AGENT_FINDINGS_DISK_CAP_MB:-512}
+      CS2_AGENT_OBSERVABILITY__AUDIT_SINK: ${CS2_AGENT_AUDIT_SINK:-stdout}
+      CS2_AGENT_OBSERVABILITY__LOG_LEVEL: ${CS2_AGENT_LOG_LEVEL:-INFO}
+      CS2_AGENT_OBSERVABILITY__LOG_DIR: /var/log/cs2-agent
+      CS2_AGENT_OBSERVABILITY__LOG_RETENTION_DAYS: ${CS2_AGENT_LOG_RETENTION_DAYS:-14}
+      CS2_AGENT_OBSERVABILITY__LOG_DISK_CAP_MB: ${CS2_AGENT_LOG_DISK_CAP_MB:-256}
+      CS2_AGENT_SECURITY__AUTH_MODE: api_key
+      CS2_AGENT_SECURITY__API_KEY: ${CS2_AGENT_API_KEY:?set CS2_AGENT_API_KEY in deploy/.env}
+      CS2_AGENT_SECURITY__LOCAL_ONLY: ${CS2_AGENT_LOCAL_ONLY:-false}
+      CS2_AGENT_SECURITY__MCP_ENABLED: ${CS2_AGENT_MCP_ENABLED:-false}
+    volumes:
+      - ${CS2_AGENT_CACHE_ROOT:-./runtime/agent/cache}:/var/lib/cs2-agent/cache
+      - ${CS2_AGENT_FINDINGS_ROOT:-./runtime/agent/findings}:/var/lib/cs2-agent/findings
+      - ${CS2_AGENT_LOG_ROOT:-./runtime/logs/agent}:/var/log/cs2-agent
+    # Container filesystem hardening: mount root as read-only; provide tmpfs for
+    # ephemeral write needs (Python bytecode cache, uvicorn tmp).
+    # The three named volumes above are the only writable paths the agent needs.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /run:size=16m,mode=755
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${CS2_AGENT_MEMORY_LIMIT:-1024m}
+    cpus: "${CS2_AGENT_CPUS:-1.0}"
+    pids_limit: ${CS2_AGENT_PIDS_LIMIT:-256}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c "import os, urllib.request;
+          req=urllib.request.Request('http://127.0.0.1:8000/health',
+          headers={'x-api-key': os.environ['CS2_AGENT_SECURITY__API_KEY']});
+          urllib.request.urlopen(req, timeout=5).read()"
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    logging: *json-file-logging
+
+  trino:
+    profiles:
+      - trino
+    image: ${TRINO_IMAGE:-trinodb/trino:455}
+    restart: unless-stopped
+    ports:
+      - "${TRINO_BIND_ADDR:-127.0.0.1}:${TRINO_HOST_PORT:-18088}:8080"
+    volumes:
+      - ./trino/etc:/etc/trino:ro
+      - ${TRINO_DATA_ROOT:-./runtime/trino/data}:/data/trino
+      - ${TRINO_LOG_ROOT:-./runtime/logs/trino}:/var/log/trino
+      # Harmless default so a bare `docker compose config` / `--profile duckdb`
+      # invocation resolves cleanly (Compose interpolates the WHOLE file
+      # regardless of --profile). The trino profile still requires a REAL
+      # restored gold-only root here -- point CS2_GOLD_ROOT at it in deploy/.env
+      # (the default ./runtime/gold is an empty placeholder, see the migration
+      # runbook docs/deployment/gold_only_migration_restore.md).
+      - ${CS2_GOLD_ROOT:-./runtime/gold}:/data/cs2-gold:ro
+    mem_limit: ${TRINO_MEMORY_LIMIT:-4096m}
+    cpus: "${TRINO_CPUS:-2.0}"
+    pids_limit: ${TRINO_PIDS_LIMIT:-512}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /usr/lib/trino/bin/health-check || curl -fsS http://127.0.0.1:8080/v1/info >/dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+    logging: *json-file-logging
+
+  # ---------------------------------------------------------------------------
+  # DuckDB profile (since promoted to the compose DEFAULT and
+  # repointed at OVH Object Storage).
+  #
+  # No `profiles:` key -- this service is in the compose DEFAULT set, so a
+  # bare `docker compose up` (no --profile flag) boots this service. No
+  # `trino` service, no depends_on -- the agent talks straight to OVH Object
+  # Storage (bucket example-lake-bucket, region waw, HTTPS) via
+  # DuckDbQueryClient (httpfs+delta extensions pre-baked into the image, see
+  # Dockerfile.agent). The service joins no external docker network; only
+  # outbound HTTPS to s3.waw.io.cloud.ovh.net is required.
+  #
+  # CS2_AGENT_ENVIRONMENT defaults to "local" (not "production" like the
+  # trino profile) so that QueryEngineSettings.non_trino_production_gate
+  # (settings.py) does not fire by default. This is INTENTIONALLY unchanged:
+  # T5 (docs/reports/duckdb_governed_parity.md) establishes DuckDB
+  # compose-profile parity acceptance, but the Python `settings.py` engine
+  # DEFAULT and the `accepted_non_trino_profile` production gate are a
+  # SEPARATE, still-gated decision (blocked on ICM env
+  # provisioning) -- do not flip CS2_AGENT_DUCKDB_ENVIRONMENT to
+  # staging/production or set CS2_AGENT_ACCEPTED_NON_TRINO_PROFILE until that
+  # follow-up lands.
+  # ---------------------------------------------------------------------------
+  agent-duckdb:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.agent
+      # OPTIONAL, registry-provenance only -- see the identical
+      # comment on the `agent` service's `build.args` above. The `agent`
+      # profile is the authoritative explanation; not repeated in full here.
+      args:
+        BUILD_SHA: ${CS2_AGENT_BUILD_SHA:-unknown}
+      # Named build context for cs-platform-common -- see the
+      # `agent` service's `build.additional_contexts` above.
+      additional_contexts:
+        common: ../../common
+    image: ${CS2_AGENT_IMAGE:-cs2-analytics-agent:local}
+    restart: unless-stopped
+    ports:
+      - "${CS2_AGENT_BIND_ADDR:-127.0.0.1}:${CS2_AGENT_API_PORT:-8000}:8000"
+    environment:
+      CS2_AGENT_ENVIRONMENT: ${CS2_AGENT_DUCKDB_ENVIRONMENT:-local}
+      # Build-stamp binding -- see the identical comment on the
+      # `agent` service's `environment:` block above.
+      CS2_AGENT_BUILD_SHA: ${CS2_AGENT_BUILD_SHA:-unknown}
+      CS2_AGENT_PROVIDER__HOST: ${CS2_AGENT_PROVIDER__HOST:-https://ollama.com}
+      CS2_AGENT_PROVIDER__API_KEY: ${OLLAMA_API_KEY:?set OLLAMA_API_KEY in deploy/.env}
+      CS2_AGENT_PROVIDER__MODEL: ${CS2_AGENT_PROVIDER__MODEL:-gpt-oss:120b}
+      CS2_AGENT_QUERY_ENGINE__ENGINE: duckdb
+      CS2_AGENT_QUERY_ENGINE__DIALECT: duckdb
+      # Deliberately more generous than the trino profile's default (20s):
+      # the semantic-contract health query scans gold.gold_player_position_samples
+      # (4.79M rows) and DuckDB may need to spill part of that scan to the
+      # bind-mounted duckdb_spill volume under the bounded DUCKDB_MEMORY_LIMIT
+      # above.
+      # Raised 90s -> 300s for the OVH data path -- against the
+      # (retired) local MinIO the contract query took ~20-30s; against OVH
+      # Object Storage over HTTPS it measured ~181s on the VPS (2026-07-30),
+      # so 90s timed the /health external check out. 300s keeps ~65%
+      # headroom over that measurement.
+      CS2_AGENT_QUERY_ENGINE__TIMEOUT_SECONDS: ${CS2_AGENT_DUCKDB_QUERY_TIMEOUT_SECONDS:-300}
+      CS2_AGENT_QUERY_ENGINE__MAX_ROWS: ${CS2_AGENT_QUERY_MAX_ROWS:-1000}
+      CS2_AGENT_QUERY_ENGINE__SEMANTIC_CONTRACT_SURFACE: main.gold_powerbi.v_semantic_contract_validation_summary
+      # DuckDB engine memory bound. 800MB is the validated floor: the
+      # semantic-contract /health query scans gold.gold_player_position_samples
+      # (4.79M rows) and threw DuckDB OutOfMemoryException at 640MB even with
+      # the spill volume mounted; 800MB runs it clean. This is deliberately far
+      # under the container mem_limit below so DuckDB's buffer + the Python/
+      # uvicorn/Arrow/extension process overhead together stay under the cgroup
+      # limit (see the mem_limit comment below).
+      CS2_AGENT_QUERY_ENGINE__DUCKDB_MEMORY_LIMIT: ${CS2_AGENT_DUCKDB_MEMORY_LIMIT:-800MB}
+      CS2_AGENT_QUERY_ENGINE__DUCKDB_THREADS: ${CS2_AGENT_DUCKDB_THREADS:-2}
+      # Dedicated writable spill volume (NOT the /tmp tmpfs -- 64m tmpfs is
+      # too small and memory-backed; spill needs real, sizeable disk).
+      CS2_AGENT_QUERY_ENGINE__DUCKDB_TEMP_DIRECTORY: /var/lib/cs2-agent/duckdb_spill
+      # OVH Object Storage connection: the shared OVH_S3_* contract
+      # (docs/development.md#configuration-and-secrets), consumed by
+      # cs_platform_common.lake_access when DuckDbQueryClient connects.
+      # All five are REQUIRED and have NO defaults here or in
+      # code -- the endpoint is a URL (https://HOST), the region has no
+      # fallback -- so an incomplete deploy/.env fails at `compose config`/`up`
+      # naming the variable. Copy the five lines from
+      # /etc/cs-platform/ovh-s3.env (unchanged names) into deploy/.env; never
+      # commit values. The old CS2_AGENT_DUCKDB_MINIO_* / CS2_AGENT_QUERY_ENGINE__MINIO_*
+      # names are retired, not aliased (the committed bootstrap DDL under
+      # dashboards/sql/evidence_views_duckdb/ reads
+      # s3://${OVH_S3_BUCKET}/warehouse/gold/..., and the client binds the
+      # token to OVH_S3_BUCKET when it replays the DDL).
+      OVH_S3_ENDPOINT_URL: ${OVH_S3_ENDPOINT_URL:?set OVH_S3_ENDPOINT_URL in deploy/.env (copy from /etc/cs-platform/ovh-s3.env)}
+      OVH_S3_ACCESS_KEY_ID: ${OVH_S3_ACCESS_KEY_ID:?set OVH_S3_ACCESS_KEY_ID in deploy/.env (copy from /etc/cs-platform/ovh-s3.env)}
+      OVH_S3_SECRET_ACCESS_KEY: ${OVH_S3_SECRET_ACCESS_KEY:?set OVH_S3_SECRET_ACCESS_KEY in deploy/.env (copy from /etc/cs-platform/ovh-s3.env)}
+      OVH_S3_BUCKET: ${OVH_S3_BUCKET:?set OVH_S3_BUCKET in deploy/.env (copy from /etc/cs-platform/ovh-s3.env)}
+      OVH_S3_REGION: ${OVH_S3_REGION:?set OVH_S3_REGION in deploy/.env (copy from /etc/cs-platform/ovh-s3.env)}
+      # Bootstrap-DDL replay path: points directly at the COMMITTED
+      # dashboards/sql/evidence_views_duckdb/bootstrap_manifest.json index
+      # (see the volume mount below) -- no host-side compile step. The client
+      # (DuckDbQueryClient._replay_duckdb_bootstrap_manifest, query_engine.py)
+      # replays each entry's .sql file per-file, comment-aware and
+      # terminator-tolerant, in gold -> views -> gold_powerbi_base ->
+      # gold_powerbi_views -> contract_views order, skipping gold_ml_gated
+      # entries.
+      CS2_AGENT_QUERY_ENGINE__DUCKDB_BOOTSTRAP_MANIFEST: /etc/cs2-agent/duckdb_bootstrap/bootstrap_manifest.json
+      # Non-Trino production gate (settings.py QueryEngineSettings) -- OFF by
+      # default (false / unset). See the service-level comment above.
+      CS2_AGENT_QUERY_ENGINE__ACCEPTED_NON_TRINO_PROFILE: ${CS2_AGENT_ACCEPTED_NON_TRINO_PROFILE:-false}
+      CS2_AGENT_QUERY_ENGINE__NON_TRINO_MAPPING_MANIFEST: ${CS2_AGENT_NON_TRINO_MAPPING_MANIFEST:-}
+      CS2_AGENT_CACHE__BASE_DIR: /var/lib/cs2-agent/cache
+      CS2_AGENT_CACHE__TOTAL_DISK_CAP_MB: ${CS2_AGENT_CACHE_TOTAL_DISK_CAP_MB:-1024}
+      CS2_AGENT_CACHE__RESULT_DISK_CAP_MB: ${CS2_AGENT_RESULT_CACHE_DISK_CAP_MB:-512}
+      CS2_AGENT_CACHE__COMPILED_QUERY_DISK_CAP_MB: ${CS2_AGENT_COMPILED_QUERY_CACHE_DISK_CAP_MB:-100}
+      CS2_AGENT_CACHE__HEALTH_DISK_CAP_MB: ${CS2_AGENT_HEALTH_CACHE_DISK_CAP_MB:-25}
+      CS2_AGENT_MEMORY_FINDINGS__FINDINGS_DIR: /var/lib/cs2-agent/findings
+      CS2_AGENT_MEMORY_FINDINGS__FINDINGS_RETENTION_DAYS: ${CS2_AGENT_FINDINGS_RETENTION_DAYS:-30}
+      CS2_AGENT_MEMORY_FINDINGS__FINDINGS_DISK_CAP_MB: ${CS2_AGENT_FINDINGS_DISK_CAP_MB:-512}
+      CS2_AGENT_OBSERVABILITY__AUDIT_SINK: ${CS2_AGENT_AUDIT_SINK:-stdout}
+      CS2_AGENT_OBSERVABILITY__LOG_LEVEL: ${CS2_AGENT_LOG_LEVEL:-INFO}
+      CS2_AGENT_OBSERVABILITY__LOG_DIR: /var/log/cs2-agent
+      CS2_AGENT_OBSERVABILITY__LOG_RETENTION_DAYS: ${CS2_AGENT_LOG_RETENTION_DAYS:-14}
+      CS2_AGENT_OBSERVABILITY__LOG_DISK_CAP_MB: ${CS2_AGENT_LOG_DISK_CAP_MB:-256}
+      CS2_AGENT_SECURITY__AUTH_MODE: api_key
+      CS2_AGENT_SECURITY__API_KEY: ${CS2_AGENT_API_KEY:?set CS2_AGENT_API_KEY in deploy/.env}
+      CS2_AGENT_SECURITY__LOCAL_ONLY: ${CS2_AGENT_LOCAL_ONLY:-false}
+      CS2_AGENT_SECURITY__MCP_ENABLED: ${CS2_AGENT_MCP_ENABLED:-false}
+    volumes:
+      - ${CS2_AGENT_CACHE_ROOT:-./runtime/agent/cache}:/var/lib/cs2-agent/cache
+      - ${CS2_AGENT_FINDINGS_ROOT:-./runtime/agent/findings}:/var/lib/cs2-agent/findings
+      - ${CS2_AGENT_LOG_ROOT:-./runtime/logs/agent}:/var/log/cs2-agent
+      - ${CS2_AGENT_DUCKDB_SPILL_ROOT:-./runtime/agent/duckdb_spill}:/var/lib/cs2-agent/duckdb_spill
+      # Bind-mounts the COMMITTED source directory itself -- the
+      # bootstrap_manifest.json index plus every .sql file it references, in
+      # their real repo-relative layout -- so there is no separate build/
+      # compile artifact to regenerate or go stale. Re-cloning/pulling the
+      # repo is the only "refresh" step now.
+      - ${CS2_AGENT_DUCKDB_BOOTSTRAP_ROOT:-../../dashboards/sql/evidence_views_duckdb}:/etc/cs2-agent/duckdb_bootstrap:ro
+    # Same hardening posture as the trino profile's agent service (read-only
+    # root + tmpfs for ephemeral writes only). The duckdb_spill and
+    # duckdb_bootstrap mounts above are the extra writable/readable paths this
+    # profile needs beyond the shared cache/findings/log volumes.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /run:size=16m,mode=755
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Dedicated, HIGHER container mem_limit than the trino-profile agent's 1024m
+    # default. Unlike the trino agent (a thin client whose heavy lifting runs in
+    # the separate 4GB trino container), THIS agent runs the DuckDB query engine
+    # in-process, so its RSS = the DuckDB memory_limit (800MB above) plus the
+    # Python/uvicorn/Arrow/extension baseline. T4 measured ~1.45GB peak process
+    # RSS at a 1200MB DuckDB cap, i.e. ~250MB of fixed overhead above the cap;
+    # at the 800MB cap here the peak is ~1.05GB. A 1024m mem_limit would OOM-KILL
+    # that at the cgroup boundary, so this defaults to 1536m -- ~480MB headroom
+    # over the ~1.05GB expected peak (and still clears T4's 1.45GB worst case).
+    # DuckDB never throws OutOfMemoryException (its own 800MB cap is honored) AND
+    # the container is never OOM-killed.
+    mem_limit: ${CS2_AGENT_DUCKDB_CONTAINER_MEM_LIMIT:-1536m}
+    cpus: "${CS2_AGENT_CPUS:-1.0}"
+    # OVH repoint: the delta/httpfs bootstrap replay against OVH
+    # Object Storage (high-latency HTTPS, unlike the retired local MinIO)
+    # needs more kernel resources than the trino-profile agent:
+    #  - pids 1024: the delta extension's tokio runtime accumulates threads
+    #    across the ~60-statement bootstrap replay -- measured cgroup peak
+    #    573 on the VPS (2026-07-30); at 256 the process aborted with "OS
+    #    can't spawn worker thread: Resource temporarily unavailable".
+    #  - nofile 65536: at Docker's 1024 soft default the replay EMFILEd on
+    #    the second manifest statement ("Failed to create Tokio runtime: Too
+    #    many open files") -- concurrent OVH socket/parquet handles during
+    #    delta listing exceed 1024. Hard cap matches the daemon default.
+    pids_limit: ${CS2_AGENT_DUCKDB_PIDS_LIMIT:-1024}
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 524288
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c "import os, urllib.request;
+          req=urllib.request.Request('http://127.0.0.1:8000/health',
+          headers={'x-api-key': os.environ['CS2_AGENT_SECURITY__API_KEY']});
+          urllib.request.urlopen(req, timeout=5).read()"
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    logging: *json-file-logging

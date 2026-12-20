@@ -1,0 +1,11 @@
+__pycache__/
+.venv-local/
+PIPELINE_READINESS.md
+pipeline/LOCAL_TESTING_GUIDE.md
+pipeline/MINIO_OUTPUT_GUIDE.md
+pipeline/QUICKSTART.md
+.spark_local/
+derby.log
+
+# Local database files
+*.db

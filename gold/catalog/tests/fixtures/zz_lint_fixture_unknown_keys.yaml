@@ -1,0 +1,37 @@
+# POSITIVE CONTROL: unknown keys tolerated.
+# This fixture sprinkles unknown keys at the target, dimension, measure and
+# metric levels. lint.py yaml.safe_loads raw dicts and never rejects unknown
+# keys, so the combined catalog must lint clean.
+version: 1
+kind: catalog_target
+target:
+  name: zz_lint_fixture_unknown_keys
+  relation: warehouse/gold_v2/zz_lint_fixture_unknown_keys
+  kind: fact
+unknown_top_level_key: true
+grain:
+  statement: Fixture proving unknown keys are tolerated.
+  key_columns: [match_id, map_partition]
+defaults:
+  identity_policy: synthetic_fallback
+dimensions:
+  - name: match_date
+    column: match_date
+    type: temporal
+    filter_key_allowed: true
+    unknown_dim_field: 123
+measures:
+  - name: kills
+    column: kills
+    agg: sum
+    additivity: additive
+    sparse: false
+    unknown_measure_field: hello
+metrics:
+  - name: kills_per_round
+    family: ratio
+    expression: sum(kills) / nullif(sum(kills), 0)
+    measures: [kills]
+    filter_scope: player_basic
+    status: canonical
+    unknown_metric_field: [a, b]

@@ -1,0 +1,457 @@
+version: 2
+
+models:
+  - name: gold_damage_sources
+    description: Player-round weapon damage attribution derived from staged silver damage events.
+    tests:
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold', 'dq']
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: player_steam_id
+        tests:
+          - not_null
+      - name: weapon
+        tests:
+          - not_null
+      - name: weapon_class_name
+        tests:
+          - not_null
+      - name: player_side
+        description: Explicit attacker/player side label, expected to be CT or T when known.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T', 'Unassigned', 'Spectator']
+      - name: player_clan_name
+        description: Attacker/player display clan/team identity sourced from attacker_clan_name.
+
+  - name: gold_utility_impact
+    description: Player-round flash, grenade, assist, and grenade damage impact metrics. player_clan_name is populated from flash thrower, grenade thrower, or grenade damage attacker lineage when available; flash-assist-only rows can remain null because staged kill assists do not carry clan/team lineage.
+    tests:
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold', 'dq']
+      - schema_contract:
+          config:
+            tags: ['gold', 'dq', 'schema_contract']
+          arguments:
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: player_steam_id, data_type: BIGINT}
+              - {name: player_name, data_type: VARCHAR}
+              - {name: player_team_id, data_type: INTEGER}
+              - {name: player_side, data_type: VARCHAR}
+              - {name: player_clan_name, data_type: VARCHAR}
+              - {name: player_hltv_id, data_type: INTEGER}
+              - {name: player_canonical_name, data_type: VARCHAR}
+              - {name: player_identity_status, data_type: VARCHAR}
+              - {name: player_team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: flashes_thrown, data_type: BIGINT}
+              - {name: enemy_flashes, data_type: BIGINT}
+              - {name: enemy_flash_duration_seconds, data_type: DOUBLE}
+              - {name: enemy_flash_duration_raw_avg_seconds, data_type: DOUBLE}
+              - {name: flash_assists, data_type: BIGINT}
+              - {name: grenades_thrown, data_type: BIGINT}
+              - {name: flash_grenades_thrown, data_type: BIGINT}
+              - {name: decoys_thrown, data_type: BIGINT}
+              - {name: he_grenades_thrown, data_type: BIGINT}
+              - {name: molotovs_thrown, data_type: BIGINT}
+              - {name: incendiary_grenades_thrown, data_type: BIGINT}
+              - {name: smokes_thrown, data_type: BIGINT}
+              - {name: grenade_damage, data_type: BIGINT}
+              - {name: total_utility_actions, data_type: BIGINT}
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: player_steam_id
+        tests:
+          - not_null
+      - name: player_side
+        description: Explicit player side label for utility impact rows, expected to be CT or T when known; flash-assist-only rows may be null.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T', 'Unassigned', 'Spectator']
+      - name: team1_hltv_id
+        description: Match-level HLTV team id of team 1 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: Match-level HLTV team id of team 2 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: player_hltv_id
+        description: HLTV player id of the utility actor, carried raw from the flash/grenade/damage staging chain. Null when the actor carried no hltv id; dangling ids are surfaced by dq_player_hltv_id_in_dim_players (WARN), never silently dropped.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 92.88 / θ_dangling 5.08 — report §6 (measured 2.12% null / 0.08% dangling, ±5pp MARGIN); rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 92.88
+                dangling_ceiling: 5.08
+                dim_ref: dim_players
+                dim_key: hltv_player_id
+      - name: player_clan_name
+        description: Player display clan/team identity sourced from flash thrower, grenade thrower, or grenade damage attacker lineage when available; flash-assist-only rows may be null.
+      - name: player_canonical_name
+        description: Canonical HLTV player name, resolved via dim_players join on player_hltv_id (never name-matching). Null when the hltv id is unmapped; player_name retains the raw immutable name.
+      - name: player_identity_status
+        description: Identity-resolver status of the player, carried from silver player_states. Null when the player had no resolved identity state in the window.
+      - name: player_team_hltv_id
+        description: HLTV team id of the player's team, carried from silver player_states identity resolution. Null when the player had no resolved team identity in the window.
+      - name: team_canonical_name
+        description: Canonical team display name of the player's team, resolved via dim_team join on player_team_hltv_id (never name-matching). Null when the team hltv id is unmapped; player_clan_name retains the raw immutable name.
+      - name: flashes_thrown
+        description: Distinct hit-producing flash instances by match, map, round, tick, and flasher.
+      - name: enemy_flashes
+        description: Enemy player-flash rows from valid opposite-team flash hits, not the inverse of silver is_team_flash.
+      - name: enemy_flash_duration_seconds
+        description: Total enemy flash duration over valid opposite-team player-flash rows.
+
+  - name: gold_weapon_usage
+    description: Player-round weapon shots, kills, headshot, and efficiency metrics.
+    tests:
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold', 'dq']
+      - schema_contract:
+          config:
+            tags: ['gold', 'dq', 'schema_contract']
+          arguments:
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: player_steam_id, data_type: BIGINT}
+              - {name: player_name, data_type: VARCHAR}
+              - {name: player_team_id, data_type: INTEGER}
+              - {name: player_side, data_type: VARCHAR}
+              - {name: clan_name, data_type: VARCHAR}
+              - {name: player_clan_name, data_type: VARCHAR}
+              - {name: player_hltv_id, data_type: INTEGER}
+              - {name: player_canonical_name, data_type: VARCHAR}
+              - {name: player_identity_status, data_type: VARCHAR}
+              - {name: player_team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: weapon, data_type: VARCHAR}
+              - {name: weapon_class_name, data_type: VARCHAR}
+              - {name: shots_fired, data_type: BIGINT}
+              - {name: kills, data_type: BIGINT}
+              - {name: headshot_kills, data_type: BIGINT}
+              - {name: kills_per_shot, data_type: DOUBLE}
+              - {name: headshot_rate, data_type: DOUBLE}
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: player_steam_id
+        tests:
+          - not_null
+      - name: weapon
+        tests:
+          - not_null
+      - name: weapon_class_name
+        tests:
+          - not_null
+      - name: player_side
+        description: Explicit player side label for weapon usage rows, expected to be CT or T when known.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T', 'Unassigned', 'Spectator']
+      - name: team1_hltv_id
+        description: Match-level HLTV team id of team 1 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: Match-level HLTV team id of team 2 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: player_hltv_id
+        description: HLTV player id of the weapon-usage actor, carried raw from the weapon-fire staging chain. Null when the actor carried no hltv id; dangling ids are surfaced by dq_player_hltv_id_in_dim_players (WARN), never silently dropped.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 92.85 / θ_dangling 5.09 — report §6 (measured 2.15% null / 0.09% dangling, ±5pp MARGIN); rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 92.85
+                dangling_ceiling: 5.09
+                dim_ref: dim_players
+                dim_key: hltv_player_id
+      - name: clan_name
+        description: Legacy player display clan/team name. Use player_clan_name in new consumers.
+      - name: player_clan_name
+        description: Player display clan/team identity sourced from clan_name lineage when available.
+      - name: player_canonical_name
+        description: Canonical HLTV player name, resolved via dim_players join on player_hltv_id (never name-matching). Null when the hltv id is unmapped; player_name retains the raw immutable name.
+      - name: player_identity_status
+        description: Identity-resolver status of the player, carried from silver player_states. Null when the player had no resolved identity state in the window.
+      - name: player_team_hltv_id
+        description: HLTV team id of the player's team, carried from silver player_states identity resolution. Null when the player had no resolved team identity in the window.
+      - name: team_canonical_name
+        description: Canonical team display name of the player's team, resolved via dim_team join on player_team_hltv_id (never name-matching). Null when the team hltv id is unmapped; player_clan_name retains the raw immutable name.
+      - name: kills_per_shot
+        description: Weapon kills divided by shots fired, materialized as DOUBLE for BI connector compatibility.
+      - name: headshot_rate
+        description: Headshot kills divided by kills, materialized as DOUBLE for BI connector compatibility.
+
+  - name: gold_clutch_events
+    description: Player-round clutch opportunity events with resolved clutcher and outcome metrics.
+    tests:
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold', 'dq']
+      - schema_contract:
+          config:
+            tags: ['gold', 'dq', 'schema_contract']
+          arguments:
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: player_steam_id, data_type: BIGINT}
+              - {name: player_name, data_type: VARCHAR}
+              - {name: player_hltv_id, data_type: INTEGER}
+              - {name: player_canonical_name, data_type: VARCHAR}
+              - {name: player_identity_status, data_type: VARCHAR}
+              - {name: player_team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: player_team_id, data_type: INTEGER}
+              - {name: player_side, data_type: VARCHAR}
+              - {name: clutch_team_side, data_type: VARCHAR}
+              - {name: clan_name, data_type: VARCHAR}
+              - {name: player_clan_name, data_type: VARCHAR}
+              - {name: clutch_stage_number, data_type: BIGINT}
+              - {name: clutch_start_tick, data_type: BIGINT}
+              - {name: clutch_start_game_time, data_type: DOUBLE}
+              - {name: clutch_start_round_time_from_freeze_end, data_type: DOUBLE}
+              - {name: opponents_alive, data_type: BIGINT}
+              - {name: clutch_state_label, data_type: VARCHAR}
+              - {name: opponent_team_id, data_type: INTEGER}
+              - {name: opponent_side, data_type: VARCHAR}
+              - {name: winner_team_id, data_type: INTEGER}
+              - {name: round_end_reason_name, data_type: VARCHAR}
+              - {name: clutch_win, data_type: INTEGER}
+              - {name: clutcher_player_resolved, data_type: INTEGER}
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: player_steam_id
+        tests:
+          - not_null
+      - name: team1_hltv_id
+        description: Match-level HLTV team id of team 1 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: Match-level HLTV team id of team 2 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: player_hltv_id
+        description: HLTV player id of the resolved clutching player, carried from the event-chain roster (kill/economy/damage/flash staging). Null when no roster source carried an hltv id for the player; dangling ids are surfaced by dq_clutch_player_hltv_id_in_dim_players (WARN), never silently dropped.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 92.7 / θ_dangling 5.09 — report §6/§4.2 T2 derivation basis for the clutching-player id (measured player_hltv_id band 2.12–2.30% null / 0.08–0.09% dangling; band max = strictest bound, ±5pp MARGIN).
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 92.7
+                dangling_ceiling: 5.09
+                dim_ref: dim_players
+                dim_key: hltv_player_id
+      - name: player_canonical_name
+        description: Canonical HLTV player name of the resolved clutching player, resolved via dim_players join on player_hltv_id (never name-matching). Null when the hltv id is unmapped; player_name retains the raw immutable name.
+      - name: player_identity_status
+        description: Identity-resolver status of the clutching player, carried from silver player_states. Null when the player had no resolved identity state in the window.
+      - name: player_team_hltv_id
+        description: HLTV team id of the clutching player's team, derived from identity-resolved silver player_states where available. Null when the identity resolution did not map the player to a team hltv id; dangling ids are surfaced by dq_clutch_player_team_hltv_id_in_dim_team (WARN), never silently dropped.
+      - name: team_canonical_name
+        description: Canonical team display name of the clutching player's team, resolved via dim_team join on player_team_hltv_id (never name-matching). Null when the team hltv id is unmapped; clan_name / player_clan_name retain the raw immutable names.
+      - name: player_side
+        description: Explicit resolved clutcher side label, expected to be CT or T when known.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T', 'Unassigned', 'Spectator']
+      - name: clan_name
+        description: Legacy resolved clutcher display clan/team name. Use player_clan_name in new consumers.
+      - name: player_clan_name
+        description: Resolved clutcher display clan/team identity sourced from clan_name lineage when available.
+      - name: clutch_state_label
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['1v1', '1v2', '1v3', '1v4', '1v5']
+      - name: clutch_team_side
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T']
+      - name: opponent_side
+        description: Explicit opponent side label for the clutch opportunity.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T', 'Unknown']
+
+  - name: gold_clutch_events_base_rounds
+    description: >
+      Intermediate helper view for gold_clutch_events. Provides the
+      rejected-maps-filtered, window-scoped round metadata from stg_silver_round_events.
+      Extracted to avoid Trino QUERY_HAS_TOO_MANY_STAGES — base_rounds was referenced 9
+      times inside gold_clutch_events, each inline copy multiplying plan stages.
+      Materialized as view (NOT ephemeral) so Trino computes it once per query plan.
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: match_date
+        tests:
+          - not_null
+
+  - name: gold_clutch_events_roster
+    description: >
+      Intermediate helper view for gold_clutch_events. Builds the
+      per-round player roster by unioning killer/victim/economy/damage/flash participant
+      steam IDs, all scoped to the base_rounds window via gold_clutch_events_base_rounds.
+      Extracted to avoid Trino QUERY_HAS_TOO_MANY_STAGES — round_player_roster (7-branch
+      UNION ALL against base_rounds) was referenced 2 times inside gold_clutch_events.
+      Materialized as view (NOT ephemeral) so Trino computes it once per query plan.
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: player_steam_id
+        tests:
+          - not_null

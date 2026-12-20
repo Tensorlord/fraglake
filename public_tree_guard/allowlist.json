@@ -1,0 +1,469 @@
+{
+  "version": 1,
+  "allow": [
+    {
+      "check": "addresses",
+      "value": "1.41.9.5",
+      "files": [
+        "common/*"
+      ],
+      "reason": "game build number, not an address"
+    },
+    {
+      "check": "addresses",
+      "value": "::7",
+      "files": [
+        "ml/tests/match_winner_jobs_support.py"
+      ],
+      "reason": "Python slice, not an address"
+    },
+    {
+      "check": "addresses",
+      "value": "::2",
+      "files": [
+        "ml/tests/test_cs2_tactics_features.py"
+      ],
+      "reason": "Python slice, not an address"
+    },
+    {
+      "check": "emails",
+      "value": "example.com",
+      "reason": "reserved example domain"
+    },
+    {
+      "check": "emails",
+      "value": "host.example",
+      "reason": "reserved example top-level domain"
+    },
+    {
+      "check": "emails",
+      "value": "izs.me",
+      "files": [
+        "dashboards/package-lock.json"
+      ],
+      "reason": "package author metadata of a third-party npm package"
+    },
+    {
+      "check": "emails",
+      "value": "internal.trino.svc",
+      "files": [
+        "agent/tests/test_query_engine.py"
+      ],
+      "reason": "synthetic connection string in a redaction test"
+    },
+    {
+      "check": "emails",
+      "value": "s3.waw.io.cloud.ovh.net",
+      "files": [
+        "common/tests/test_env_templates.py"
+      ],
+      "reason": "synthetic user-info fragment of a URL in an environment-template test"
+    },
+    {
+      "check": "emails",
+      "value": "company.com",
+      "files": [
+        "pipeline/dags/cs2_demo_processing_dag_databricks.py"
+      ],
+      "reason": "placeholder alert address default"
+    },
+    {
+      "check": "emails",
+      "value": "account.dfs.core.windows.net",
+      "files": [
+        "pipeline/dags/tasks/demo_processing_tasks_s3.py"
+      ],
+      "reason": "placeholder storage URI in a docstring"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:/path/to",
+      "reason": "documented placeholder root of a documentation example (C:/path/to/...)"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:\\path\\to",
+      "reason": "documented placeholder root of a documentation example (C:\\path\\to\\...)"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:\\\\path\\\\to",
+      "reason": "documented placeholder root as escaped in JSON or Python strings"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:/tmp",
+      "files": [
+        "pipeline/tests/*",
+        "common/tests/*"
+      ],
+      "reason": "synthetic drive path in a test input"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:/experiments",
+      "files": [
+        "common/tests/*",
+        "ml/tests/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:/elsewhere",
+      "files": [
+        "ml/tests/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:/test-output",
+      "files": [
+        "ml/tests/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:/other-output",
+      "files": [
+        "ml/tests/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:/placeholder",
+      "files": [
+        "ml/tests/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:/debug-artifacts",
+      "files": [
+        "ml/map_prediction_model/tests/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:/x",
+      "files": [
+        "common/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:\\x",
+      "files": [
+        "common/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:\\Program",
+      "files": [
+        "parser/scripts/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:\\\\duckdb-tmp",
+      "files": [
+        "silver/tests/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:/Temp/duckdb_spill",
+      "files": [
+        "gold/profiles.yml.example"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:\\demos\\",
+      "files": [
+        "pipeline/tests/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "/mnt/c/demos/",
+      "files": [
+        "pipeline/tests/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "Q:\\cs2-query-benchmark",
+      "files": [
+        "agent/docs/benchmarks/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "C:\\\\...",
+      "files": [
+        "agent/tests/*"
+      ],
+      "reason": "synthetic path in a test input, a placeholder or a documentation example"
+    },
+    {
+      "check": "personal-paths",
+      "value": "C:\\",
+      "files": [
+        "silver/*"
+      ],
+      "reason": "bare drive mention in a docstring about a removed hard-coded fallback"
+    },
+    {
+      "check": "personal-paths",
+      "value": "C:\\\\",
+      "files": [
+        "silver/*"
+      ],
+      "reason": "bare drive mention in a docstring about a removed hard-coded fallback"
+    },
+    {
+      "check": "personal-paths",
+      "value": "e:\\n",
+      "files": [
+        "common/tests/test_boto3_client_kwargs.py"
+      ],
+      "reason": "false positive: 'e:' followed by a newline escape in a Python string"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "/srv/cs-platform",
+      "reason": "neutral placeholder root of the documented host layout"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "/srv/data",
+      "reason": "neutral placeholder data root of the documented host layout"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "/srv/from-variable",
+      "files": [
+        "lake_runs/tests/*",
+        "platform_release/tests/*"
+      ],
+      "reason": "synthetic base directory in a test"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "/srv/from-argument",
+      "files": [
+        "lake_runs/tests/*",
+        "platform_release/tests/*"
+      ],
+      "reason": "synthetic base directory in a test"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "/srv/with:colon",
+      "files": [
+        "platform_release/tests/*"
+      ],
+      "reason": "synthetic base directory in a test"
+    },
+    {
+      "check": "personal-paths",
+      "value": "/srv/it",
+      "files": [
+        "platform_release/tests/*"
+      ],
+      "reason": "synthetic base directory in a test"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "/srv/other",
+      "files": [
+        "platform_release/tests/*"
+      ],
+      "reason": "synthetic base directory in a test"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "/srv/a",
+      "files": [
+        "lake_runs/tests/*"
+      ],
+      "reason": "synthetic base directory in a test"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "/srv/demos",
+      "files": [
+        "pipeline/tests/*"
+      ],
+      "reason": "synthetic input directory in a test"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "/srv/sample",
+      "files": [
+        "pipeline/tests/*"
+      ],
+      "reason": "synthetic configuration directory in a test"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "/srv/match-winner",
+      "files": [
+        "pipeline/tests/*"
+      ],
+      "reason": "synthetic interpreter path in a test"
+    },
+    {
+      "check": "personal-paths",
+      "prefix": "/home/cs2agent",
+      "files": [
+        "agent/deploy/Dockerfile.agent"
+      ],
+      "reason": "container account of the agent image, not a personal directory"
+    },
+    {
+      "check": "personal-paths",
+      "value": "%USERPROFILE%",
+      "files": [
+        "public_tree_guard/personal_paths.py"
+      ],
+      "reason": "the guard's own grammar for the user-profile variable"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "cs-lake",
+      "reason": "ordinary name, not an issue-tracker ID: image and container names of the lake runs"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "cs-map",
+      "reason": "ordinary name, not an issue-tracker ID: image name of the map prediction jobs"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "cs-gold",
+      "reason": "ordinary name, not an issue-tracker ID: service name of the gold build"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "cs-data",
+      "reason": "ordinary name, not an issue-tracker ID: bucket and prefix name of the data lake"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "cs-dags",
+      "reason": "ordinary name, not an issue-tracker ID: name of the Airflow DAG bundle"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "cs-test",
+      "reason": "ordinary name, not an issue-tracker ID: bucket name used in tests"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "cs_data",
+      "reason": "ordinary name, not an issue-tracker ID: the data pipeline Python package"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "cs_map",
+      "reason": "ordinary name, not an issue-tracker ID: prefix of the map prediction image, experiment and package names"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "cs_lake",
+      "files": [
+        "agent/tests/test_query_engine.py",
+        "common/src/cs_platform_common/lake_access/duckdb_connection.py"
+      ],
+      "reason": "ordinary name, not an issue-tracker ID: lake access namespace and test connection name"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "cs_test",
+      "files": [
+        "silver/tests/test_identity_package_path_resolver.py"
+      ],
+      "reason": "ordinary name, not an issue-tracker ID: placeholder value in a path resolver test"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "cssom",
+      "files": [
+        "dashboards/package-lock.json"
+      ],
+      "reason": "ordinary name, not an issue-tracker ID: third-party npm package name"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "cssesc",
+      "files": [
+        "dashboards/package-lock.json"
+      ],
+      "reason": "ordinary name, not an issue-tracker ID: third-party npm package name"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "csprng",
+      "files": [
+        "dashboards/package-lock.json"
+      ],
+      "reason": "ordinary name, not an issue-tracker ID: third-party npm package name"
+    },
+    {
+      "check": "tracker-ids",
+      "value": "csecs",
+      "files": [
+        "silver/maintenance/compact_silver_zstd.py"
+      ],
+      "reason": "ordinary name, not an issue-tracker ID: local variable holding the compaction duration in seconds"
+    },
+    {
+      "check": "imports",
+      "prefix": "silver/archive/",
+      "files": [
+        "silver/archive/*"
+      ],
+      "reason": "archived legacy code; its sibling modules are not part of the tree"
+    },
+    {
+      "check": "imports",
+      "prefix": "silver.pipeline.",
+      "files": [
+        "silver/archive/*"
+      ],
+      "reason": "archived legacy code; its sibling modules are not part of the tree"
+    },
+    {
+      "check": "imports",
+      "prefix": "experiments.",
+      "files": [
+        "ml/experiments/eval/run_epic_acceptance.py"
+      ],
+      "reason": "optional module that the loader reports as absent when it is not installed"
+    },
+    {
+      "check": "imports",
+      "value": "gold_pipeline.lake_paths",
+      "files": [
+        "ml/player_strength_rating/duckdb_access.py"
+      ],
+      "reason": "optional module of a sibling checkout, with a documented fallback when it is not importable"
+    }
+  ]
+}

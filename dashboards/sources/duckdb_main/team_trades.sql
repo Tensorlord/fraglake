@@ -1,0 +1,20 @@
+select
+  match_id,
+  map_partition,
+  round_num,
+  half_number,
+  cast(half_label as varchar) as half_label,
+  is_pistol_round,
+  cast(match_date as varchar) as match_date,
+  cast(match_datetime as varchar) as match_datetime,
+  event_name,
+  map_name,
+  trade_event_key,
+  death_event_key,
+  team_hltv_id,
+  trade_killer_side,
+  trade_speed_bucket,
+  time_to_trade_seconds,
+  trade_weapon,
+  trade_is_headshot
+from evidence_views.v_team_trades

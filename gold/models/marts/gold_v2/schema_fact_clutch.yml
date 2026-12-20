@@ -1,0 +1,358 @@
+version: 2
+
+# ============================================================================
+# fact_clutch + its mart-local scoped ints — windowed DQ suite
+# (specs/fact_clutch.md §6, specs/_crosscutting.md DQ conventions).
+#
+# The terminal fact is a PYTHON model, so its schema contract uses the
+# schema_contract macro (DESCRIBEs the on-disk Delta table — delta_path
+# override to the v2 parallel prefix, DD18), same as fact_player_round /
+# fact_trade. The mart-local scoped ints are SQL models writing dbt-internal
+# DuckDB tables (no Delta to introspect), so they carry NATIVE dbt contracts —
+# the same documented deviation as the shared ints
+# (schema_int_intermediates.yml header).
+#
+# All tests are window-scoped (gold_scope_predicate_optional via the
+# windowed macros in macros/test_gold_v2_windowed.sql).
+#
+# identity_canonical_coverage_windowed thresholds: rates-only, re-derived from
+# measured v2 window builds with a 5pp margin (card §6: the legacy references
+# — player θ_nonnull 92.7 / θ_dangling 5.09, match-level 95.0/5.0 — are
+# documented but NOT copied as gates). Measured values are recorded next to
+# each instantiation.
+# ============================================================================
+
+models:
+  # ------------------------------------------------------------------ #
+  # Mart-local scoped ints (fact_clutch.md §2 — roster event branches)   #
+  # ------------------------------------------------------------------ #
+  - name: int_clutch_economy_events_scoped
+    description: >
+      fact_clutch mart-local scoped read of silver economy_events: window
+      predicate in the first CTE + int_run_scope round-key join; exactly the
+      columns the roster economy branch consumes (per-player identity
+      attribute set).
+    contract:
+      enforced: true
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: player_steam_id, data_type: BIGINT}
+      - {name: player_hltv_id, data_type: INTEGER}
+      - {name: player_name, data_type: VARCHAR}
+      - {name: player_team_id, data_type: INTEGER}
+      - {name: player_team, data_type: VARCHAR}
+      - {name: player_clan_name, data_type: VARCHAR}
+
+  - name: int_clutch_damage_events_scoped
+    description: >
+      fact_clutch mart-local scoped read of silver damage_events: window
+      predicate in the first CTE + int_run_scope round-key join; the
+      attacker/victim identity attribute sets for the two roster damage
+      branches, and health_damage for the silver non-player rule.
+    contract:
+      enforced: true
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: attacker_steam_id, data_type: BIGINT}
+      - {name: attacker_hltv_id, data_type: INTEGER}
+      - {name: attacker_name, data_type: VARCHAR}
+      - {name: attacker_team_id, data_type: INTEGER}
+      - {name: attacker_team, data_type: VARCHAR}
+      - {name: attacker_clan_name, data_type: VARCHAR}
+      - {name: victim_steam_id, data_type: BIGINT}
+      - {name: victim_hltv_id, data_type: INTEGER}
+      - {name: victim_name, data_type: VARCHAR}
+      - {name: victim_team_id, data_type: INTEGER}
+      - {name: victim_team, data_type: VARCHAR}
+      - {name: victim_clan_name, data_type: VARCHAR}
+      - {name: health_damage, data_type: INTEGER}
+
+  - name: int_clutch_flash_events_scoped
+    description: >
+      fact_clutch mart-local scoped read of silver flash_events: window
+      predicate in the first CTE + int_run_scope round-key join; the
+      flasher/flashed identity attribute sets for the two roster flash
+      branches.
+    contract:
+      enforced: true
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: flasher_steam_id, data_type: BIGINT}
+      - {name: flasher_hltv_id, data_type: INTEGER}
+      - {name: flasher_name, data_type: VARCHAR}
+      - {name: flasher_team_id, data_type: INTEGER}
+      - {name: flasher_team, data_type: VARCHAR}
+      - {name: flasher_clan_name, data_type: VARCHAR}
+      - {name: flashed_steam_id, data_type: BIGINT}
+      - {name: flashed_hltv_id, data_type: INTEGER}
+      - {name: flashed_name, data_type: VARCHAR}
+      - {name: flashed_team_id, data_type: INTEGER}
+      - {name: flashed_team, data_type: VARCHAR}
+      - {name: flashed_clan_name, data_type: VARCHAR}
+
+  # ------------------------------------------------------------------ #
+  # fact_clutch — the 1vN clutch-opportunity fact (terminal python model) #
+  # ------------------------------------------------------------------ #
+  - name: fact_clutch
+    description: >
+      gold_v2 event fact: one row per 1vN clutch opportunity
+      (match_id, map_partition, round_num, clutch_team_id, clutch start
+      event); (match_id, map_partition, round_num, clutch_team_id) is unique
+      by the monotone-crossing proof (card §1). Policy-neutral (DD3):
+      unresolved-clutcher rows KEPT (clutcher_player_resolved = 0 carries the
+      team-default identity fallback; the C9 leaderboard resolved-identity
+      gate is a catalog having_floor property, never a mart filter).
+      opponents_alive is a grouping attribute, never summed. Spec card:
+      specs/fact_clutch.md.
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            # v2 parallel prefix (DD18) — the macro default would resolve the
+            # FROZEN legacy warehouse/gold/ prefix.
+            delta_path: "{{ gold_v2_delta_path('fact_clutch') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              # On-disk the write path casts NTZ -> UTC
+              # (delta_writer._cast_ntz_timestamps_to_utc), so DESCRIBE on the
+              # Delta reports TIMESTAMPTZ. The v2 "plain TIMESTAMP"
+              # standardization (_crosscutting.md) holds at the int/logical
+              # level; the physical type follows the shared writer.
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: player_steam_id, data_type: BIGINT}
+              - {name: player_name, data_type: VARCHAR}
+              - {name: player_hltv_id, data_type: INTEGER}
+              - {name: player_canonical_name, data_type: VARCHAR}
+              - {name: player_identity_status, data_type: VARCHAR}
+              - {name: player_team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: player_team_id, data_type: INTEGER}
+              - {name: player_side, data_type: VARCHAR}
+              # v2-NEW output key (card §8 change (e)): computed but never
+              # projected by old gold.
+              - {name: clutch_team_id, data_type: INTEGER}
+              - {name: clutch_team_side, data_type: VARCHAR}
+              - {name: clutch_team_own_buy_type, data_type: VARCHAR}
+              # clan_name twin DROPPED (old yml:395-396 deprecation); only
+              # player_clan_name carries the raw diagnostic.
+              - {name: player_clan_name, data_type: VARCHAR}
+              - {name: clutch_stage_number, data_type: BIGINT}
+              - {name: clutch_start_tick, data_type: BIGINT}
+              - {name: clutch_start_game_time, data_type: DOUBLE}
+              - {name: clutch_start_round_time_from_freeze_end, data_type: DOUBLE}
+              - {name: opponents_alive, data_type: BIGINT}
+              - {name: clutch_state_label, data_type: VARCHAR}
+              - {name: opponent_team_id, data_type: INTEGER}
+              - {name: opponent_side, data_type: VARCHAR}
+              - {name: winner_team_id, data_type: INTEGER}
+              - {name: round_end_reason_name, data_type: VARCHAR}
+              - {name: clutch_win, data_type: INTEGER}
+              - {name: clutcher_player_resolved, data_type: INTEGER}
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+      # Grain uniqueness (card §1 monotone-crossing proof): at most one clutch
+      # opportunity per side per round.
+      - unique_combination_windowed:
+          description: "Grain uniqueness: (match_id, map_partition, round_num, clutch_team_id) — a side's cumulative death count is monotone, so it crosses to exactly 4 at most once per round."
+          arguments:
+            column_names: [match_id, map_partition, round_num, clutch_team_id]
+          config:
+            tags: ['gold_v2', 'dq']
+      - unique_combination_windowed:
+          description: "Stage-sequence uniqueness: (match_id, map_partition, round_num, clutch_stage_number)."
+          arguments:
+            column_names: [match_id, map_partition, round_num, clutch_stage_number]
+          config:
+            tags: ['gold_v2', 'dq']
+      # Cross-column consistency (card §6; windowed).
+      - no_rows_where_windowed:
+          description: "clutch_state_label = CONCAT('1v', opponents_alive) by construction (card §4)."
+          arguments:
+            predicate: "clutch_state_label <> CONCAT('1v', CAST(opponents_alive AS varchar))"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "opponents_alive clamped to [1, 5] (card §4: CASE WHEN (5 - opponent_deaths) < 1 THEN 1 ...)."
+          arguments:
+            predicate: "opponents_alive < 1 OR opponents_alive > 5"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "opponent flip: opponent_team_id = 5 - clutch_team_id (2<->3)."
+          arguments:
+            predicate: "opponent_team_id <> 5 - clutch_team_id"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "clutch_win = 1 with a non-NULL winner_team_id implies winner_team_id = clutch_team_id (the winner_team STRING fallback only fires when winner_team_id IS NULL — it is not projected, so only the id-side implication is testable on-disk)."
+          arguments:
+            predicate: "clutch_win = 1 AND winner_team_id IS NOT NULL AND winner_team_id <> clutch_team_id"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "C3 own_buy_type (equipment-state axis B) is never NULL: a participant whose team-round row is missing, or whose side id is not 2/3, gets 'unknown'."
+          arguments:
+            predicate: "clutch_team_own_buy_type IS NULL"
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - name: clutch_team_own_buy_type
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['eco', 'force', 'full', 'unknown']
+              config:
+                tags: ['gold_v2', 'dq']
+      - {name: match_id, tests: [not_null_windowed]}
+      - {name: map_partition, tests: [not_null_windowed]}
+      - {name: round_num, tests: [not_null_windowed]}
+      - {name: match_date, tests: [not_null_windowed]}
+      - {name: clutch_stage_number, tests: [not_null_windowed]}
+      # Final filter player_steam_id IS NOT NULL kept from old gold (card §4).
+      - {name: player_steam_id, tests: [not_null_windowed]}
+      - {name: opponents_alive, tests: [not_null_windowed]}
+      - name: clutch_team_id
+        tests:
+          - not_null_windowed
+          - accepted_values_windowed:
+              arguments:
+                values: ['2', '3']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: clutch_team_side
+        tests:
+          - not_null_windowed
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: clutch_state_label
+        tests:
+          - not_null_windowed
+          - accepted_values_windowed:
+              arguments:
+                values: ['1v1', '1v2', '1v3', '1v4', '1v5']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: clutch_win
+        tests:
+          - not_null_windowed
+          - accepted_values_windowed:
+              arguments:
+                values: ['0', '1']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: clutcher_player_resolved
+        tests:
+          - not_null_windowed
+          - accepted_values_windowed:
+              arguments:
+                values: ['0', '1']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: opponent_team_id
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['2', '3']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: player_side
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T', 'Unassigned', 'Spectator']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: opponent_side
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T', 'Unknown']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: player_hltv_id
+        description: >
+          Canonical HLTV player id of the resolved clutcher (or team-default
+          fallback): COALESCE(int_player_round_identity.player_hltv_id, roster
+          MAX) (G2.3; DD3: nullable, rows kept; C8 default identity_policy for
+          measures over this fact is synthetic_fallback, declared
+          catalog-side). FK dim_players.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6 derive_at_build; legacy references 92.7/5.09 documented, not copied). Measured: window 2026-03-20 null 1.51% / dangling 0.00% (1990 rows); window 2026-03-10 null 0.23% / dangling 0.00% (2220 rows). Floor = worst nonnull (98.49) - 5pp = 93.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 93.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_players
+                dim_key: hltv_player_id
+      - name: player_team_hltv_id
+        description: >
+          Canonical HLTV team id of the clutcher's team (silver-resolved via
+          int_player_round_identity). FK dim_team
+          (join-on-id only).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6 derive_at_build; legacy match-level references 95.0/5.0 documented, not copied). Measured: window 2026-03-20 null 4.27% / dangling 0.00%; window 2026-03-10 null 3.29% / dangling 0.00%. Floor = worst nonnull (95.73) - 5pp = 90.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 90.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team1_hltv_id
+        description: >
+          Match-level HLTV team id of team 1 (per-match metadata from
+          int_round_base, not per-stint resolution).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (same rule as player_team_hltv_id). Measured: window 2026-03-20 null 0.00% / dangling 0.00%; window 2026-03-10 null 0.00% / dangling 0.00%. Floor = 100.0 - 5pp = 95.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: >
+          Match-level HLTV team id of team 2 (per-match metadata from
+          int_round_base, not per-stint resolution).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (same rule as team1_hltv_id). Measured: window 2026-03-20 null 0.00% / dangling 0.00%; window 2026-03-10 null 0.00% / dangling 0.00%. Floor = 100.0 - 5pp = 95.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id

@@ -1,0 +1,47 @@
+name: Gold Catalog Lint
+
+# Path-filtered to the semantic catalog (and the lint script/tests under it) so
+# the catalog lint never blocks unrelated pipelines (plan M3.4).
+on:
+  pull_request:
+    paths:
+      - "gold/catalog/**"
+      - ".github/workflows/gold-catalog-lint.yml"
+  push:
+    branches:
+      - main
+      - agent-*
+    paths:
+      - "gold/catalog/**"
+      - ".github/workflows/gold-catalog-lint.yml"
+
+defaults:
+  run:
+    working-directory: gold/catalog
+
+jobs:
+  catalog-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # The linter needs only PyYAML (declared in gold/requirements.txt);
+      # installing it directly keeps this gate fast.
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyyaml
+
+      - name: Lint the real catalog
+        run: python lint.py
+
+      - name: Negative controls (seeded violations must fail for their rule)
+        run: python -m unittest discover -s tests -p "test_*.py"

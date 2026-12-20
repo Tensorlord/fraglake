@@ -1,0 +1,136 @@
+-- hltv_rating3_asof.sql.template
+-- As-of HLTV Rating 3.0 calibration label (parameterized, point-in-time).
+--
+-- PURPOSE
+--   Held-out calibration label for the ranking system (consumed by the Spearman
+--   validation). This is NOT a model feature -- do NOT wire it into training or inference.
+--
+-- PARAMETERIZATION (string.Template, matches repo convention in views.py)
+--   This is a Python string.Template. Render it with .substitute(as_of_date=...) before
+--   executing. The single placeholder is:
+--       ${as_of_date}   -- an ISO date string 'YYYY-MM-DD'
+--   Example (Postgres / psycopg2):
+--       from string import Template
+--       sql = Template(open('hltv_rating3_asof.sql.template').read()).substitute(
+--                 as_of_date='2026-06-01')
+--       cur.execute(sql)
+--   The rendered query returns one row per player giving that player's HLTV 3.0 as-of value
+--   computed ONLY from maps strictly before ${as_of_date}.
+--
+-- AS-OF SEMANTICS (REQUIRED -- strict <, executable, not a comment)
+--   The rollup CTE contains a real predicate:  WHERE match_date < DATE '${as_of_date}'
+--   So a player's value at date D uses only maps strictly dated before D. Same-day and later
+--   maps are excluded. Rationale (per player_strength_rating/docs/hltv_metadata_trino_access.md):
+--   we have only match_datetime (a TIMESTAMP), no published HLTV intra-day scrape time, so we
+--   cannot prove a same-day rating predates an evaluation point. Strict < is used even for
+--   calibration to stay conservative.
+--
+-- WEIGHTING CHOICE: K+D SUM AS ROUND PROXY
+--   player_map_performances has NO rounds_played column. Round counts exist in the gold layer
+--   (gold_match_player_summary.rounds_played) but a cross-catalog join is not guaranteed to
+--   cover all HLTV-scraped maps (HLTV coverage != demo-ingest coverage). We therefore weight
+--   each map by K+D (kills + deaths, parsed from the "K-D" text field). Rationale:
+--     - In a 30-round CS2 map a typical player records ~0.7 kills + ~0.7 deaths per round, so
+--       K+D is roughly proportional to rounds played across maps.
+--     - K+D is well-formed: 0 of 101,688 rows deviate from the "NN-NN" pattern (validated).
+--     - It is an approximation: pistol- or eco-heavy maps can distort the proxy.
+--   The equal-weight mean (hltv3_asof_equal_weight) is also returned for comparison; the
+--   K+D-weighted column (hltv3_asof) is the PRIMARY label.
+--
+-- APPROXIMATION NOTICE (read before using in the Spearman validation)
+--   This is NOT an exact reproduction of HLTV's published number. HLTV Rating 3.0 is a
+--   TRAILING, RECENCY-WEIGHTED window (publicly described as roughly a few-month rolling
+--   window with recency weighting). This query instead uses ALL maps strictly before the
+--   as_of_date with flat K+D weighting (no recency decay, no fixed lookback). For that validation
+--   you SHOULD also consider a trailing-window variant (e.g. add an inclusive lower bound such
+--   as match_date >= DATE '${as_of_date}' - INTERVAL '90' DAY, and/or a recency weight) and
+--   compare both against the published HLTV ratings. Expected deviation of this full-history
+--   form from HLTV published values is on the order of 0.05 rating points for players with
+--   ample map history; one-map players (n_maps = 1) are noisy.
+--
+-- RANKING-USE GUARD
+--   For calibration JOINS, keep ALL rows (any n_maps). For any RANKING / ordering use, filter
+--   n_maps >= 10 -- otherwise low-n players (e.g. n_maps = 2 with a couple of huge maps) sort
+--   to the top, which is exactly the low-sample mis-ranking the epic is fighting. This query
+--   does NOT pre-filter; it returns n_maps so the consumer can apply the guard explicitly.
+--   Default ORDER BY is by n_maps DESC, hltv3_asof DESC so the headline rows are the richest,
+--   not the noisiest.
+--
+-- ENGINE: PostgreSQL ONLY (the platform database / psycopg2 path). This SQL is written and VALIDATED
+--   against PostgreSQL only. It uses CAST(... AS NUMERIC) which is Postgres syntax. A Trino
+--   port has NOT been written or tested here: at the time of authoring the project's Trino
+--   service was down (see project notes), so any Trino form would be unverified, untested SQL.
+--   TODO (when Trino is up): write and EXECUTE a Trino rendering (catalog over the platform database), fully
+--   qualifying relations as <catalog>.hltv_metadata_bronze.* and replacing NUMERIC with DECIMAL,
+--   then validate strict-< as-of on Trino before adding it here. Do not ship an unrun Trino
+--   variant.
+
+WITH map_performances AS (
+    -- Base: v3.0 per-map ratings joined to match date, restricted to maps strictly before
+    -- the as_of_date. This WHERE is the executable as-of boundary (strict <).
+    SELECT
+        pmp.player_hltv_id,
+        pmp.player_nickname,
+        pmp.rating,
+        -- K+D round proxy parsed from the "K-D" text field. split_part is safe: all rows
+        -- match "NN-NN" (validated, 0 exceptions).
+        CAST(split_part(pmp.kd, '-', 1) AS INTEGER)
+            + CAST(split_part(pmp.kd, '-', 2) AS INTEGER) AS kd_sum,
+        CAST(dm.match_datetime AS DATE) AS match_date,
+        dm.match_datetime AS match_datetime   -- carried only to pick the latest-map nickname
+    FROM hltv_metadata_bronze.player_map_performances AS pmp
+    INNER JOIN hltv_metadata_bronze.dim_matches AS dm
+        ON pmp.match_key = dm.match_key
+    WHERE pmp.rating_version = '3.0'
+      AND CAST(dm.match_datetime AS DATE) < DATE '${as_of_date}'   -- strict < as-of boundary
+),
+
+hltv3_asof_per_player AS (
+    -- One row per player: their HLTV 3.0 as-of value at ${as_of_date}.
+    SELECT
+        player_hltv_id,
+        -- Deterministic-by-recency: take the nickname from the player's MOST RECENT map in
+        -- the as-of window (argmax on match_datetime). Avoids silently picking the
+        -- lexicographic-max when a nickname flickers across maps. Tiebreak on equal
+        -- match_datetime by nickname for stable determinism.
+        (ARRAY_AGG(player_nickname ORDER BY match_datetime DESC, player_nickname))[1]
+            AS player_nickname,
+        DATE '${as_of_date}' AS as_of_date,        -- echo the point-in-time marker as a column
+        COUNT(*)             AS n_maps,
+        MIN(match_date)      AS window_start,
+        MAX(match_date)      AS window_end,         -- always strictly < as_of_date
+        -- PRIMARY label: K+D-weighted mean of per-map HLTV 3.0 rating.
+        CAST(
+            SUM(CAST(rating AS DOUBLE PRECISION) * kd_sum)
+            / NULLIF(SUM(kd_sum), 0)
+        AS NUMERIC(8, 4)) AS hltv3_asof,
+        -- Secondary: equal-weight mean (reference / sanity).
+        CAST(AVG(rating) AS NUMERIC(8, 4)) AS hltv3_asof_equal_weight,
+        -- Coverage diagnostic: total K+D events (proxy for total rounds weight).
+        SUM(kd_sum) AS total_kd_events
+    FROM map_performances
+    GROUP BY player_hltv_id
+)
+
+-- Output columns:
+--   player_hltv_id          -- join key (INTEGER)
+--   player_nickname         -- display name (VARCHAR)
+--   as_of_date              -- the point-in-time D this row was computed for (DATE)
+--   hltv3_asof              -- PRIMARY LABEL: K+D-weighted mean HLTV 3.0, maps with date < D
+--   hltv3_asof_equal_weight -- equal-weight alternative (reference only)
+--   n_maps                  -- maps in the window (apply n_maps >= 10 for ranking use)
+--   total_kd_events         -- total K+D events (proxy for total rounds weight)
+--   window_start            -- earliest map date in the window
+--   window_end              -- latest map date in the window (guaranteed < as_of_date)
+SELECT
+    player_hltv_id,
+    player_nickname,
+    as_of_date,
+    hltv3_asof,
+    hltv3_asof_equal_weight,
+    n_maps,
+    total_kd_events,
+    window_start,
+    window_end
+FROM hltv3_asof_per_player
+ORDER BY n_maps DESC, hltv3_asof DESC NULLS LAST

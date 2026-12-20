@@ -1,0 +1,116 @@
+version: 1
+kind: catalog_target
+target:
+  name: fact_economy_round
+  relation: warehouse/gold_v2/fact_economy_round
+  kind: fact
+  build_layer: L1
+  spec_card: gold/models/marts/gold_v2/specs/fact_economy_round.md
+  description: >-
+    One row per team per round: freeze start/end boundary money/equipment with
+    full provenance, exact-boundary team freeze spend, tick-mode team identity, and the C3
+    equipment-value buy_type axis.
+grain:
+  statement: One row per team per round (2 rows per round); roster = teams present in team_event_states or team_states for an in-scope round.
+  key_columns: [match_id, map_partition, round_num, team_id]  # team_id is the side id (2=T, 3=CT)
+  partition_key: match_date
+defaults:
+  identity_policy: strict_hltv  # C8 per-grain default: team/role measures
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: map, column: map_name, type: categorical, filter_key_allowed: true}
+  - {name: event, column: event_key, type: categorical, filter_key_allowed: true}
+  - {name: team, column: team_hltv_id, type: identity, filter_key_allowed: true, provenance: tick_mode_identity, note: "tick-mode winner id; NULL when no id voted"}
+  - {name: team_canonical_name, column: team_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: team_identity_status, column: team_identity_status, type: identity_status, filter_key_allowed: false, provenance: tick_mode_identity, note: "silver vocab + 'conflict_tick_mode'; on conflict rows team_clan_name may carry the OPPONENT's spelling — filter via this column"}
+  - {name: side, column: team, type: categorical, filter_key_allowed: true, values: ['CT', 'T'], note: "column kept under its old name 'team' (raw parser side field); consumers joining fact_team_round use team_side there"}
+  - name: buy_type_economy
+    column: buy_type
+    type: categorical
+    filter_key_allowed: true
+    values: ['eco', 'force', 'full']  # nullable — NULL branches are contractual (model silent)
+    provenance: buy_type_equipment_value_case
+    note: >-
+      C3 economy axis: equipment-value CASE over COALESCE(freeze_end_equipment_value,
+      freeze_start_equipment_value); NOT money-derived (G2.9). NULL = model silent
+      (two MNAR branches), NEVER 'unknown' — 'unknown' belongs only to
+      fact_team_round.own_buy_type. Coverage: NULL rate re-measured 0.11%.
+  - name: opponent_buy_type_economy
+    column: opponent_buy_type
+    type: categorical
+    filter_key_allowed: true
+    values: ['eco', 'force', 'full']  # nullable, like buy_type_economy
+    provenance: buy_type_equipment_value_case
+    note: >-
+      D-4: the economy-axis buy_type of the OPPOSING side's row of
+      the same round (self-join on team_id = 5 - team_id at build). Same axis
+      and NULL policy as buy_type_economy: NULL when the opponent's buy_type is
+      NULL or the opponent row is missing (single-team round), NEVER 'unknown'.
+  - {name: team_clan_name, column: team_clan_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17, note: "renamed from old clan_name for cross-mart consistency (documented rename)"}
+  - {name: event_state_capture_status, column: event_state_capture_status, type: provenance, filter_key_allowed: false, provenance: boundary_state_selection}
+  - {name: start_state_source, column: start_state_source, type: provenance, filter_key_allowed: false, provenance: boundary_state_selection, note: "'team_event_states.missing' = capture available but no exact row — distinct from 'unavailable' routing"}
+  - {name: end_state_source, column: end_state_source, type: provenance, filter_key_allowed: false, provenance: boundary_state_selection}
+
+measures:
+  - {name: team_rounds, column: '*', agg: count, additivity: additive, sparse: false}
+  - {name: freeze_spend, column: freeze_spend, agg: sum, additivity: additive, sparse: true, provenance: boundary_state_selection, note: "freeze_start_money - freeze_end_money; NULL if either exact boundary is missing, if the alive players at the two boundaries are missing or differ, or if the difference is negative; on round 1 also if the start money is below 800 per alive player, a start recorded after purchases; team measure is authoritative over player spend"}
+  - name: round_won_rounds
+    column: round_won
+    agg: sum
+    additivity: additive
+    sparse: true
+    note: "Rounds won by the team (round_won = 1). Pair with a NULL-excluding denominator (count of round_won IS NOT NULL) for win rate: unknown-outcome rounds have round_won NULL and must not enter the denominator."
+    deviations:
+      - ref: DD22
+        description: >-
+          fact_economy_round.round_won is NULL-safe: a NULL winner_team_id
+          yields NULL (never 0), so win-rate denominators exclude
+          unknown-outcome rounds (same derivation as fact_player_round).
+          fact_team_round.round_won (rounds_won) keeps the legacy ELSE-0
+          semantics (NULL winner -> 0). The divergence is documented and
+          deliberately not unified in this build; current data has no
+          NULL-winner rounds, so the two agree today.
+        from: "team-side ELSE 0 for an unknown winner"
+        to: "NULL on the economy side"
+  # Boundary money/equipment: non-additive snapshots observed AT labeled boundaries.
+  - {name: freeze_start_money, column: freeze_start_money, agg: none, additivity: non_additive, sparse: true, provenance: boundary_state_selection}
+  - {name: freeze_start_equipment_value, column: freeze_start_equipment_value, agg: none, additivity: non_additive, sparse: true, provenance: boundary_state_selection}
+  - {name: freeze_end_money, column: freeze_end_money, agg: none, additivity: non_additive, sparse: true, provenance: boundary_state_selection}
+  - {name: freeze_end_equipment_value, column: freeze_end_equipment_value, agg: none, additivity: non_additive, sparse: true, provenance: boundary_state_selection}
+  - {name: freeze_start_tick, column: freeze_start_tick, agg: none, additivity: non_additive, sparse: false}
+  - {name: approximated_freeze_start_team_state_tick, column: approximated_freeze_start_team_state_tick, agg: none, additivity: non_additive, sparse: true, note: "= start_state_tick; only tick source before the event-state boundary (G2.8 kept)"}
+  - {name: approximated_freeze_end_team_state_tick, column: approximated_freeze_end_team_state_tick, agg: none, additivity: non_additive, sparse: true, note: "= end_state_tick; same G2.8 note"}
+
+metrics:
+  - name: avg_spend_per_round
+    family: ratio
+    expression: sum(freeze_spend) / nullif(count(freeze_spend), 0)
+    measures: [freeze_spend]
+    filter_scope: team_basic
+    status: canonical
+  - name: buy_type_distribution
+    family: derived
+    expression: share of team_rounds grouped by buy_type_economy; NULL (model-silent) rows reported as their OWN bucket, never folded into 'unknown'
+    measures: [team_rounds]
+    dimensions_used: [buy_type_economy]
+    filter_scope: team_basic
+    status: canonical
+    ledger_ref: [C3, N7]
+    note: >-
+      N7 bucket rule per the C3 resolution: on THIS axis NULL stays NULL
+      (model silent, 0.11% re-measured); the coalesce-to-'unknown' rule applies
+      only to the own_buy_type axis, which has a native 'unknown' bucket.
+  - name: avg_freeze_end_equipment_value
+    family: ratio
+    expression: sum(freeze_end_equipment_value) / nullif(count(freeze_end_equipment_value), 0)
+    measures: [freeze_end_equipment_value]
+    filter_scope: team_basic
+    status: canonical
+    note: "Sum+count division over non-null snapshots only (DD2); boundary snapshots are non-additive at row grain but a sum+count pair over an explicit non-null population is the sanctioned average form."
+
+caveats:
+  - "Policy-neutral (DD3): unresolved teams KEPT, team_hltv_id may be NULL; strict_hltv default declared per measure."
+  - "buy_type NULL branches are contractual (DQ: no silent NULLs outside the two documented branches)."
+  - "tick-mode identity: measured conflict share in the old dev window was 4.5% (170/3742), always the match's team1/team2 pair."
+  - "identity_canonical_coverage floor re-derived from the first full-history v2 build (legacy reference 95.0/5.0 documented, not copied)."

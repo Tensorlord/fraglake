@@ -1,0 +1,54 @@
+name: cs2-query-engine-benchmark
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    mem_limit: ${CLICKHOUSE_MEMORY_LIMIT:-1536m}
+    cpus: 1.5
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-cs2_gold_benchmark}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-benchmark}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "${CLICKHOUSE_HTTP_PORT:-8123}:8123"
+      - "${CLICKHOUSE_NATIVE_PORT:-9000}:9000"
+    volumes:
+      - ${BENCHMARK_QUOTA_ROOT:?set BENCHMARK_QUOTA_ROOT}/clickhouse:/var/lib/clickhouse
+      - ${BENCHMARK_QUOTA_ROOT:?set BENCHMARK_QUOTA_ROOT}/clickhouse-logs:/var/log/clickhouse-server
+      - ${CS2_GOLD_ROOT:?set CS2_GOLD_ROOT}:/benchmark/gold:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 10s
+
+  resource-evidence:
+    image: python:3.12-slim
+    profiles: ["evidence"]
+    mem_limit: 4g
+    cpus: 2
+    working_dir: /workspace
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    environment:
+      TRINO_URL: ${TRINO_URL:-http://host.docker.internal:18088/v1/info}
+      CLICKHOUSE_URL: http://clickhouse:8123/ping
+    volumes:
+      - ../..:/workspace:ro
+      - ${BENCHMARK_QUOTA_ROOT:?set BENCHMARK_QUOTA_ROOT}:/quota
+      - ${BENCHMARK_ARTIFACT_ROOT:-../../artifacts/benchmarks/prereqs}:/artifacts
+    command:
+      - python
+      - scripts/benchmarks/query_engine_resource_evidence.py
+      - --profile
+      - 4gb
+      - --quota-root
+      - /quota
+      - --output
+      - /artifacts/resource_evidence.json
+      - --expect-trino
+      - --expect-clickhouse
+      - --fail-on-blockers

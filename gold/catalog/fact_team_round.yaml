@@ -1,0 +1,152 @@
+version: 1
+kind: catalog_target
+target:
+  name: fact_team_round
+  relation: warehouse/gold_v2/fact_team_round
+  kind: fact
+  build_layer: L2  # refs fact_player_round (identity reconstruction, multikill_players) and fact_trade (trade atoms)
+  spec_card: gold/models/marts/gold_v2/specs/fact_team_round.md
+  description: >-
+    One row per team per round (2 rows per round). Round outcomes, volume atoms,
+    the C3 own_buy_type axis, and the stamped team_identity_key; build source of
+    dim_team_identity (DD7).
+grain:
+  statement: One row per team per round; team appears only if present in team_event_states or team_states for an in-scope round.
+  key_columns: [match_id, map_partition, round_num, team_id]  # team_id is the side id (2=T, 3=CT)
+  partition_key: match_date
+defaults:
+  identity_policy: strict_hltv  # C8 per-grain default: team/role measures
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: map, column: map_name, type: categorical, filter_key_allowed: true}
+  - {name: event, column: event_key, type: categorical, filter_key_allowed: true}
+  - {name: team, column: team_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver, note: "nullable per DD3; player-majority reconstruction fallback (provenance player_majority_reconstruction)"}
+  - {name: team_canonical_name, column: team_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: team_identity_key, column: team_identity_key, type: identity, filter_key_allowed: true, note: "anti-flicker key stamped at build: one key per team per map (swap-invariant starting-side slot, resolved at map level; see gold_pipeline.team_identity_key); consumed by dim_team_identity (DD7 SSOT); join dim on (match_id, map_partition, team_identity_key), NEVER on team_id (side id flips at half-time)"}
+  - {name: team_identity_status, column: team_identity_status, type: identity_status, filter_key_allowed: false, provenance: silver_identity_resolver, note: "silver vocab + reconstructed_from_player_rounds"}
+  - {name: side, column: team_side, type: categorical, filter_key_allowed: true, values: ['CT', 'T']}
+  # C3 adjudication (Wave B review F3): the event-state axis carries the label
+  # own_buy_type (label == its column); the plain 'buy_type' label belongs to the
+  # economy axis on fact_economy_round (exposed there as buy_type_economy).
+  - {name: own_buy_type, column: own_buy_type, type: categorical, filter_key_allowed: true, values: ['eco', 'force', 'full', 'unknown'], provenance: own_buy_type_equipment_state, note: "C3 equipment-state axis; 'unknown' = unresolved equipment. NEVER the same label as fact_economy_round's economy axis — lint bans an unlabeled 'buy_type'."}
+  - {name: is_pistol_round, column: is_pistol_round, type: categorical, filter_key_allowed: true, values: [0, 1], note: "round_num IN pistol_round_nums (1, 13); legacy-view arithmetic, DQ-enforced"}
+  - {name: half_number, column: half_number, type: categorical, filter_key_allowed: true, values: [1, 2, 3], note: "DD23: legacy arithmetic, rounds 1-12 -> 1, 13-24 -> 2, >24 -> 3 (overtime); NO extended OT numbering. Halves are round-number arithmetic, NOT side stints (the round-28 OT side swap breaks stint=half). Per-OT-period analysis is a query-time derivation off round_num ((round_num - 25) // 6 + 1, MR3 assumption); side (T/CT) is carried by the side dimension."}
+  - {name: team_tier, column: team_tier, type: graduated_band, as_of: team_tier, filter_key_allowed: false, provenance: team_rank_asof_bake, note: "R12"}
+  - {name: team_world_rank, column: team_world_rank, type: non_additive_attribute, filter_key_allowed: false, provenance: team_rank_asof_bake}
+  - {name: round_end_reason, column: round_end_reason_name, type: categorical, filter_key_allowed: true}
+  - {name: objective, column: objective, type: categorical, filter_key_allowed: true}
+  - {name: team_clan_name, column: team_clan_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: event_state_capture_status, column: event_state_capture_status, type: provenance, filter_key_allowed: false, provenance: boundary_state_selection}
+  - {name: start_state_source, column: start_state_source, type: provenance, filter_key_allowed: false, provenance: boundary_state_selection}
+
+measures:
+  - {name: team_rounds, column: '*', agg: count, additivity: additive, sparse: false, description: "Team-round rows (2 per round)."}
+  - {name: kills, column: kills, agg: sum, additivity: additive, sparse: false}
+  - {name: deaths, column: deaths, agg: sum, additivity: additive, sparse: false}
+  - {name: trade_kills, column: trade_kills, agg: sum, additivity: distinct_count_at_source, sparse: false, note: "COUNT(DISTINCT trade_event_key) from fact_trade at the 5s window (DD11); additive at this grain, NON-additive across rollup grains without re-distinct (lint distinct-count class)"}
+  - {name: traded_deaths, column: traded_deaths, agg: sum, additivity: distinct_count_at_source, sparse: false, note: "COUNT(DISTINCT death_event_key) from fact_trade; same distinct-count class"}
+  - {name: damage_dealt, column: damage_dealt, agg: sum, additivity: additive, sparse: false, note: "includes team damage (team complement in team_damage)"}
+  - {name: team_damage, column: team_damage, agg: sum, additivity: additive, sparse: false}
+  - name: plants
+    column: plants
+    agg: sum
+    additivity: additive
+    sparse: false
+    folded_into: fact_match_team.plants
+  - name: defuse_attempts
+    column: defuse_attempts
+    agg: sum
+    additivity: distinct_count_at_source
+    sparse: false
+    note: "COUNT(DISTINCT concat dedupe key) — globally unique key, additive across grains; distinct-count class retained for lint"
+    folded_into: fact_match_team.defuse_attempts
+  - name: successful_defuses
+    column: successful_defuses
+    agg: sum
+    additivity: additive
+    sparse: false
+    folded_into: fact_match_team.successful_defuses
+  - {name: multikill_players, column: multikill_players, agg: sum, additivity: additive, sparse: false, note: "N3: count of fact_player_round rows in multikill threshold classes; derived once at player-round, counted here"}
+  - name: rounds_won
+    column: round_won
+    agg: sum
+    additivity: additive
+    sparse: false
+    note: "DQ: round_won = (winner_team_id = team_id)"
+    deviations:
+      - ref: DD22
+        description: >-
+          fact_team_round stores round_won as 0/1 (winner_team_id = team_id).
+          Downstream fact_match_player rounds_won uses SUM(COALESCE(round_won,0))
+          legacy ELSE-0 semantics, while DD22 mandates NULL on unresolved /
+          no-winner rounds. Divergence is documented; not reconciled in this
+          build.
+  - {name: opening_kill_rounds, column: opening_kill_for_team, agg: sum, additivity: additive, sparse: true}
+  # Non-additive snapshots.
+  - {name: ct_score, column: ct_score, agg: none, additivity: non_additive, sparse: false, note: "per-round scoreboard snapshot, never SUM"}
+  - {name: t_score, column: t_score, agg: none, additivity: non_additive, sparse: false}
+  - {name: start_money, column: start_money, agg: none, additivity: non_additive, sparse: true, provenance: boundary_state_selection, note: "freeze-END tactical-start boundary (post-buy)"}
+  - {name: start_equipment_value, column: start_equipment_value, agg: none, additivity: non_additive, sparse: true, provenance: boundary_state_selection, note: "source column of the own_buy_type CASE"}
+
+metrics:
+  - name: round_win_rate
+    family: ratio
+    expression: sum(rounds_won) / nullif(sum(team_rounds), 0)
+    measures: [rounds_won, team_rounds]
+    filter_scope: team_basic
+    status: canonical
+  - name: team_kills_per_round
+    family: ratio
+    expression: sum(kills) / nullif(sum(team_rounds), 0)
+    measures: [kills, team_rounds]
+    filter_scope: team_basic
+    status: canonical
+    note: "N4: team-grain KPR = avg(kills) === sum/count — same math as player sum-divide; the measure is grain-parametric."
+  - name: team_damage_per_round
+    family: ratio
+    expression: sum(damage_dealt) / nullif(sum(team_rounds), 0)
+    measures: [damage_dealt, team_rounds]
+    filter_scope: team_basic
+    status: canonical
+  - name: defuse_success_rate
+    family: ratio
+    expression: sum(successful_defuses) / nullif(sum(defuse_attempts), 0)
+    measures: [successful_defuses, defuse_attempts]
+    filter_scope: team_basic
+    status: canonical
+  - name: plants_per_round
+    family: ratio
+    expression: sum(plants) / nullif(sum(team_rounds), 0)
+    measures: [plants, team_rounds]
+    filter_scope: team_basic
+    status: canonical
+  - name: own_buy_type_distribution
+    family: derived
+    expression: share of team_rounds grouped by own_buy_type, 'unknown' as its own native bucket
+    measures: [team_rounds]
+    dimensions_used: [own_buy_type]
+    filter_scope: team_basic
+    status: canonical
+    note: "N7 bucket rule per the C3 resolution: 'unknown' is a REAL bucket on this axis (NULL equipment mapped at build); no coalesce needed here."
+  - name: opening_kill_for_team_share
+    family: ratio
+    expression: sum(opening_kill_rounds) / nullif(sum(team_rounds), 0)
+    measures: [opening_kill_rounds, team_rounds]
+    filter_scope: team_basic
+    status: canonical
+  - name: multikill_player_rounds_per_round
+    family: ratio
+    expression: sum(multikill_players) / nullif(sum(team_rounds), 0)
+    measures: [multikill_players, team_rounds]
+    filter_scope: team_basic
+    status: canonical
+  # C6 canonical win-after-opening-kill is declared on fact_match_team.yaml
+  # (match-summary precomputed atoms); C7 trade_kill_share_team likewise
+  # (stint-grain population). Both consume this fact's atoms via rollup.
+
+caveats:
+  - "Policy-neutral (DD3): unresolved teams KEPT, team_hltv_id may be NULL; strict_hltv is the C8 default, declared per measure, never a mart filter."
+  - "Trade atoms inherit fact_trade's MNAR caveat: kills with NULL round_time_from_freeze_end are excluded from pairing (missingness concentrated in early coverage)."
+  - "own_buy_type: start_equipment_value IS NULL => 'unknown' (DQ-enforced); deliberate change vs the old ELSE-'full' fallthrough."
+  - "identity_canonical_coverage floor re-derived from the first full-history v2 build (legacy reference 95.0/5.0 documented, not copied)."

@@ -1,0 +1,176 @@
+version: 2
+
+# ============================================================================
+# fact_position_sample + its mart-local scoped int — windowed DQ suite
+# (specs/fact_position_sample.md §6, specs/_crosscutting.md).
+#
+# The terminal fact is a PYTHON model, so its schema contract uses the
+# schema_contract macro (DESCRIBEs the on-disk Delta table — delta_path
+# override to the v2 parallel prefix, DD18). The mart-local scoped int is a
+# SQL model writing a dbt-internal DuckDB table (no Delta to introspect), so
+# it carries a NATIVE dbt contract — the same deviation as the shared ints
+# and the other marts' scoped ints.
+#
+# All tests are window-scoped (gold_scope_predicate_optional via the
+# windowed macros in macros/test_gold_v2_windowed.sql); 0 in-window rows
+# passes vacuously.
+#
+# NO structural floor: the former floor 2026-02-17 described a
+# silver defect, not missing data. The parser's player sampler never set
+# round_time_from_freeze_end (0.0, empty source); silver now takes it from
+# bronze team_states of the same tick (NULL where no agreed snapshot exists),
+# so pre-2026-02-17 dates and the nine sample dates that had no rows get rows.
+# The suite carries NO minimum-row-count / volume test (card §6: volume
+# assertions, if any, are rate/bound-based, never exact counts).
+#
+# Identity-free by design (card §5, DD3-consistent; catalog defaults
+# identity_policy: keep_all): NO identity-resolution columns, no dim joins,
+# so identity_canonical_coverage does not apply to this fact.
+# ============================================================================
+
+models:
+  # ------------------------------------------------------------------ #
+  # Mart-local scoped int (fact_position_sample.md §2)                 #
+  # ------------------------------------------------------------------ #
+  - name: int_position_sample_player_states_scoped
+    description: >
+      fact_position_sample mart-local scoped read of silver.player_states:
+      window predicate in the first CTE + int_run_scope round-key join +
+      the band pre-filter (nonnull steam id / round time, nonblank place,
+      round_time_from_freeze_end within +/-2s of any sample offset — the
+      pushdown-era scan reducer). The ONLY v2 consumer of tick-level
+      player_states besides int_player_round_identity (card §2 exception);
+      NOT for identity resolution (no identity columns projected).
+    contract:
+      enforced: true
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: steam_id_64, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: team_id, data_type: INTEGER}
+      - {name: team, data_type: VARCHAR}
+      - {name: tick, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: game_time, data_type: DOUBLE}
+      - {name: round_time_from_freeze_end, data_type: DOUBLE, tests: [not_null_windowed]}
+      - {name: player_last_place_name, data_type: VARCHAR, tests: [not_null_windowed]}
+
+  # ------------------------------------------------------------------ #
+  # fact_position_sample — the position-sample fact (terminal python)  #
+  # ------------------------------------------------------------------ #
+  - name: fact_position_sample
+    description: >
+      gold_v2 position-sample fact: one row per player x round x sample
+      offset (match_id, map_partition, round_num, player_steam_id,
+      sample_offset_seconds) with sample_offset_seconds in {10, 25, 40} —
+      the nearest-at-or-after banded player-state snapshot at each fixed
+      post-freeze offset. SPARSE by design: a player with no banded state
+      at an offset emits NO row for that offset (not zero-filled). Lean by
+      design: no measures (every column is a key or a non-additive attribute
+      of the chosen snapshot), no match-context block, identity-FREE (card
+      §5 — identity enrichment is consumer-side via player_steam_id).
+      No structural floor (see header). Spec card: specs/fact_position_sample.md.
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            # v2 parallel prefix (DD18) — the macro default would resolve the
+            # FROZEN legacy warehouse/gold/ prefix.
+            delta_path: "{{ gold_v2_delta_path('fact_position_sample') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: player_steam_id, data_type: BIGINT}
+              - {name: sample_offset_seconds, data_type: INTEGER}
+              - {name: match_date, data_type: DATE}
+              - {name: player_team_id, data_type: INTEGER}
+              - {name: player_side, data_type: VARCHAR}
+              - {name: target_round_time_from_freeze_end, data_type: DOUBLE}
+              - {name: sampled_tick, data_type: BIGINT}
+              - {name: sampled_game_time, data_type: DOUBLE}
+              - {name: sampled_round_time_from_freeze_end, data_type: DOUBLE}
+              - {name: sample_time_delta_seconds, data_type: DOUBLE}
+              - {name: sample_selection_method, data_type: VARCHAR}
+              - {name: player_last_place_name, data_type: VARCHAR}
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+      # Grain-key uniqueness (card §1/§6): 1:1 per 5-col key by the
+      # arg_min-per-grain collapse.
+      - unique_combination_windowed:
+          description: "Grain uniqueness on (match_id, map_partition, round_num, player_steam_id, sample_offset_seconds)."
+          arguments:
+            column_names: [match_id, map_partition, round_num, player_steam_id, sample_offset_seconds]
+          config:
+            tags: ['gold_v2', 'dq']
+      # The structural-floor test (no row with match_date < 2026-02-17) is
+      # removed: silver now fills player_states round time from
+      # bronze team_states, so rows before that date are correct data.
+      # Cross-column consistency (card §6; windowed).
+      - no_rows_where_windowed:
+          description: "Sample within the candidate band: abs(sample_time_delta_seconds) <= 2.0 (policies.yaml position_sample_band_seconds)."
+          arguments:
+            predicate: "abs(sample_time_delta_seconds) > 2.0"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Signed delta identity: sample_time_delta_seconds = sampled_round_time_from_freeze_end - target_round_time_from_freeze_end (tie-invariant: rank ties imply equal round_time, so the arg_min selection cannot mix values here)."
+          arguments:
+            predicate: "sample_time_delta_seconds <> sampled_round_time_from_freeze_end - target_round_time_from_freeze_end"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Selection-method consistency: sample_selection_method = CASE WHEN sample_time_delta_seconds >= 0 THEN 'nearest_at_or_after' ELSE 'nearest_before' END."
+          arguments:
+            predicate: "(sample_time_delta_seconds >= 0 AND sample_selection_method <> 'nearest_at_or_after') OR (sample_time_delta_seconds < 0 AND sample_selection_method <> 'nearest_before')"
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, tests: [not_null_windowed]}
+      - {name: map_partition, tests: [not_null_windowed]}
+      - {name: round_num, tests: [not_null_windowed]}
+      - name: player_steam_id
+        description: >
+          Raw steam key (identity_raw; NOT identity-resolved — this fact is
+          identity-free by design, card §5; consumer-side enrichment via
+          dim_player_identity / fact_player_round).
+        tests: [not_null_windowed]
+      - name: sample_offset_seconds
+        description: >
+          Requested post-freeze sample offset in seconds; the three fixed
+          offsets (policies.yaml position_sample_offsets_seconds).
+        tests:
+          - not_null_windowed
+          - accepted_values_windowed:
+              arguments:
+                values: [10, 25, 40]
+              config:
+                tags: ['gold_v2', 'dq']
+      - {name: match_date, tests: [not_null_windowed]}
+      - name: player_side
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T', 'Unassigned', 'Spectator']
+              config:
+                tags: ['gold_v2', 'dq']
+      - {name: target_round_time_from_freeze_end, tests: [not_null_windowed]}
+      - {name: sampled_tick, tests: [not_null_windowed]}
+      - {name: sampled_round_time_from_freeze_end, tests: [not_null_windowed]}
+      - {name: sample_time_delta_seconds, tests: [not_null_windowed]}
+      - name: sample_selection_method
+        tests:
+          - not_null_windowed
+          - accepted_values_windowed:
+              arguments:
+                values: ['nearest_at_or_after', 'nearest_before']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: player_last_place_name
+        description: >
+          Nonblank named map place from the selected snapshot (nonblank by
+          construction — the final build filter; catalog 'place' dimension).
+        tests: [not_null_windowed]

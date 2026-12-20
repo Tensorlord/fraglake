@@ -1,0 +1,1760 @@
+{
+  "target_spec": {
+    "label_col": "is_leftover_label",
+    "mode": "group_multiclass",
+    "primary_metric": "multiclass_logloss"
+  },
+  "best_model": "rf",
+  "primary_metric": {
+    "challenger": 1.6476335958741308,
+    "production": null,
+    "absolute_delta": null,
+    "required_relative_improvement": 0.0,
+    "required_absolute_improvement": null,
+    "pass": false
+  },
+  "rolling_backtest": {
+    "status": "pass",
+    "pass": true,
+    "fold_count": 41,
+    "window_count": 41,
+    "primary_metric_value": 1.6476335958741308,
+    "failures": []
+  },
+  "rolling_backtest_fold_count": 41,
+  "rolling_backtest_windows": [
+    {
+      "fold_index": 0,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-01-24T07:00:00",
+      "train_end_time": "2026-02-13T20:15:00",
+      "test_start_time": "2026-02-13T22:00:00",
+      "test_end_time": "2026-02-16T11:40:00"
+    },
+    {
+      "fold_index": 1,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-01-28T19:10:00",
+      "train_end_time": "2026-02-16T11:40:00",
+      "test_start_time": "2026-02-16T12:00:00",
+      "test_end_time": "2026-02-19T02:00:00"
+    },
+    {
+      "fold_index": 2,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-01T18:30:00",
+      "train_end_time": "2026-02-19T02:00:00",
+      "test_start_time": "2026-02-19T02:00:00",
+      "test_end_time": "2026-02-21T18:00:00"
+    },
+    {
+      "fold_index": 3,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-06T13:20:00",
+      "train_end_time": "2026-02-21T18:00:00",
+      "test_start_time": "2026-02-21T18:00:00",
+      "test_end_time": "2026-02-24T10:00:00"
+    },
+    {
+      "fold_index": 4,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-10T19:00:00",
+      "train_end_time": "2026-02-24T10:00:00",
+      "test_start_time": "2026-02-24T10:00:00",
+      "test_end_time": "2026-02-26T18:00:00"
+    },
+    {
+      "fold_index": 5,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-13T22:00:00",
+      "train_end_time": "2026-02-26T18:00:00",
+      "test_start_time": "2026-02-26T18:00:00",
+      "test_end_time": "2026-03-01T11:00:00"
+    },
+    {
+      "fold_index": 6,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-16T12:00:00",
+      "train_end_time": "2026-03-01T11:00:00",
+      "test_start_time": "2026-03-01T11:00:00",
+      "test_end_time": "2026-03-04T09:45:00"
+    },
+    {
+      "fold_index": 7,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-19T02:00:00",
+      "train_end_time": "2026-03-04T09:45:00",
+      "test_start_time": "2026-03-04T10:00:00",
+      "test_end_time": "2026-03-06T15:20:00"
+    },
+    {
+      "fold_index": 8,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-21T18:00:00",
+      "train_end_time": "2026-03-06T15:20:00",
+      "test_start_time": "2026-03-06T15:40:00",
+      "test_end_time": "2026-03-08T21:00:00"
+    },
+    {
+      "fold_index": 9,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-24T10:00:00",
+      "train_end_time": "2026-03-08T21:00:00",
+      "test_start_time": "2026-03-08T21:00:00",
+      "test_end_time": "2026-03-11T09:00:00"
+    },
+    {
+      "fold_index": 10,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-26T18:00:00",
+      "train_end_time": "2026-03-11T09:00:00",
+      "test_start_time": "2026-03-11T09:00:00",
+      "test_end_time": "2026-03-14T03:30:00"
+    },
+    {
+      "fold_index": 11,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-01T11:00:00",
+      "train_end_time": "2026-03-14T03:30:00",
+      "test_start_time": "2026-03-14T03:30:00",
+      "test_end_time": "2026-03-17T09:15:00"
+    },
+    {
+      "fold_index": 12,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-04T10:00:00",
+      "train_end_time": "2026-03-17T09:15:00",
+      "test_start_time": "2026-03-17T09:15:00",
+      "test_end_time": "2026-03-20T17:00:00"
+    },
+    {
+      "fold_index": 13,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-06T15:40:00",
+      "train_end_time": "2026-03-20T17:00:00",
+      "test_start_time": "2026-03-20T17:15:00",
+      "test_end_time": "2026-03-23T10:00:00"
+    },
+    {
+      "fold_index": 14,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-08T21:00:00",
+      "train_end_time": "2026-03-23T10:00:00",
+      "test_start_time": "2026-03-23T10:00:00",
+      "test_end_time": "2026-03-25T08:10:00"
+    },
+    {
+      "fold_index": 15,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-11T09:00:00",
+      "train_end_time": "2026-03-25T08:10:00",
+      "test_start_time": "2026-03-25T09:00:00",
+      "test_end_time": "2026-03-27T19:45:00"
+    },
+    {
+      "fold_index": 16,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-14T03:30:00",
+      "train_end_time": "2026-03-27T19:45:00",
+      "test_start_time": "2026-03-27T20:00:00",
+      "test_end_time": "2026-03-29T13:20:00"
+    },
+    {
+      "fold_index": 17,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-17T09:15:00",
+      "train_end_time": "2026-03-29T13:20:00",
+      "test_start_time": "2026-03-29T14:00:00",
+      "test_end_time": "2026-03-31T11:15:00"
+    },
+    {
+      "fold_index": 18,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-20T17:15:00",
+      "train_end_time": "2026-03-31T11:15:00",
+      "test_start_time": "2026-03-31T11:30:00",
+      "test_end_time": "2026-04-01T17:15:00"
+    },
+    {
+      "fold_index": 19,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-23T10:00:00",
+      "train_end_time": "2026-04-01T17:15:00",
+      "test_start_time": "2026-04-01T17:20:00",
+      "test_end_time": "2026-04-03T10:00:00"
+    },
+    {
+      "fold_index": 20,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-25T09:00:00",
+      "train_end_time": "2026-04-03T10:00:00",
+      "test_start_time": "2026-04-03T10:00:00",
+      "test_end_time": "2026-04-05T02:00:00"
+    },
+    {
+      "fold_index": 21,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-27T20:00:00",
+      "train_end_time": "2026-04-05T02:00:00",
+      "test_start_time": "2026-04-05T03:30:00",
+      "test_end_time": "2026-04-08T01:00:00"
+    },
+    {
+      "fold_index": 22,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-29T14:00:00",
+      "train_end_time": "2026-04-08T01:00:00",
+      "test_start_time": "2026-04-08T01:00:00",
+      "test_end_time": "2026-04-12T21:30:00"
+    },
+    {
+      "fold_index": 23,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-31T11:30:00",
+      "train_end_time": "2026-04-12T21:30:00",
+      "test_start_time": "2026-04-13T00:15:00",
+      "test_end_time": "2026-04-19T16:00:00"
+    },
+    {
+      "fold_index": 24,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-01T17:20:00",
+      "train_end_time": "2026-04-19T16:00:00",
+      "test_start_time": "2026-04-19T17:00:00",
+      "test_end_time": "2026-04-24T22:00:00"
+    },
+    {
+      "fold_index": 25,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-03T10:00:00",
+      "train_end_time": "2026-04-24T22:00:00",
+      "test_start_time": "2026-04-24T22:00:00",
+      "test_end_time": "2026-04-26T21:00:00"
+    },
+    {
+      "fold_index": 26,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-05T03:30:00",
+      "train_end_time": "2026-04-26T21:00:00",
+      "test_start_time": "2026-04-26T21:00:00",
+      "test_end_time": "2026-04-30T07:20:00"
+    },
+    {
+      "fold_index": 27,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-08T01:00:00",
+      "train_end_time": "2026-04-30T07:20:00",
+      "test_start_time": "2026-04-30T07:20:00",
+      "test_end_time": "2026-05-02T21:30:00"
+    },
+    {
+      "fold_index": 28,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-13T00:15:00",
+      "train_end_time": "2026-05-02T21:30:00",
+      "test_start_time": "2026-05-02T21:30:00",
+      "test_end_time": "2026-05-09T06:50:00"
+    },
+    {
+      "fold_index": 29,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-19T17:00:00",
+      "train_end_time": "2026-05-09T06:50:00",
+      "test_start_time": "2026-05-09T07:05:00",
+      "test_end_time": "2026-05-12T14:00:00"
+    },
+    {
+      "fold_index": 30,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-24T22:00:00",
+      "train_end_time": "2026-05-12T14:00:00",
+      "test_start_time": "2026-05-12T14:00:00",
+      "test_end_time": "2026-05-16T17:00:00"
+    },
+    {
+      "fold_index": 31,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-26T21:00:00",
+      "train_end_time": "2026-05-16T17:00:00",
+      "test_start_time": "2026-05-16T17:10:00",
+      "test_end_time": "2026-05-21T11:00:00"
+    },
+    {
+      "fold_index": 32,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-30T07:20:00",
+      "train_end_time": "2026-05-21T11:00:00",
+      "test_start_time": "2026-05-21T11:00:00",
+      "test_end_time": "2026-05-23T18:00:00"
+    },
+    {
+      "fold_index": 33,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-02T21:30:00",
+      "train_end_time": "2026-05-23T18:00:00",
+      "test_start_time": "2026-05-23T18:00:00",
+      "test_end_time": "2026-05-27T01:00:00"
+    },
+    {
+      "fold_index": 34,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-09T07:05:00",
+      "train_end_time": "2026-05-27T01:00:00",
+      "test_start_time": "2026-05-27T08:00:00",
+      "test_end_time": "2026-05-29T17:05:00"
+    },
+    {
+      "fold_index": 35,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-12T14:00:00",
+      "train_end_time": "2026-05-29T17:05:00",
+      "test_start_time": "2026-05-29T18:00:00",
+      "test_end_time": "2026-06-03T08:00:00"
+    },
+    {
+      "fold_index": 36,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-16T17:10:00",
+      "train_end_time": "2026-06-03T08:00:00",
+      "test_start_time": "2026-06-03T11:00:00",
+      "test_end_time": "2026-06-08T08:00:00"
+    },
+    {
+      "fold_index": 37,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-21T11:00:00",
+      "train_end_time": "2026-06-08T08:00:00",
+      "test_start_time": "2026-06-08T08:00:00",
+      "test_end_time": "2026-06-13T11:00:00"
+    },
+    {
+      "fold_index": 38,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-23T18:00:00",
+      "train_end_time": "2026-06-13T11:00:00",
+      "test_start_time": "2026-06-13T11:00:00",
+      "test_end_time": "2026-06-19T17:30:00"
+    },
+    {
+      "fold_index": 39,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-27T08:00:00",
+      "train_end_time": "2026-06-19T17:30:00",
+      "test_start_time": "2026-06-19T17:30:00",
+      "test_end_time": "2026-06-28T11:00:00"
+    },
+    {
+      "fold_index": 40,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-29T18:00:00",
+      "train_end_time": "2026-06-28T11:00:00",
+      "test_start_time": "2026-06-28T11:00:00",
+      "test_end_time": "2026-07-04T19:35:00"
+    }
+  ],
+  "baseline_backtests": {
+    "popularity_leftover": {
+      "fold_count": 41,
+      "primary_metric": "multiclass_logloss",
+      "primary_metric_mean": 1.9162138753276257,
+      "primary_metric_std": 0.02768968785886735,
+      "aggregate_test": {
+        "multiclass_logloss": 1.9162138753276257,
+        "row_brier": 0.12124709639953542,
+        "skipped_matches": 0.04878048780487805,
+        "top1_accuracy": 0.17568554499104314,
+        "top2_hit_rate": 0.35993178999586606,
+        "valid_groups": 119.95121951219512,
+        "valid_matches": 119.95121951219512
+      },
+      "fold_metrics": [
+        {
+          "fold_index": 0,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-01-24T07:00:00",
+          "train_end_time": "2026-02-13T20:15:00",
+          "test_start_time": "2026-02-13T22:00:00",
+          "test_end_time": "2026-02-16T11:40:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9201616328995803,
+            "top1_accuracy": 0.17666666666666667,
+            "top2_hit_rate": 0.3516666666666667,
+            "row_brier": 0.1214468253968254
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8819558181016984,
+            "top1_accuracy": 0.13333333333333333,
+            "top2_hit_rate": 0.36666666666666664,
+            "row_brier": 0.12001349206349204
+          }
+        },
+        {
+          "fold_index": 1,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-01-28T19:10:00",
+          "train_end_time": "2026-02-16T11:40:00",
+          "test_start_time": "2026-02-16T12:00:00",
+          "test_end_time": "2026-02-19T02:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9078789243437955,
+            "top1_accuracy": 0.19333333333333333,
+            "top2_hit_rate": 0.37333333333333335,
+            "row_brier": 0.1209626984126984
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9469039822123038,
+            "top1_accuracy": 0.20833333333333334,
+            "top2_hit_rate": 0.39166666666666666,
+            "row_brier": 0.12223571428571428
+          }
+        },
+        {
+          "fold_index": 2,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-01T18:30:00",
+          "train_end_time": "2026-02-19T02:00:00",
+          "test_start_time": "2026-02-19T02:00:00",
+          "test_end_time": "2026-02-21T18:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9100982801905328,
+            "top1_accuracy": 0.20166666666666666,
+            "top2_hit_rate": 0.3883333333333333,
+            "row_brier": 0.12098571428571428
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9167040013711505,
+            "top1_accuracy": 0.20833333333333334,
+            "top2_hit_rate": 0.31666666666666665,
+            "row_brier": 0.12140714285714285
+          }
+        },
+        {
+          "fold_index": 3,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-06T13:20:00",
+          "train_end_time": "2026-02-21T18:00:00",
+          "test_start_time": "2026-02-21T18:00:00",
+          "test_end_time": "2026-02-24T10:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9163001967541171,
+            "top1_accuracy": 0.2,
+            "top2_hit_rate": 0.37,
+            "row_brier": 0.1212388888888889
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.949663813720019,
+            "top1_accuracy": 0.1,
+            "top2_hit_rate": 0.3,
+            "row_brier": 0.12280079365079366
+          }
+        },
+        {
+          "fold_index": 4,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-10T19:00:00",
+          "train_end_time": "2026-02-24T10:00:00",
+          "test_start_time": "2026-02-24T10:00:00",
+          "test_end_time": "2026-02-26T18:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9155945835386339,
+            "top1_accuracy": 0.18333333333333332,
+            "top2_hit_rate": 0.3616666666666667,
+            "row_brier": 0.12124126984126983
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9351105886503144,
+            "top1_accuracy": 0.18333333333333332,
+            "top2_hit_rate": 0.30833333333333335,
+            "row_brier": 0.12204444444444446
+          }
+        },
+        {
+          "fold_index": 5,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-13T22:00:00",
+          "train_end_time": "2026-02-26T18:00:00",
+          "test_start_time": "2026-02-26T18:00:00",
+          "test_end_time": "2026-03-01T11:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.915858876093547,
+            "top1_accuracy": 0.18666666666666668,
+            "top2_hit_rate": 0.355,
+            "row_brier": 0.1212579365079365
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9201012199722534,
+            "top1_accuracy": 0.11666666666666667,
+            "top2_hit_rate": 0.3,
+            "row_brier": 0.1215
+          }
+        },
+        {
+          "fold_index": 6,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-16T12:00:00",
+          "train_end_time": "2026-03-01T11:00:00",
+          "test_start_time": "2026-03-01T11:00:00",
+          "test_end_time": "2026-03-04T09:45:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9236814007074388,
+            "top1_accuracy": 0.17666666666666667,
+            "top2_hit_rate": 0.3433333333333333,
+            "row_brier": 0.12156507936507938
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.891471979184799,
+            "top1_accuracy": 0.25,
+            "top2_hit_rate": 0.44166666666666665,
+            "row_brier": 0.12025238095238096
+          }
+        },
+        {
+          "fold_index": 7,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-19T02:00:00",
+          "train_end_time": "2026-03-04T09:45:00",
+          "test_start_time": "2026-03-04T10:00:00",
+          "test_end_time": "2026-03-06T15:20:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9080622486803873,
+            "top1_accuracy": 0.20333333333333334,
+            "top2_hit_rate": 0.38333333333333336,
+            "row_brier": 0.12091349206349204
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9112753898191512,
+            "top1_accuracy": 0.21666666666666667,
+            "top2_hit_rate": 0.43333333333333335,
+            "row_brier": 0.12096349206349205
+          }
+        },
+        {
+          "fold_index": 8,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-21T18:00:00",
+          "train_end_time": "2026-03-06T15:20:00",
+          "test_start_time": "2026-03-06T15:40:00",
+          "test_end_time": "2026-03-08T21:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9100275431796332,
+            "top1_accuracy": 0.20166666666666666,
+            "top2_hit_rate": 0.3883333333333333,
+            "row_brier": 0.12097619047619049
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9151560820642601,
+            "top1_accuracy": 0.175,
+            "top2_hit_rate": 0.4166666666666667,
+            "row_brier": 0.12116269841269842
+          }
+        },
+        {
+          "fold_index": 9,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-24T10:00:00",
+          "train_end_time": "2026-03-08T21:00:00",
+          "test_start_time": "2026-03-08T21:00:00",
+          "test_end_time": "2026-03-11T09:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9072077551038729,
+            "top1_accuracy": 0.20166666666666666,
+            "top2_hit_rate": 0.40166666666666667,
+            "row_brier": 0.12083650793650795
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9380413703128627,
+            "top1_accuracy": 0.125,
+            "top2_hit_rate": 0.3,
+            "row_brier": 0.12244523809523811
+          }
+        },
+        {
+          "fold_index": 10,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-26T18:00:00",
+          "train_end_time": "2026-03-11T09:00:00",
+          "test_start_time": "2026-03-11T09:00:00",
+          "test_end_time": "2026-03-14T03:30:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.90535846573695,
+            "top1_accuracy": 0.20166666666666666,
+            "top2_hit_rate": 0.39166666666666666,
+            "row_brier": 0.12082063492063493
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9242243074714545,
+            "top1_accuracy": 0.175,
+            "top2_hit_rate": 0.325,
+            "row_brier": 0.12173888888888891
+          }
+        },
+        {
+          "fold_index": 11,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-01T11:00:00",
+          "train_end_time": "2026-03-14T03:30:00",
+          "test_start_time": "2026-03-14T03:30:00",
+          "test_end_time": "2026-03-17T09:15:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9045598326566056,
+            "top1_accuracy": 0.2,
+            "top2_hit_rate": 0.38333333333333336,
+            "row_brier": 0.12084206349206349
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9215112459203663,
+            "top1_accuracy": 0.18333333333333332,
+            "top2_hit_rate": 0.35,
+            "row_brier": 0.12149126984126984
+          }
+        },
+        {
+          "fold_index": 12,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-04T10:00:00",
+          "train_end_time": "2026-03-17T09:15:00",
+          "test_start_time": "2026-03-17T09:15:00",
+          "test_end_time": "2026-03-20T17:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9117667824076647,
+            "top1_accuracy": 0.19833333333333333,
+            "top2_hit_rate": 0.365,
+            "row_brier": 0.12112539682539682
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9109809179863433,
+            "top1_accuracy": 0.15833333333333333,
+            "top2_hit_rate": 0.375,
+            "row_brier": 0.12115238095238096
+          }
+        },
+        {
+          "fold_index": 13,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-06T15:40:00",
+          "train_end_time": "2026-03-20T17:00:00",
+          "test_start_time": "2026-03-20T17:15:00",
+          "test_end_time": "2026-03-23T10:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9101468657479768,
+            "top1_accuracy": 0.18666666666666668,
+            "top2_hit_rate": 0.3566666666666667,
+            "row_brier": 0.12109603174603176
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.919045175774247,
+            "top1_accuracy": 0.14166666666666666,
+            "top2_hit_rate": 0.4,
+            "row_brier": 0.12138015873015874
+          }
+        },
+        {
+          "fold_index": 14,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-08T21:00:00",
+          "train_end_time": "2026-03-23T10:00:00",
+          "test_start_time": "2026-03-23T10:00:00",
+          "test_end_time": "2026-03-25T08:10:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9060107610220367,
+            "top1_accuracy": 0.20166666666666666,
+            "top2_hit_rate": 0.37333333333333335,
+            "row_brier": 0.1208873015873016
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9132932098212123,
+            "top1_accuracy": 0.15833333333333333,
+            "top2_hit_rate": 0.35833333333333334,
+            "row_brier": 0.12122777777777778
+          }
+        },
+        {
+          "fold_index": 15,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-11T09:00:00",
+          "train_end_time": "2026-03-25T08:10:00",
+          "test_start_time": "2026-03-25T09:00:00",
+          "test_end_time": "2026-03-27T19:45:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9044606300440299,
+            "top1_accuracy": 0.19666666666666666,
+            "top2_hit_rate": 0.38333333333333336,
+            "row_brier": 0.12080873015873016
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9109605660070208,
+            "top1_accuracy": 0.2,
+            "top2_hit_rate": 0.375,
+            "row_brier": 0.12103650793650794
+          }
+        },
+        {
+          "fold_index": 16,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-14T03:30:00",
+          "train_end_time": "2026-03-27T19:45:00",
+          "test_start_time": "2026-03-27T20:00:00",
+          "test_end_time": "2026-03-29T13:20:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9020249684595896,
+            "top1_accuracy": 0.19833333333333333,
+            "top2_hit_rate": 0.39,
+            "row_brier": 0.12070952380952381
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9541730273715956,
+            "top1_accuracy": 0.08333333333333333,
+            "top2_hit_rate": 0.30833333333333335,
+            "row_brier": 0.12277460317460316
+          }
+        },
+        {
+          "fold_index": 17,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-17T09:15:00",
+          "train_end_time": "2026-03-29T13:20:00",
+          "test_start_time": "2026-03-29T14:00:00",
+          "test_end_time": "2026-03-31T11:15:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9055390260394036,
+            "top1_accuracy": 0.20333333333333334,
+            "top2_hit_rate": 0.385,
+            "row_brier": 0.12083412698412697
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8832114249353074,
+            "top1_accuracy": 0.20833333333333334,
+            "top2_hit_rate": 0.35833333333333334,
+            "row_brier": 0.12016587301587302
+          }
+        },
+        {
+          "fold_index": 18,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-20T17:15:00",
+          "train_end_time": "2026-03-31T11:15:00",
+          "test_start_time": "2026-03-31T11:30:00",
+          "test_end_time": "2026-04-01T17:15:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9040396065608867,
+            "top1_accuracy": 0.20166666666666666,
+            "top2_hit_rate": 0.375,
+            "row_brier": 0.12081428571428572
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8602862127053257,
+            "top1_accuracy": 0.26666666666666666,
+            "top2_hit_rate": 0.45,
+            "row_brier": 0.1189793650793651
+          }
+        },
+        {
+          "fold_index": 19,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-23T10:00:00",
+          "train_end_time": "2026-04-01T17:15:00",
+          "test_start_time": "2026-04-01T17:20:00",
+          "test_end_time": "2026-04-03T10:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8932115665803486,
+            "top1_accuracy": 0.215,
+            "top2_hit_rate": 0.39666666666666667,
+            "row_brier": 0.12037222222222221
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8620376661087754,
+            "top1_accuracy": 0.25833333333333336,
+            "top2_hit_rate": 0.425,
+            "row_brier": 0.11909206349206349
+          }
+        },
+        {
+          "fold_index": 20,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-25T09:00:00",
+          "train_end_time": "2026-04-03T10:00:00",
+          "test_start_time": "2026-04-03T10:00:00",
+          "test_end_time": "2026-04-05T02:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.883291908080014,
+            "top1_accuracy": 0.22666666666666666,
+            "top2_hit_rate": 0.4066666666666667,
+            "row_brier": 0.11995396825396827
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9088475276799732,
+            "top1_accuracy": 0.15833333333333333,
+            "top2_hit_rate": 0.35,
+            "row_brier": 0.12124841269841269
+          }
+        },
+        {
+          "fold_index": 21,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-27T20:00:00",
+          "train_end_time": "2026-04-05T02:00:00",
+          "test_start_time": "2026-04-05T03:30:00",
+          "test_end_time": "2026-04-08T01:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8799266702722972,
+            "top1_accuracy": 0.22333333333333333,
+            "top2_hit_rate": 0.405,
+            "row_brier": 0.11987460317460319
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9190134472197,
+            "top1_accuracy": 0.21666666666666667,
+            "top2_hit_rate": 0.35833333333333334,
+            "row_brier": 0.121284126984127
+          }
+        },
+        {
+          "fold_index": 22,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-29T14:00:00",
+          "train_end_time": "2026-04-08T01:00:00",
+          "test_start_time": "2026-04-08T01:00:00",
+          "test_end_time": "2026-04-12T21:30:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8749348267319723,
+            "top1_accuracy": 0.22166666666666668,
+            "top2_hit_rate": 0.405,
+            "row_brier": 0.1197174603174603
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9396982550711492,
+            "top1_accuracy": 0.20833333333333334,
+            "top2_hit_rate": 0.35,
+            "row_brier": 0.12200873015873016
+          }
+        },
+        {
+          "fold_index": 23,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-31T11:30:00",
+          "train_end_time": "2026-04-12T21:30:00",
+          "test_start_time": "2026-04-13T00:15:00",
+          "test_end_time": "2026-04-19T16:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8867233140985673,
+            "top1_accuracy": 0.22166666666666668,
+            "top2_hit_rate": 0.4033333333333333,
+            "row_brier": 0.12009285714285714
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.921610540997768,
+            "top1_accuracy": 0.18333333333333332,
+            "top2_hit_rate": 0.39166666666666666,
+            "row_brier": 0.12137142857142857
+          }
+        },
+        {
+          "fold_index": 24,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-01T17:20:00",
+          "train_end_time": "2026-04-19T16:00:00",
+          "test_start_time": "2026-04-19T17:00:00",
+          "test_end_time": "2026-04-24T22:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8989108525479559,
+            "top1_accuracy": 0.205,
+            "top2_hit_rate": 0.39166666666666666,
+            "row_brier": 0.12058015873015873
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8498445568337114,
+            "top1_accuracy": 0.25833333333333336,
+            "top2_hit_rate": 0.5083333333333333,
+            "row_brier": 0.1184873015873016
+          }
+        },
+        {
+          "fold_index": 25,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-03T10:00:00",
+          "train_end_time": "2026-04-24T22:00:00",
+          "test_start_time": "2026-04-24T22:00:00",
+          "test_end_time": "2026-04-26T21:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8965597479593528,
+            "top1_accuracy": 0.205,
+            "top2_hit_rate": 0.39666666666666667,
+            "row_brier": 0.12048333333333333
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.971226763700426,
+            "top1_accuracy": 0.15,
+            "top2_hit_rate": 0.2916666666666667,
+            "row_brier": 0.12346904761904762
+          }
+        },
+        {
+          "fold_index": 26,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-05T03:30:00",
+          "train_end_time": "2026-04-26T21:00:00",
+          "test_start_time": "2026-04-26T21:00:00",
+          "test_end_time": "2026-04-30T07:20:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9077555142241522,
+            "top1_accuracy": 0.20333333333333334,
+            "top2_hit_rate": 0.38166666666666665,
+            "row_brier": 0.1209031746031746
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.943141979338311,
+            "top1_accuracy": 0.175,
+            "top2_hit_rate": 0.3333333333333333,
+            "row_brier": 0.12227936507936507
+          }
+        },
+        {
+          "fold_index": 27,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-08T01:00:00",
+          "train_end_time": "2026-04-30T07:20:00",
+          "test_start_time": "2026-04-30T07:20:00",
+          "test_end_time": "2026-05-02T21:30:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9178869686880295,
+            "top1_accuracy": 0.195,
+            "top2_hit_rate": 0.375,
+            "row_brier": 0.12130079365079366
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9200499461784453,
+            "top1_accuracy": 0.11666666666666667,
+            "top2_hit_rate": 0.2833333333333333,
+            "row_brier": 0.1216595238095238
+          }
+        },
+        {
+          "fold_index": 28,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-13T00:15:00",
+          "train_end_time": "2026-05-02T21:30:00",
+          "test_start_time": "2026-05-02T21:30:00",
+          "test_end_time": "2026-05-09T06:50:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.914600127880226,
+            "top1_accuracy": 0.185,
+            "top2_hit_rate": 0.3616666666666667,
+            "row_brier": 0.1212079365079365
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9130129659278956,
+            "top1_accuracy": 0.19166666666666668,
+            "top2_hit_rate": 0.35833333333333334,
+            "row_brier": 0.12114920634920634
+          }
+        },
+        {
+          "fold_index": 29,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-19T17:00:00",
+          "train_end_time": "2026-05-09T06:50:00",
+          "test_start_time": "2026-05-09T07:05:00",
+          "test_end_time": "2026-05-12T14:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9149846934067687,
+            "top1_accuracy": 0.18166666666666667,
+            "top2_hit_rate": 0.3566666666666667,
+            "row_brier": 0.12123174603174602
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.91151822460671,
+            "top1_accuracy": 0.14166666666666666,
+            "top2_hit_rate": 0.3416666666666667,
+            "row_brier": 0.12123253968253968
+          }
+        },
+        {
+          "fold_index": 30,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-24T22:00:00",
+          "train_end_time": "2026-05-12T14:00:00",
+          "test_start_time": "2026-05-12T14:00:00",
+          "test_end_time": "2026-05-16T17:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.917847248663899,
+            "top1_accuracy": 0.19166666666666668,
+            "top2_hit_rate": 0.3616666666666667,
+            "row_brier": 0.12133968253968254
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9104977653915387,
+            "top1_accuracy": 0.11666666666666667,
+            "top2_hit_rate": 0.325,
+            "row_brier": 0.12133095238095239
+          }
+        },
+        {
+          "fold_index": 31,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-26T21:00:00",
+          "train_end_time": "2026-05-16T17:00:00",
+          "test_start_time": "2026-05-16T17:10:00",
+          "test_end_time": "2026-05-21T11:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9054663289132692,
+            "top1_accuracy": 0.18166666666666667,
+            "top2_hit_rate": 0.3616666666666667,
+            "row_brier": 0.12093650793650795
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9362365511132944,
+            "top1_accuracy": 0.15833333333333333,
+            "top2_hit_rate": 0.325,
+            "row_brier": 0.12204761904761906
+          }
+        },
+        {
+          "fold_index": 32,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-30T07:20:00",
+          "train_end_time": "2026-05-21T11:00:00",
+          "test_start_time": "2026-05-21T11:00:00",
+          "test_end_time": "2026-05-23T18:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9014576507975713,
+            "top1_accuracy": 0.18833333333333332,
+            "top2_hit_rate": 0.36666666666666664,
+            "row_brier": 0.12077698412698412
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.954612167130354,
+            "top1_accuracy": 0.16666666666666666,
+            "top2_hit_rate": 0.30833333333333335,
+            "row_brier": 0.12267539682539681
+          }
+        },
+        {
+          "fold_index": 33,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-02T21:30:00",
+          "train_end_time": "2026-05-23T18:00:00",
+          "test_start_time": "2026-05-23T18:00:00",
+          "test_end_time": "2026-05-27T01:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.911603621936416,
+            "top1_accuracy": 0.17833333333333334,
+            "top2_hit_rate": 0.3516666666666667,
+            "row_brier": 0.12114761904761903
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9275167991183568,
+            "top1_accuracy": 0.16666666666666666,
+            "top2_hit_rate": 0.30833333333333335,
+            "row_brier": 0.12166984126984126
+          }
+        },
+        {
+          "fold_index": 34,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-09T07:05:00",
+          "train_end_time": "2026-05-27T01:00:00",
+          "test_start_time": "2026-05-27T08:00:00",
+          "test_end_time": "2026-05-29T17:05:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9123716836834463,
+            "top1_accuracy": 0.185,
+            "top2_hit_rate": 0.365,
+            "row_brier": 0.12115634920634921
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.97236939253499,
+            "top1_accuracy": 0.15833333333333333,
+            "top2_hit_rate": 0.3,
+            "row_brier": 0.123315873015873
+          }
+        },
+        {
+          "fold_index": 35,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-12T14:00:00",
+          "train_end_time": "2026-05-29T17:05:00",
+          "test_start_time": "2026-05-29T18:00:00",
+          "test_end_time": "2026-06-03T08:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9226087291074827,
+            "top1_accuracy": 0.18666666666666668,
+            "top2_hit_rate": 0.3566666666666667,
+            "row_brier": 0.12150555555555555
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9282759075756892,
+            "top1_accuracy": 0.18333333333333332,
+            "top2_hit_rate": 0.3,
+            "row_brier": 0.12173650793650793
+          }
+        },
+        {
+          "fold_index": 36,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-16T17:10:00",
+          "train_end_time": "2026-06-03T08:00:00",
+          "test_start_time": "2026-06-03T11:00:00",
+          "test_end_time": "2026-06-08T08:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9268983910205273,
+            "top1_accuracy": 0.18166666666666667,
+            "top2_hit_rate": 0.3516666666666667,
+            "row_brier": 0.1216777777777778
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9150624579764477,
+            "top1_accuracy": 0.13333333333333333,
+            "top2_hit_rate": 0.38333333333333336,
+            "row_brier": 0.12124285714285714
+          }
+        },
+        {
+          "fold_index": 37,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-21T11:00:00",
+          "train_end_time": "2026-06-08T08:00:00",
+          "test_start_time": "2026-06-08T08:00:00",
+          "test_end_time": "2026-06-13T11:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.918237285302334,
+            "top1_accuracy": 0.19166666666666668,
+            "top2_hit_rate": 0.37833333333333335,
+            "row_brier": 0.12131587301587303
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.899120742792798,
+            "top1_accuracy": 0.175,
+            "top2_hit_rate": 0.4166666666666667,
+            "row_brier": 0.12053333333333333
+          }
+        },
+        {
+          "fold_index": 38,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-23T18:00:00",
+          "train_end_time": "2026-06-13T11:00:00",
+          "test_start_time": "2026-06-13T11:00:00",
+          "test_end_time": "2026-06-19T17:30:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.917749844939303,
+            "top1_accuracy": 0.20166666666666666,
+            "top2_hit_rate": 0.37833333333333335,
+            "row_brier": 0.12128253968253969
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8990653190969267,
+            "top1_accuracy": 0.20833333333333334,
+            "top2_hit_rate": 0.39166666666666666,
+            "row_brier": 0.12056666666666668
+          }
+        },
+        {
+          "fold_index": 39,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-27T08:00:00",
+          "train_end_time": "2026-06-19T17:30:00",
+          "test_start_time": "2026-06-19T17:30:00",
+          "test_end_time": "2026-06-28T11:00:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.9107814097859488,
+            "top1_accuracy": 0.21,
+            "top2_hit_rate": 0.37666666666666665,
+            "row_brier": 0.12100555555555556
+          },
+          "test": {
+            "valid_groups": 120.0,
+            "valid_matches": 120.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8933755490775022,
+            "top1_accuracy": 0.2,
+            "top2_hit_rate": 0.4,
+            "row_brier": 0.12030000000000002
+          }
+        },
+        {
+          "fold_index": 40,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-29T18:00:00",
+          "train_end_time": "2026-06-28T11:00:00",
+          "test_start_time": "2026-06-28T11:00:00",
+          "test_end_time": "2026-07-04T19:35:00",
+          "train": {
+            "valid_groups": 600.0,
+            "valid_matches": 600.0,
+            "skipped_matches": 0.0,
+            "multiclass_logloss": 1.8954903175806956,
+            "top1_accuracy": 0.22166666666666668,
+            "top2_hit_rate": 0.39666666666666667,
+            "row_brier": 0.12036984126984125
+          },
+          "test": {
+            "valid_groups": 118.0,
+            "valid_matches": 118.0,
+            "skipped_matches": 2.0,
+            "multiclass_logloss": 1.8645640295602088,
+            "top1_accuracy": 0.1864406779661017,
+            "top2_hit_rate": 0.4322033898305085,
+            "row_brier": 0.1176579365079365
+          }
+        }
+      ]
+    }
+  },
+  "baseline_comparison": {
+    "baseline_name": "popularity_leftover",
+    "primary_metric": "multiclass_logloss",
+    "model_metric": 1.6476335958741308,
+    "baseline_metric": 1.9162138753276257,
+    "beats_baseline": true,
+    "improvement_margin": 0.26858027945349483,
+    "lower_is_better": true,
+    "require_beat_baseline": false
+  },
+  "baseline_comparisons": {
+    "popularity_leftover": {
+      "baseline_name": "popularity_leftover",
+      "primary_metric": "multiclass_logloss",
+      "model_metric": 1.6476335958741308,
+      "baseline_metric": 1.9162138753276257,
+      "beats_baseline": true,
+      "improvement_margin": 0.26858027945349483,
+      "lower_is_better": true,
+      "require_beat_baseline": false
+    }
+  },
+  "temporal_stability": {
+    "time_column": "match_datetime",
+    "min_samples_per_month": 50,
+    "observed_month_count": 6,
+    "eligible_month_count": 6,
+    "skipped_months": [],
+    "months": {
+      "2026-02": {
+        "row_count": 4949.0,
+        "positive_rate": 0.14285714285714285,
+        "binary_logloss": 0.354603317965729,
+        "row_brier": 0.11068924983775262,
+        "roc_auc": 0.7514406017283886,
+        "average_precision": 0.3021402868884742,
+        "actual_positive_map_share": {
+          "ancient": 0.16973125884016974,
+          "anubis": 0.10042432814710042,
+          "dust": 0.1753889674681754,
+          "inferno": 0.10325318246110325,
+          "mirage": 0.16973125884016974,
+          "nuke": 0.1753889674681754,
+          "overpass": 0.10608203677510608
+        },
+        "predicted_positive_map_share": {
+          "ancient": 0.15712070282363036,
+          "anubis": 0.09917478209516857,
+          "dust": 0.17360277643869756,
+          "inferno": 0.11359978740087902,
+          "mirage": 0.16794251954681055,
+          "nuke": 0.17649890262477685,
+          "overpass": 0.1120605290700371
+        },
+        "map_share_prediction_gap_tvd": 0.01743503239130824
+      },
+      "2026-03": {
+        "row_count": 10556.0,
+        "positive_rate": 0.14285714285714285,
+        "binary_logloss": 0.3645994066164824,
+        "row_brier": 0.11201757434519195,
+        "roc_auc": 0.7384554700307467,
+        "average_precision": 0.28276497143585,
+        "actual_positive_map_share": {
+          "ancient": 0.1942970822281167,
+          "anubis": 0.08421750663129973,
+          "dust": 0.16843501326259946,
+          "inferno": 0.1319628647214854,
+          "mirage": 0.1843501326259947,
+          "nuke": 0.14721485411140584,
+          "overpass": 0.08952254641909814
+        },
+        "predicted_positive_map_share": {
+          "ancient": 0.17281674684310191,
+          "anubis": 0.09540395898302567,
+          "dust": 0.16426739032131532,
+          "inferno": 0.1288163703051061,
+          "mirage": 0.17739068103796157,
+          "nuke": 0.15769611866219774,
+          "overpass": 0.10360873384729172
+        },
+        "map_share_prediction_gap_tvd": 0.0357539043307114,
+        "prior_month_map_share_shift_tvd": 0.0678943794341541
+      },
+      "2026-04": {
+        "row_count": 7406.0,
+        "positive_rate": 0.14285714285714285,
+        "binary_logloss": 0.36218441211466307,
+        "row_brier": 0.1122811816003563,
+        "roc_auc": 0.737811531071811,
+        "average_precision": 0.2729383433976341,
+        "actual_positive_map_share": {
+          "ancient": 0.20415879017013233,
+          "anubis": 0.09640831758034027,
+          "dust": 0.1833648393194707,
+          "inferno": 0.11247637051039698,
+          "mirage": 0.15595463137996218,
+          "nuke": 0.15784499054820417,
+          "overpass": 0.08979206049149338
+        },
+        "predicted_positive_map_share": {
+          "ancient": 0.18748292421230295,
+          "anubis": 0.09482503719826806,
+          "dust": 0.17149366041633382,
+          "inferno": 0.12494742621574745,
+          "mirage": 0.17283042233515614,
+          "nuke": 0.15371864308620814,
+          "overpass": 0.09470188653598352
+        },
+        "map_share_prediction_gap_tvd": 0.03425667270503453,
+        "prior_month_map_share_shift_tvd": 0.04788199545712096
+      },
+      "2026-05": {
+        "row_count": 7070.0,
+        "positive_rate": 0.14285714285714285,
+        "binary_logloss": 0.35885735513561623,
+        "row_brier": 0.11153349566968346,
+        "roc_auc": 0.7443894389438943,
+        "average_precision": 0.28741938102160514,
+        "actual_positive_map_share": {
+          "ancient": 0.17722772277227722,
+          "anubis": 0.100990099009901,
+          "dust": 0.15841584158415842,
+          "inferno": 0.12574257425742574,
+          "mirage": 0.1801980198019802,
+          "nuke": 0.1594059405940594,
+          "overpass": 0.09801980198019802
+        },
+        "predicted_positive_map_share": {
+          "ancient": 0.17954473131092008,
+          "anubis": 0.09863950692740354,
+          "dust": 0.17402647428075904,
+          "inferno": 0.12162169554733035,
+          "mirage": 0.17515101036666478,
+          "nuke": 0.157958378376336,
+          "overpass": 0.09305820319058622
+        },
+        "map_share_prediction_gap_tvd": 0.01792764123524348,
+        "prior_month_map_share_shift_tvd": 0.05188006513316739
+      },
+      "2026-06": {
+        "row_count": 3962.0,
+        "positive_rate": 0.1426047450782433,
+        "binary_logloss": 0.3617493181680073,
+        "row_brier": 0.11116335085960129,
+        "roc_auc": 0.7414788165507827,
+        "average_precision": 0.30937569835826384,
+        "actual_positive_map_share": {
+          "ancient": 0.1663716814159292,
+          "anubis": 0.09557522123893805,
+          "dust": 0.18761061946902655,
+          "inferno": 0.10088495575221239,
+          "mirage": 0.21946902654867256,
+          "nuke": 0.1433628318584071,
+          "overpass": 0.08672566371681416
+        },
+        "predicted_positive_map_share": {
+          "ancient": 0.18612295165260445,
+          "anubis": 0.10722032124375154,
+          "dust": 0.16856300031326016,
+          "inferno": 0.11196629890617285,
+          "mirage": 0.17563629084402055,
+          "nuke": 0.14519778325344682,
+          "overpass": 0.10529335378674369
+        },
+        "map_share_prediction_gap_tvd": 0.06288035486041843,
+        "prior_month_map_share_shift_tvd": 0.0684657846315605
+      },
+      "2026-07": {
+        "row_count": 497.0,
+        "positive_rate": 0.14084507042253522,
+        "binary_logloss": 0.3568067752872491,
+        "row_brier": 0.10995327869756683,
+        "roc_auc": 0.7466042154566745,
+        "average_precision": 0.3235517097086315,
+        "actual_positive_map_share": {
+          "ancient": 0.2857142857142857,
+          "anubis": 0.05714285714285714,
+          "dust": 0.2571428571428571,
+          "inferno": 0.11428571428571428,
+          "mirage": 0.18571428571428572,
+          "nuke": 0.08571428571428572,
+          "overpass": 0.014285714285714285
+        },
+        "predicted_positive_map_share": {
+          "ancient": 0.20783829933011003,
+          "anubis": 0.09447698162320747,
+          "dust": 0.1729180191865053,
+          "inferno": 0.1102930953864581,
+          "mirage": 0.15883191054488371,
+          "nuke": 0.14491986538621307,
+          "overpass": 0.11072182854262233
+        },
+        "map_share_prediction_gap_tvd": 0.1929758184091857,
+        "prior_month_map_share_shift_tvd": 0.202275600505689
+      }
+    },
+    "month_over_month_map_share_shift": [
+      {
+        "from_month": "2026-02",
+        "to_month": "2026-03",
+        "map_share_shift_tvd": 0.0678943794341541
+      },
+      {
+        "from_month": "2026-03",
+        "to_month": "2026-04",
+        "map_share_shift_tvd": 0.04788199545712096
+      },
+      {
+        "from_month": "2026-04",
+        "to_month": "2026-05",
+        "map_share_shift_tvd": 0.05188006513316739
+      },
+      {
+        "from_month": "2026-05",
+        "to_month": "2026-06",
+        "map_share_shift_tvd": 0.0684657846315605
+      },
+      {
+        "from_month": "2026-06",
+        "to_month": "2026-07",
+        "map_share_shift_tvd": 0.202275600505689
+      }
+    ],
+    "stability_summary": {
+      "status": "ok",
+      "row_binary_logloss_mean": 0.3598000975479579,
+      "row_binary_logloss_std": 0.0034003196896910367,
+      "row_binary_logloss_range": 0.009996088650753354,
+      "row_brier_mean": 0.11127302183502541,
+      "row_brier_std": 0.0007887892185588591,
+      "row_brier_range": 0.002327902902789475,
+      "mean_map_share_prediction_gap_tvd": 0.060204903988650305,
+      "max_map_share_prediction_gap_tvd": 0.1929758184091857,
+      "mean_adjacent_map_share_shift_tvd": 0.0876795650323384,
+      "max_adjacent_map_share_shift_tvd": 0.202275600505689
+    }
+  }
+}

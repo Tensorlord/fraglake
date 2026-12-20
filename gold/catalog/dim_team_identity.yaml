@@ -1,0 +1,77 @@
+version: 1
+kind: catalog_target
+target:
+  name: dim_team_identity
+  relation: warehouse/gold_v2/dim_team_identity
+  kind: dimension
+  build_layer: L3  # built WINDOWED from fact_team_round (DD7; NEVER full-overwrite from a windowed ref — clobber risk)
+  spec_card: gold/models/marts/gold_v2/specs/dim_team_identity.md
+  description: >-
+    One row per distinct team observed on a map. DD7 SSOT owner of
+    team_identity_key (COALESCE formula) and team_identity_status; the team-side
+    home of the columns the C8 identity policies filter on, and the source of
+    the DD13 team identity-coverage report.
+grain:
+  statement: One row per distinct team observed on a map (GROUP BY collapse over fact_team_round team-round rows).
+  key_columns: [match_id, map_partition, team_identity_key]
+  partition_key: match_date
+defaults:
+  identity_policy: keep_all  # the dim itself never applies a policy (DD3: all rows kept); policies are declared per measure on the facts
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: map, column: map_name, type: categorical, filter_key_allowed: true}
+  - {name: event, column: event_key, type: categorical, filter_key_allowed: true, note: "carried so the DD13 coverage report can slice by event"}
+  - name: team_identity_key
+    column: team_identity_key
+    type: identity
+    filter_key_allowed: true
+    note: >-
+      OWNED HERE (DD7 SSOT — single definition site). The key is resolved per
+      map and per starting-side slot in fact_team_round
+      (gold_pipeline.team_identity_key): 'hltv:<id>' when the
+      team's slot resolves to an HLTV id, else the slot's latest non-blank
+      clan ('<clan>#<slot>' when both slots share it), else 'slot:<slot>';
+      the literal 'hltv:' cannot occur and a team keeps ONE key for all its
+      rounds. team_hltv_id here is read back from the key. Consumers ref this dim (join on
+      (match_id, map_partition, team_identity_key), NEVER on team_id — the side
+      id flips at half-time); re-deriving the COALESCE consumer-side is
+      forbidden (M:N joins forbidden, lint R-lineage).
+  - {name: team, column: team_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver, note: "nullable per DD3; unmapped rows KEPT with NULL id; FK to dim_team (join-on-id only)"}
+  - {name: team_canonical_name, column: team_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - name: team_identity_status
+    column: team_identity_status
+    type: identity_status
+    filter_key_allowed: false
+    values: [confirmed, auto_confident, needs_review, unresolved, reconstructed_from_player_rounds, conflict_tick_mode]
+    note: >-
+      6-value enum: silver input vocab (4) + gold-added
+      reconstructed_from_player_rounds (player-majority vote, earned in
+      fact_team_round) and conflict_tick_mode (tick-mode vote, earned in
+      fact_economy_round; accepted here even though it materializes only if a
+      team fact emits it — G2.5). Majority pick over the group's round-level
+      statuses at build.
+  - {name: team_id, column: team_id, type: diagnostic, filter_key_allowed: false, note: "side id (2=T, 3=CT), first-seen pick; deliberately NOT part of the grain"}
+  - {name: team_clan_name, column: team_clan_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17, note: "also the fallback branch input of team_identity_key"}
+
+measures: []  # dimension target: no measures; additivity N/A for every column
+
+metrics:
+  - name: team_identity_coverage_rate
+    family: ratio
+    expression: share of (match_id, map_partition, team_identity_key) rows with team_hltv_id non-null, sliced by event_key and team_identity_status
+    measures: []
+    filter_scope: team_basic
+    status: canonical
+    ledger_ref: [C8]
+    note: >-
+      DD13 identity-coverage hardening: this metric backs the PER-BUILD coverage
+      report (a build artifact, NOT a DQ fail gate — the fail gate is the
+      rates-only identity_canonical_coverage DQ test). Rates-only thresholds;
+      floors re-derived from the first full-history v2 build (legacy reference
+      95.0 nonnull / 5.0 dangling documented, NOT copied as gates).
+
+caveats:
+  - "This dim does NOT implement identity policies (C8 division of labor): it guarantees the filtered columns exist, are typed, and are DQ-covered, in exactly one place."
+  - "Key invariant (DQ): an 'hltv:<id>' key carries that id in team_hltv_id; clan and slot keys have a NULL team_hltv_id; the key is never the literal 'hltv:'; every map has exactly two keys."
+  - "no_rejected_map_leakage inherited from fact_team_round (int_round_base owns the anti-join); asserted windowed gold-side per convention."

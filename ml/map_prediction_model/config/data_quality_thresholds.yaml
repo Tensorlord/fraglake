@@ -1,0 +1,87 @@
+freshness:
+  max_data_staleness_hours: 168
+
+null_rates:
+  fail_on_missing_columns: true
+  columns:
+    match_datetime: 0.0
+    match_key: 0.0
+    candidate_map: 0.0
+    team_x_hltv_id: 0.0
+    team_y_hltv_id: 0.0
+    best_of: 0.01
+    match_format: 0.05
+
+category_drift:
+  fail_on_missing_columns: true
+  columns:
+    - candidate_map
+    - match_format
+    - best_of
+  max_total_variation_distance: 0.25
+  max_new_category_rate: 0.05
+  min_rows_per_split: 100
+
+veto_action_vocabulary:
+  allowed_action_types:
+    - removed
+    - picked
+    - left_over
+    - ban
+    - banned
+    - remove
+    - pick
+    - leftover
+    - decider
+    - remain
+    - remaining
+  required_action_types:
+    - removed
+    - picked
+    - left_over
+  max_unknown_action_type_rate: 0.0
+
+veto_format_eligibility:
+  supported_best_of_values:
+    - 1
+    - 3
+    - 5
+  expected_veto_steps: 7
+  expected_action_templates:
+    "1": ban,ban,ban,ban,ban,ban,leftover
+    "3": ban,ban,pick,pick,ban,ban,leftover
+    "5": ban,ban,pick,pick,pick,pick,leftover
+
+v2_active_pool:
+  active_maps:
+    - ancient
+    - anubis
+    - dust
+    - inferno
+    - mirage
+    - nuke
+    - overpass
+  max_unexpected_row_rate: 0.0
+  max_legacy_row_rate: 0.0
+  # SQL assertion views — must return zero rows before training.
+  # Run: SELECT COUNT(*) FROM hltv_ml.v_map_prediction_v2_out_of_pool_assertion;
+  # Run: SELECT COUNT(*) FROM hltv_ml.v_map_prediction_v2_pool_row_count_check;
+  out_of_pool_assertion_view: hltv_ml.v_map_prediction_v2_out_of_pool_assertion
+  pool_row_count_check_view: hltv_ml.v_map_prediction_v2_pool_row_count_check
+
+v2_pool_row_count_invariant:
+  # Per-(match,team) row count must equal pool_size for all v2 targets.
+  # This gate is checked by evaluate_v2_active_pool_gate via the pool_size
+  # assertion views above.  Fail if any (match_key, team_role) deviates.
+  max_row_count_mismatch_rate: 0.0
+  expected_rows_per_team_per_match: 7
+
+starter_coverage:
+  min_group_coverage_rate: 0.98
+  min_starting_team_hltv_id_coverage_rate: 0.98
+  min_starting_team_side_coverage_rate: 0.98
+
+leftover_completeness:
+  expected_rows_per_match: 7
+  min_match_coverage_rate: 0.98
+  max_incomplete_match_rate: 0.0

@@ -1,0 +1,126 @@
+version: 1
+kind: catalog_target
+target:
+  name: fact_opening_duel
+  relation: warehouse/gold_v2/fact_opening_duel
+  kind: fact
+  build_layer: L1
+  spec_card: gold/models/marts/gold_v2/specs/fact_opening_duel.md
+  description: >-
+    Event fact: the first valid kill of each round, with paired killer/victim
+    perspectives (C2). Rounds with no qualifying kill emit NO row (structural).
+grain:
+  statement: One row per (match_id, map_partition, round_num) = the round's first valid kill (C4-weapon excluded, deterministic tick/key tie-break).
+  key_columns: [match_id, map_partition, round_num]
+  unique_key: kill_event_key  # sha256 lowercase hex from int_kills_clean
+  partition_key: match_date
+defaults:
+  identity_policy: synthetic_fallback  # C8 per-grain default: event/player measures
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: map, column: map_name, type: categorical, filter_key_allowed: true}
+  - {name: event, column: event_key, type: categorical, filter_key_allowed: true}
+  - {name: killer, column: opening_killer_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver, note: "nullable per DD3"}
+  - {name: victim, column: opening_victim_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver}
+  - {name: killer_team, column: opening_killer_team_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver}
+  - {name: victim_team, column: opening_victim_team_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver}
+  - {name: killer_side, column: opening_killer_side, type: categorical, filter_key_allowed: true, values: ['CT', 'T', 'UNKNOWN']}
+  - {name: victim_side, column: opening_victim_side, type: categorical, filter_key_allowed: true, values: ['CT', 'T', 'UNKNOWN']}
+  - {name: killer_own_buy_type, column: opening_killer_own_buy_type, type: categorical, filter_key_allowed: true, values: ['eco', 'force', 'full', 'unknown'], provenance: own_buy_type_equipment_state, note: "C3 equipment-state axis B: same value as fact_team_round.own_buy_type of the opening killer's team (role-named: dual-role fact) in the round, joined at build on the side id (team_id); never NULL, 'unknown' = no team-round row or unresolved equipment. Never the economy axis."}
+  - {name: victim_own_buy_type, column: opening_victim_own_buy_type, type: categorical, filter_key_allowed: true, values: ['eco', 'force', 'full', 'unknown'], provenance: own_buy_type_equipment_state, note: "C3 equipment-state axis B: same value as fact_team_round.own_buy_type of the opening victim's team (role-named: dual-role fact) in the round, joined at build on the side id (team_id); never NULL, 'unknown' = no team-round row or unresolved equipment. Never the economy axis."}
+  - {name: weapon, column: opening_weapon, type: categorical, filter_key_allowed: true, note: "literals owned by policies.yaml weapon_vocabulary_n6 (e.g. sniper_weapons for sniping role slices)"}
+  - {name: weapon_class, column: opening_weapon_class, type: categorical, filter_key_allowed: true}
+  - {name: killer_last_place, column: opening_killer_last_place_name, type: categorical, filter_key_allowed: true, note: "NULLABLE in v2 — the old blank-callout row-drop was removed (DD3); callout gating is a filter, not a population rule"}
+  - {name: victim_last_place, column: opening_victim_last_place_name, type: categorical, filter_key_allowed: true}
+  - {name: killer_identity_status, column: opening_killer_identity_status, type: identity_status, filter_key_allowed: false, provenance: silver_identity_resolver}
+  - {name: victim_identity_status, column: opening_victim_identity_status, type: identity_status, filter_key_allowed: false, provenance: silver_identity_resolver}
+  - {name: killer_canonical_name, column: opening_killer_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: victim_canonical_name, column: opening_victim_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: killer_clan_name, column: opening_killer_clan_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: victim_clan_name, column: opening_victim_clan_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+
+measures:
+  # Event fact: no stored additive columns; counts/ratios are catalog measures
+  # over the killer/victim columns (spec card section 7).
+  - {name: opening_duels, column: '*', agg: count, additivity: additive, sparse: true, description: "Rounds with a qualifying opening duel (<= 1 per round by construction)."}
+  - {name: opening_kills, column: kill_event_key, agg: count, additivity: additive, sparse: true, entity: killer, description: "Opening kills attributed to the killer (opening_killer_* block)."}
+  - name: opening_attempts
+    column: kill_event_key
+    agg: count_distinct_union
+    additivity: additive
+    sparse: true
+    entity: killer_union_victim
+    description: >-
+      C2 canonical attempts: the killer UNION victim count (HLTV-style) — a
+      player is in attempts if they were EITHER side of the round's opening
+      duel. NO damage-purity guard (discussed and rejected; if ever wanted it
+      is an optional future NAMED measure).
+  - name: entry_kills
+    column: kill_event_key
+    agg: count
+    additivity: additive
+    sparse: true
+    entity: killer
+    description: "WP0.4 entry alias: same atom as opening_kills (the opening killer's kill)."
+  - name: entry_attempts
+    column: kill_event_key
+    agg: count_distinct_union
+    additivity: additive
+    sparse: true
+    entity: killer_union_victim
+    description: "WP0.4 entry alias: same union atom as opening_attempts (killer ∪ victim participation)."
+  # Non-additive per-row event attributes.
+  - {name: opening_kill_round_time, column: opening_kill_round_time_from_freeze_end, agg: none, additivity: non_additive, sparse: true, note: "seconds relative to freeze end; NULL when silver lacked freeze-relative timing (row kept, DD3)"}
+  - {name: opening_is_headshot, column: opening_is_headshot, agg: sum, additivity: additive, sparse: true, note: "boolean flag, additive as a count of headshot opening kills"}
+  - {name: opening_is_wallbang, column: opening_is_wallbang, agg: sum, additivity: additive, sparse: true}
+  - {name: opening_is_knife_kill, column: opening_is_knife_kill, agg: sum, additivity: additive, sparse: true}
+
+metrics:
+  - name: opening_success_rate
+    family: ratio
+    expression: sum(opening_kills) / nullif(sum(opening_attempts), 0)
+    measures: [opening_kills, opening_attempts]
+    filter_scope: role_full
+    identity_policy: synthetic_fallback
+    status: canonical
+    ledger_ref: [C2]
+    windowed_variant: true  # opening% in the risers-fallers KPI set
+    note: "C2 canonical: kills / attempts with attempts = killer-union-victim; the label 'opening success' binds ONLY to this definition."
+  - name: entry_success_rate
+    family: ratio
+    alias_of: opening_success_rate
+    expression: sum(entry_kills) / nullif(sum(entry_attempts), 0)
+    measures: [entry_kills, entry_attempts]
+    filter_scope: role_full
+    identity_policy: synthetic_fallback
+    status: canonical
+    ledger_ref: [C2]
+    note: "WP0.4 entry alias: identical expression to opening_success_rate; entry ≡ opening-duel participation per policies.yaml entry_definition."
+  - name: opening_duel_win_share
+    family: ratio
+    expression: count of duels where the entity's side WON the duel (killer rows is_win=1 UNION victim rows is_win=0) / nullif(sum(opening_attempts), 0)
+    measures: [opening_attempts]
+    filter_scope: role_full
+    status: canonical
+    ledger_ref: [C2]
+    note: "C2 V3 kept as its own named concept: the team/player WON the duel — a win SHARE, not a kill/attempt ratio. Side-conditional variants are consumer filters."
+  - name: win_after_opener_round_outcome
+    family: ratio
+    expression: sum(rounds won by the opening-killer team, outcome-gated on a fact_team_round row existing and opening_kill_for_team = 1) / nullif(sum(opening_kill_outcome_rounds), 0)
+    measures: [opening_duels]
+    filter_scope: team_basic
+    status: legacy
+    ledger_ref: [C6]
+    cross_mart:  # DD15 declared cross-mart ratio
+      join_target: fact_team_round
+      join_keys: [match_id, map_partition, round_num]
+      shared_scope: same round population (both facts derive from int_round_base)
+    note: "C6 V1 named legacy measure (duel-grain, outcome-gated; player-opening.md:210 lineage). The CANONICAL win-after-opening-kill is the match-summary version on fact_match_team.yaml."
+  # C2 V1 opening_success_rate_match_summary is declared on
+  # fact_match_player.yaml (its source grain is the match-summary rollup).
+
+caveats:
+  - "Policy-neutral (DD3): rows with unmapped killer/victim identity KEPT; *_hltv_id may be NULL."
+  - "v2 population is a SUPERSET of old gold: the blank-last_place row filter was removed (DD3); the delta is quantified at first build under the M4.3 population-delta protocol."
+  - "identity_canonical_coverage floors re-derived from the first full-history v2 build (legacy references killer 93.0 / victim 92.76 nonnull documented, not copied)."

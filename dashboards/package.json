@@ -1,0 +1,32 @@
+{
+  "name": "cs-esports-evidence",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-duckdb-main.mjs && evidence sources && evidence build && node scripts/apply-theme-fonts.mjs",
+    "build:strict": "node scripts/build-duckdb-main.mjs && evidence sources --strict && evidence build:strict && node scripts/apply-theme-fonts.mjs",
+    "dev": "node scripts/build-duckdb-main.mjs && evidence dev",
+    "preview": "evidence preview",
+    "sources": "node scripts/build-duckdb-main.mjs && evidence sources",
+    "sources:strict": "node scripts/build-duckdb-main.mjs && evidence sources --strict"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "@evidence-dev/core-components": "5.4.2",
+    "@evidence-dev/duckdb": "2.0.1",
+    "@evidence-dev/evidence": "40.1.8"
+  },
+  "devDependencies": {
+    "@duckdb/node-api": "1.4.2-r.1",
+    "typescript": "5.4.2"
+  },
+  "overrides": {
+    "axios": "^1.7.4",
+    "jsonwebtoken": "9.0.0",
+    "sqlite3": "5.1.5",
+    "trim@<0.0.3": ">0.0.3"
+  }
+}

@@ -1,0 +1,18 @@
+[
+  {
+    "tick": 128,
+    "game_time": 14.5,
+    "match_id": "fixture-match",
+    "round_num": 1,
+    "round_start_tick": 64,
+    "round_time_from_freeze_start": 8.5,
+    "round_time_from_freeze_end": 4.5,
+    "round_time_from_freeze_end_source": "freeze_end",
+    "team": 3,
+    "score": 0,
+    "money": 12000,
+    "equipment_value": 18000,
+    "clan_name": "CT_FIX",
+    "alive_players": 5
+  }
+]

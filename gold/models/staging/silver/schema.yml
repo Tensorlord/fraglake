@@ -1,0 +1,397 @@
+version: 2
+
+models:
+  - name: stg_silver_match_metadata
+    description: One-row-per-match-map metadata contract for downstream gold dbt models.
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: match_date
+        tests:
+          - not_null
+      - name: match_key
+        tests:
+          - not_null
+
+  - name: stg_silver_round_events
+    description: Round-grain silver events enriched from canonical match metadata.
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: match_date
+        tests:
+          - not_null
+
+  - name: stg_silver_kill_events
+    description: Kill events with a derived stable event key and canonical post-freeze timing.
+    columns:
+      - name: kill_event_key
+        tests:
+          - not_null
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: round_time_from_freeze_end
+        description: Canonical kill timing field for downstream gold models.
+
+  - name: stg_silver_bomb_plant_events
+    description: Bomb plant lifecycle events with normalized status, actor, timing, and terminal-site fields.
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: plant_event_status
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['planted', 'aborted', 'started', 'unknown']
+      - name: bomb_plant_start_tick
+        tests:
+          - not_null
+
+  - name: stg_silver_bomb_defuses
+    description: Bomb defuse lifecycle events with normalized status, actor, timing, and terminal-site fields.
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: defuse_status
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['defused', 'aborted', 'started', 'unknown']
+      - name: defuse_start_tick
+        tests:
+          - not_null
+
+  - name: stg_silver_bomb_pickup_drop_events
+    description: Isolated bomb pickup and drop carrier events, separate from plant and defuse lifecycle metrics.
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: bomb_pickup_drop_event_type
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['pickup', 'drop']
+
+  - name: stg_silver_freeze_events
+    description: Scoped silver freeze-time state transition events for enabled gold marts.
+    columns:
+      - name: match_id
+        description: Source match identifier.
+        tests:
+          - not_null
+      - name: map_partition
+        description: Source map partition within the match.
+        tests:
+          - not_null
+      - name: round_num
+        description: Round number within the map.
+        tests:
+          - not_null
+      - name: tick
+        description: Demo tick for the freeze transition event.
+        tests:
+          - not_null
+
+  - name: stg_silver_damage_events
+    description: Scoped silver damage events with combat fields required by gold combat and utility marts.
+    columns:
+      - name: match_id
+        description: Source match identifier.
+        tests:
+          - not_null
+      - name: map_partition
+        description: Source map partition within the match.
+        tests:
+          - not_null
+      - name: round_num
+        description: Round number within the map.
+        tests:
+          - not_null
+      - name: tick
+        description: Demo tick for the damage event.
+        tests:
+          - not_null
+
+  - name: stg_silver_flash_events
+    description: Scoped silver flash events for utility and clutch gold marts.
+    columns:
+      - name: match_id
+        description: Source match identifier.
+        tests:
+          - not_null
+      - name: map_partition
+        description: Source map partition within the match.
+        tests:
+          - not_null
+      - name: round_num
+        description: Round number within the map.
+        tests:
+          - not_null
+      - name: tick
+        description: Demo tick for the flash event.
+        tests:
+          - not_null
+
+  - name: stg_silver_economy_events
+    description: Scoped silver economy events with a normalized valid item value flag for buy aggregation.
+    columns:
+      - name: match_id
+        description: Source match identifier.
+        tests:
+          - not_null
+      - name: map_partition
+        description: Source map partition within the match.
+        tests:
+          - not_null
+      - name: round_num
+        description: Round number within the map.
+        tests:
+          - not_null
+      - name: tick
+        description: Demo tick for the economy event.
+        tests:
+          - not_null
+
+  - name: stg_silver_team_states
+    description: Scoped silver team state snapshots for economy and team round gold marts.
+    columns:
+      - name: match_id
+        description: Source match identifier.
+        tests:
+          - not_null
+      - name: map_partition
+        description: Source map partition within the match.
+        tests:
+          - not_null
+      - name: round_num
+        description: Round number within the map.
+        tests:
+          - not_null
+      - name: team_id
+        description: Team side identifier for the state snapshot.
+        tests:
+          - not_null
+      - name: team_hltv_id
+        description: Canonical HLTV team identifier when resolved.
+      - name: team_canonical_name
+        description: Canonical team display name when resolved.
+      - name: team_identity_status
+        description: Resolver status for team identity enrichment.
+
+  - name: stg_silver_player_states
+    description: Scoped silver player state snapshots carrying canonical player identity fields.
+    columns:
+      - name: match_id
+        description: Source match identifier.
+        tests:
+          - not_null
+      - name: map_partition
+        description: Source map partition within the match.
+        tests:
+          - not_null
+      - name: round_num
+        description: Round number within the map.
+        tests:
+          - not_null
+      - name: steam_id_64
+        description: Source Steam64 player identifier for identity joins.
+        tests:
+          - not_null
+      - name: player_hltv_id
+        description: Canonical HLTV player identifier when resolved.
+      - name: player_canonical_name
+        description: Canonical player display name when resolved.
+      - name: player_team_hltv_id
+        description: Canonical HLTV team identifier for the player when resolved.
+      - name: player_identity_status
+        description: Resolver status for player identity enrichment.
+      - name: player_last_place_name
+        description: Most recent named map place reported for the player state snapshot, used for bounded position sampling.
+
+  - name: stg_silver_event_index
+    description: Scoped parser-native event index for exact event-state boundary joins.
+    columns:
+      - name: event_id
+        description: Stable parser event identifier used across event-state sources.
+        tests:
+          - not_null
+      - name: match_id
+        description: Source match identifier.
+        tests:
+          - not_null
+      - name: map_partition
+        description: Source map partition within the match.
+        tests:
+          - not_null
+      - name: round_num
+        description: Round number within the map.
+        tests:
+          - not_null
+      - name: match_date
+        description: Source match date used by scoped gold builds.
+        tests:
+          - not_null
+
+  - name: stg_silver_player_event_states
+    description: Scoped parser-native player event-state snapshots for exact round boundary player fields.
+    columns:
+      - name: event_id
+        description: Stable parser event identifier for the player state row.
+        tests:
+          - not_null
+      - name: match_id
+        description: Source match identifier.
+        tests:
+          - not_null
+      - name: map_partition
+        description: Source map partition within the match.
+        tests:
+          - not_null
+      - name: round_num
+        description: Round number within the map.
+        tests:
+          - not_null
+      - name: player_steam_id
+        description: Player Steam identifier normalized from the parser-native steam_id_64 field.
+        tests:
+          - not_null
+      - name: player_team_id
+        description: Team side identifier for the player snapshot.
+        tests:
+          - not_null
+      - name: tick
+        description: Demo tick for the exact player event-state snapshot.
+        tests:
+          - not_null
+      - name: match_date
+        description: Source match date used by scoped gold builds.
+        tests:
+          - not_null
+
+  - name: stg_silver_team_event_states
+    description: Scoped parser-native team event-state snapshots for exact round boundary team fields.
+    columns:
+      - name: event_id
+        description: Stable parser event identifier for the team state row.
+        tests:
+          - not_null
+      - name: match_id
+        description: Source match identifier.
+        tests:
+          - not_null
+      - name: map_partition
+        description: Source map partition within the match.
+        tests:
+          - not_null
+      - name: round_num
+        description: Round number within the map.
+        tests:
+          - not_null
+      - name: team_id
+        description: Team side identifier for the team snapshot.
+        tests:
+          - not_null
+      - name: match_date
+        description: Source match date used by scoped gold builds.
+        tests:
+          - not_null
+
+  - name: stg_silver_event_state_availability
+    description: Scoped match-map availability contract for event-state capture status and coverage.
+    columns:
+      - name: match_id
+        description: Source match identifier.
+        tests:
+          - not_null
+      - name: map_partition
+        description: Source map partition within the match.
+        tests:
+          - not_null
+      - name: match_date
+        description: Source match date used by scoped gold builds.
+        tests:
+          - not_null
+      - name: event_state_capture_status
+        description: Availability verdict used by downstream marts to choose exact or fallback state logic.
+
+  - name: stg_silver_grenade_events
+    description: Scoped silver grenade throw and detonation events for utility gold marts.
+    columns:
+      - name: match_id
+        description: Source match identifier.
+        tests:
+          - not_null
+      - name: map_partition
+        description: Source map partition within the match.
+        tests:
+          - not_null
+      - name: round_num
+        description: Round number within the map.
+        tests:
+          - not_null
+      - name: tick
+        description: Demo tick for the grenade event.
+        tests:
+          - not_null
+
+  - name: stg_silver_weapon_fire_events
+    description: Scoped silver weapon fire events for weapon usage gold marts.
+    columns:
+      - name: match_id
+        description: Source match identifier.
+        tests:
+          - not_null
+      - name: map_partition
+        description: Source map partition within the match.
+        tests:
+          - not_null
+      - name: round_num
+        description: Round number within the map.
+        tests:
+          - not_null
+      - name: tick
+        description: Demo tick for the weapon fire event.
+        tests:
+          - not_null

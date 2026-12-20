@@ -1,0 +1,23 @@
+# NEGATIVE CONTROL: seeded R12 violation.
+# The measure declares folded_into as a scalar integer, which must be reported
+# as an R12 violation rather than raising a TypeError.
+version: 1
+kind: catalog_target
+target:
+  name: zz_lint_fixture_folded_into_scalar_non_string
+  relation: warehouse/gold_v2/zz_lint_fixture_folded_into_scalar_non_string
+  kind: fact
+grain:
+  statement: Seeded negative-control fixture for R12 scalar non-string folded_into.
+  key_columns: [match_id, map_partition]
+defaults:
+  identity_policy: synthetic_fallback
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+measures:
+  - name: kills
+    column: kills
+    agg: sum
+    additivity: additive
+    sparse: false
+    folded_into: 123

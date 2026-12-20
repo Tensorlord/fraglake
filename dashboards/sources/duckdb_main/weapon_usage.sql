@@ -1,0 +1,23 @@
+select
+  match_id,
+  map_partition,
+  round_num,
+  half_number,
+  is_pistol_round,
+  cast(match_date as varchar) as match_date,
+  cast(match_datetime as varchar) as match_datetime,
+  event_name,
+  map_name,
+  player_steam_id,
+  player_hltv_id,
+  player_name,
+  team_hltv_id,
+  player_side,
+  weapon,
+  weapon_class_name,
+  shots_fired,
+  kills,
+  headshot_kills,
+  kills_per_shot,
+  headshot_rate
+from evidence_views.v_weapon_usage

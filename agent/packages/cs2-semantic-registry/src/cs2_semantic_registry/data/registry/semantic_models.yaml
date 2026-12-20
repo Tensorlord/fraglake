@@ -1,0 +1,179 @@
+- id: player_round
+  source_view: main.agent.agent_player_round
+  grain:
+  - match_key
+  - map_partition
+  - round_num
+  - player_steam_id
+  dimensions:
+    player: player_name
+    team: team_name
+    side: player_side
+    date: match_date
+    map: map_name
+    is_pistol_round: is_pistol_round
+    # Own-team HLTV rank band (rank_tier, COALESCE 'unranked') and
+    # world rank, resolved as-of match_date via agent_team_rank_asof.
+    team_tier: team_tier
+    team_world_rank: team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  - min_rounds
+  period_keys:
+  - map
+  measures:
+  - id: kills
+    name: Kills
+    agg: sum
+    expr: kills
+    additive: true
+  - id: deaths
+    name: Deaths
+    agg: sum
+    expr: deaths
+    additive: true
+  - id: assists
+    name: Assists
+    agg: sum
+    expr: assists
+    additive: true
+  - id: damage_dealt
+    name: Damage dealt
+    agg: sum
+    expr: damage_dealt
+    additive: true
+  - id: damage_taken
+    name: Damage taken
+    agg: sum
+    expr: damage_taken
+    additive: true
+  - id: grenade_damage
+    name: Grenade damage
+    agg: sum
+    expr: grenade_damage
+    additive: true
+  - id: opening_kills
+    name: Opening kills
+    agg: sum
+    expr: opening_kill
+    additive: true
+  - id: opening_deaths
+    name: Opening deaths
+    agg: sum
+    expr: opening_death
+    additive: true
+  - id: kast_rounds
+    name: KAST rounds
+    agg: sum
+    expr: kast_round
+    additive: true
+  - id: multikill_rounds
+    name: Multikill rounds
+    agg: sum
+    expr: has_multikill
+    additive: true
+  - id: survived_rounds
+    name: Survived rounds
+    agg: sum
+    expr: survived
+    additive: true
+  - id: enemy_flashes
+    name: Enemy flashes
+    agg: sum
+    expr: enemy_flashes
+    additive: true
+  - id: enemy_flash_duration_seconds
+    name: Enemy flash duration seconds
+    agg: sum
+    expr: enemy_flash_duration_seconds
+    additive: true
+  - id: rounds
+    name: Rounds
+    agg: count
+    expr: '1'
+    additive: true
+- id: team_map
+  source_view: main.agent.agent_team_map
+  grain:
+  - match_key
+  - map_partition
+  - team_identity_key
+  dimensions:
+    team: team_name
+    opponent: opponent_name
+    map: map_name
+    date: match_date
+    event: event_name
+    opponent_tier: opponent_tier
+  allowed_filters:
+  - date
+  - map
+  - team
+  - opponent
+  - event
+  - min_maps_decided
+  - min_pistols_played
+  - opponent_tier
+  measures:
+  - id: maps_played
+    name: Maps played
+    agg: count
+    expr: '1'
+    additive: true
+  - id: maps_won
+    name: Maps won
+    agg: sum
+    expr: map_won
+    additive: true
+  - id: maps_decided
+    name: Maps decided
+    agg: sum
+    expr: map_decided
+    additive: true
+  - id: rounds_for
+    name: Rounds for
+    agg: sum
+    expr: rounds_for
+    additive: true
+  - id: rounds_against
+    name: Rounds against
+    agg: sum
+    expr: rounds_against
+    additive: true
+  - id: rounds_for_decided
+    name: Rounds for (decided maps)
+    agg: sum
+    expr: rounds_for_decided
+    additive: true
+  - id: rounds_against_decided
+    name: Rounds against (decided maps)
+    agg: sum
+    expr: rounds_against_decided
+    additive: true
+  - id: first_half_wins
+    name: First half wins
+    agg: sum
+    expr: won_first_half
+    additive: true
+  - id: second_half_wins
+    name: Second half wins
+    agg: sum
+    expr: won_second_half
+    additive: true
+  - id: pistols_played
+    name: Pistols played
+    agg: sum
+    expr: pistols_played
+    additive: true
+  - id: pistols_won
+    name: Pistols won
+    agg: sum
+    expr: pistols_won
+    additive: true

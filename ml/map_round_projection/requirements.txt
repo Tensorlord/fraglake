@@ -1,0 +1,6 @@
+duckdb>=1.1,<2.0
+numpy
+pyarrow
+PyYAML
+# cs-platform-common (lake_access, match_format) is installed editable from the repository, not from here:
+# python -m pip install -e "<repo>/common" (see common/README.md; a relative -e path in this file would break).

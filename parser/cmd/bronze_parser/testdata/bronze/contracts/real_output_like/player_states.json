@@ -1,0 +1,32 @@
+[
+  {
+    "tick": 128,
+    "game_time": 14.5,
+    "match_id": "fixture-match",
+    "round_num": 1,
+    "round_time_from_freeze_end": 4.5,
+    "round_time_from_freeze_end_source": "freeze_end",
+    "steam_id_64": 76561198000000002,
+    "player_name": "Fixture CT",
+    "team": 3,
+    "clan_name": "CT_FIX",
+    "last_place_name": "Site",
+    "position": { "x": 11.0, "y": 22.0, "z": 33.0 },
+    "view_x": 45.0,
+    "view_y": 2.0,
+    "health": 68,
+    "armor": 42,
+    "armor_type": "Kevlar_helm",
+    "has_helmet": true,
+    "has_defuse_kit": true,
+    "money": 1400,
+    "equipment_value": 4200,
+    "active_weapon": "M4A4",
+    "is_alive": true,
+    "is_ducking": false,
+    "is_scoped": false,
+    "is_walking": true,
+    "is_defusing": false,
+    "is_planting": false
+  }
+]

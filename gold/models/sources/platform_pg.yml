@@ -1,0 +1,45 @@
+version: 2
+
+sources:
+  - name: platform_pg
+    description: >
+      HLTV metadata bronze tables in the platform PostgreSQL database
+      (cs_platform, schema hltv_metadata_bronze).
+      Reference/lineage-only source declaration: no dbt model resolves these
+      tables via the dbt source macro -- the platform_pg ATTACH is a raw
+      DuckDB postgres-extension attach (dim_team.py / dim_players.py /
+      agent_team_rank_asof.py) or a Trino postgresql connector
+      catalog over the same database (see ml/player_strength_rating/docs/hltv_metadata_trino_access.md).
+      Declared here for documentation/lineage visibility and so downstream
+      dbt docs generation surfaces the dependency.
+    # database omitted intentionally (mirrors models/sources/silver.yml):
+    # this source is never resolved via the `{{ source(...) }}` macro, so no
+    # dbt run/freshness check ever needs a concrete database/catalog name for
+    # it. The actual runtime access path is the raw platform_pg ATTACH (DuckDB) or
+    # the Trino postgresql connector catalog, both documented above.
+    schema: hltv_metadata_bronze
+    tables:
+      - name: dim_matches
+        description: HLTV match-level metadata; best_of defines the maximum legal map partition (mirrored by the gold_v2 model platform_pg_dim_matches).
+        columns:
+          - name: hltv_match_id
+          - name: best_of
+      - name: fact_team_rankings
+        description: >
+          HLTV team ranking snapshots, one row per (snapshot_date,
+          hltv_team_id) — enforced by the upstream
+          uk_fact_team_rankings_snapshot UNIQUE constraint
+          (silver/postgres_schema.sql). Backs agent_team_rank_asof:
+          the LEAD-based valid_from/valid_to interval bridge and
+          graduated rank_tier consumed by agent_team_round / agent_team_map.
+        columns:
+          - name: hltv_team_id
+            description: HLTV integer team identifier.
+          - name: snapshot_date
+            description: Date the ranking snapshot was published (NOT NULL).
+          - name: hltv_world_rank
+            description: HLTV world rank (1 = best) as of snapshot_date (NOT NULL).
+          - name: hltv_points
+            description: HLTV ranking points as of snapshot_date (nullable).
+          - name: valve_ranking
+            description: Valve Regional Standings rank as of snapshot_date (nullable).

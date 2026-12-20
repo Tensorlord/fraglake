@@ -1,0 +1,343 @@
+version: 2
+
+# Stage-limit table intermediates.
+# Each model below is an extracted, multiply-referenced CTE from one of the heavy
+# event-state round marts (gold_economy_round, gold_team_round_stats,
+# gold_player_round_stats). They are materialized='table' so Trino computes each
+# once (a 1-stage scan) instead of inlining the CTE on every reference, which had
+# pushed the marts over the 300-stage QUERY_HAS_TOO_MANY_STAGES limit.
+# All carry the match_date window (gold_scope_predicate, inherited from the windowed
+# base_rounds intermediate or applied directly on the staging-event alias).
+
+models:
+  # ---- gold_economy_round intermediates ----
+  - name: gold_economy_round_base_rounds
+    description: >
+      Windowed, non-rejected round skeleton for gold_economy_round. Extracted from the
+      base_rounds CTE (referenced 4x). Windowed via gold_scope_predicate on
+      stg_silver_round_events.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: match_date
+        tests: [not_null]
+
+  - name: gold_economy_round_run_scope
+    description: >
+      DISTINCT (match_id, map_partition, round_num, match_date) round-scope key set for
+      gold_economy_round. Extracted from run_scope_rounds (referenced 4x). Inherits the
+      match_date window from gold_economy_round_base_rounds.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: match_date
+        tests: [not_null]
+
+  - name: gold_economy_round_team_states_scoped
+    description: >
+      Window- and round-scoped projection of stg_silver_team_states for
+      gold_economy_round. Extracted from team_states_scoped (referenced 3x). Windowed
+      via gold_scope_predicate on the team_states alias and scoped via run_scope.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: match_date
+        tests: [not_null]
+
+  - name: gold_economy_round_team_event_states_scoped
+    description: >
+      Window- and round-scoped projection of stg_silver_team_event_states for
+      gold_economy_round. Extracted from team_event_states_scoped (referenced 3x).
+      Windowed via gold_scope_predicate on the team_event_states alias and scoped via
+      run_scope.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: match_date
+        tests: [not_null]
+
+  - name: gold_economy_round_team_round_keys
+    description: >
+      Deduped per-team round identity keys with freeze boundaries and capture status for
+      gold_economy_round. Extracted from team_round_keys (referenced 5x), the heaviest
+      multiplier; folds in the freeze_boundaries -> round_capture_status ->
+      team_round_identity_candidates chain. Windowed via the upstream base_rounds and
+      scoped staging tables.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: team_id
+        tests: [not_null]
+      - name: match_date
+        tests: [not_null]
+
+  - name: gold_economy_round_unavailable_team_rounds
+    description: >
+      Team-round rows lacking captured team event states for gold_economy_round.
+      Extracted from unavailable_team_rounds (referenced 2x); a filtered projection of
+      gold_economy_round_team_round_keys.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: team_id
+        tests: [not_null]
+      - name: match_date
+        tests: [not_null]
+
+  # ---- gold_team_round_stats intermediates ----
+  - name: gold_team_round_stats_base_rounds
+    description: >
+      Windowed, non-rejected round skeleton (with outcome/objective/score columns) for
+      gold_team_round_stats. Extracted from base_rounds (referenced 4x). Windowed via
+      gold_scope_predicate on stg_silver_round_events.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: match_date
+        tests: [not_null]
+
+  - name: gold_team_round_stats_run_scope
+    description: >
+      DISTINCT round-scope key set for gold_team_round_stats. Extracted from
+      run_scope_rounds (referenced 7x). Inherits the match_date window from
+      gold_team_round_stats_base_rounds.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: match_date
+        tests: [not_null]
+
+  - name: gold_team_round_stats_round_capture_status
+    description: >
+      Per-round event-state capture verdict for gold_team_round_stats. Extracted from
+      round_capture_status (referenced 5x). Carries match_date from the windowed
+      base_rounds intermediate.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: match_date
+        tests: [not_null]
+
+  - name: gold_team_round_stats_kills_clean
+    description: >
+      Cleaned, window- and round-scoped kill rows for gold_team_round_stats. Extracted
+      from kills_clean (referenced 5x). Windowed via gold_scope_predicate on the
+      kill_events alias and scoped via run_scope.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+
+  - name: gold_team_round_stats_team_states_scoped
+    description: >
+      Window- and round-scoped projection of stg_silver_team_states for
+      gold_team_round_stats. Extracted from team_states_scoped (referenced 2x). Windowed
+      via gold_scope_predicate on the team_states alias and scoped via run_scope.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: match_date
+        tests: [not_null]
+
+  - name: gold_team_round_stats_exact_team_round_base
+    description: >
+      Exact freeze-end captured team-round start snapshot for gold_team_round_stats.
+      Extracted from exact_team_round_base (referenced 2x); folds in the
+      team_event_states_scoped -> team_event_states_freeze_end_ranked dedup chain.
+      Windowed via the upstream scoped staging table and round_capture_status.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: team_id
+        tests: [not_null]
+
+  # ---- gold_player_round_stats intermediates ----
+  - name: gold_player_round_stats_base_rounds
+    description: >
+      Windowed, non-rejected round skeleton (with start/end ticks) for
+      gold_player_round_stats. Extracted from base_rounds (referenced 5x). Windowed via
+      gold_scope_predicate on stg_silver_round_events.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: match_date
+        tests: [not_null]
+
+  - name: gold_player_round_stats_run_scope
+    description: >
+      DISTINCT round-scope key set for gold_player_round_stats. Extracted from
+      run_scope_rounds (referenced 7x). Inherits the match_date window from
+      gold_player_round_stats_base_rounds.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: match_date
+        tests: [not_null]
+
+  - name: gold_player_round_stats_round_capture_status
+    description: >
+      Per-round player event-state capture verdict for gold_player_round_stats.
+      Extracted from round_capture_status (referenced 3x). Carries match_date from the
+      windowed base_rounds intermediate.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: match_date
+        tests: [not_null]
+
+  - name: gold_player_round_stats_kill_events_scoped
+    description: >
+      Window- and round-scoped projection of stg_silver_kill_events for
+      gold_player_round_stats. Extracted from kill_events_scoped (referenced 7x).
+      Windowed via gold_scope_predicate on the kill_events alias and scoped via
+      run_scope.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+
+  - name: gold_player_round_stats_damage_events_scoped
+    description: >
+      Window- and round-scoped projection of stg_silver_damage_events for
+      gold_player_round_stats. Extracted from damage_events_scoped (referenced 7x).
+      Windowed via gold_scope_predicate on the damage_events alias and scoped via
+      run_scope.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+
+  - name: gold_player_round_stats_flash_events_scoped
+    description: >
+      Window- and round-scoped projection of stg_silver_flash_events for
+      gold_player_round_stats. Extracted from flash_events_scoped (referenced 6x).
+      Windowed via gold_scope_predicate on the flash_events alias and scoped via
+      run_scope.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+
+  - name: gold_player_round_stats_economy_events_scoped
+    description: >
+      Window- and round-scoped projection of stg_silver_economy_events for
+      gold_player_round_stats. Extracted from economy_events_scoped (referenced 2x).
+      Windowed via gold_scope_predicate on the economy_events alias and scoped via
+      run_scope.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+
+  - name: gold_player_round_stats_player_event_states_scoped
+    description: >
+      Window- and round-scoped projection of stg_silver_player_event_states for
+      gold_player_round_stats. Extracted from player_event_states_scoped (referenced
+      2x). Windowed via gold_scope_predicate on the player_event_states alias and scoped
+      via run_scope.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+
+  - name: gold_player_round_stats_kills_clean
+    description: >
+      Cleaned, window- and round-scoped kill rows for gold_player_round_stats. Extracted
+      from kills_clean (referenced 6x). Sources the windowed
+      gold_player_round_stats_kill_events_scoped table.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+
+  - name: gold_player_round_stats_players_in_round
+    description: >
+      DISTINCT per-round player roster (union of kill/economy/damage/flash participants)
+      for gold_player_round_stats. Extracted from players_in_round (referenced 2x).
+      Sources the windowed scoped event intermediate tables.
+    columns:
+      - name: match_id
+        tests: [not_null]
+      - name: map_partition
+        tests: [not_null]
+      - name: round_num
+        tests: [not_null]
+      - name: player_steam_id
+        tests: [not_null]

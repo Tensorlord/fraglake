@@ -1,0 +1,79 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+/schemas
+# Output of the go coverage tool
+*.out
+/local_dev/
+*.ipynb
+browse_parquet.ipynb
+# Go workspace file
+go.work
+
+local_dev/browse_parquet.ipynb
+# IDE specific files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Demo files (large binary files)
+*.dem
+*.rar
+*.zip
+
+# Output data (parsed results)
+output/
+data/
+*.csv
+test_bronze_data/bronze_output/
+test_bronze_data/silver_output_duckdb/
+test_bronze_data/silver_output/
+*.json
+*.parquet
+# Logs
+*.log
+logs/
+
+# Temporary files
+tmp/
+temp/
+
+# OS specific
+.DS_Store
+Thumbs.db
+
+# Build artifacts
+bin/
+dist/
+build/
+
+# Test data (keep structure, ignore files)
+testdata/*.dem
+testdata/*.json
+testdata/*.csv
+!testdata/bronze/contracts/real_output_like/*.json
+!cmd/bronze_parser/testdata/bronze/contracts/real_output_like/*.json
+
+# Configuration files with secrets
+*.secret
+*.env
+config.local.yaml
+#venv
+.venv
+
+# Python cache files
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+
+# Local database files
+*.db

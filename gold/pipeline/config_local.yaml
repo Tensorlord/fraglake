@@ -1,0 +1,89 @@
+pipeline:
+  name: cs2_silver_to_gold_local
+  version: 1.0.0
+  timezone: UTC
+
+source:
+  catalog: main
+  schema: silver
+
+target:
+  stage_schema: gold_stage
+  mart_schema: gold
+  powerbi_schema: gold_powerbi
+
+incremental:
+  offsets_table: main.logs.gold_pipeline_offsets
+  runs_table: main.logs.gold_pipeline_runs
+  model_runs_table: main.logs.gold_pipeline_model_runs
+  dq_events_table: main.logs.gold_dq_events
+  dq_metrics_table: main.logs.gold_dq_metrics
+  rejected_maps_table: main.logs.gold_rejected_maps
+  lookback_days: 3
+  late_arrival_days: 7
+  late_arrival_policy: lookback_reprocess
+
+guardrails:
+  enabled: true
+  baseline_lookback_runs: 20
+  min_baseline_runs: 5
+  runtime_growth_ratio:
+    warn: 1.5
+    fail: 2.0
+  row_delta_change_ratio:
+    warn: 0.75
+    fail: 1.5
+  min_baseline_row_delta: 100
+
+performance:
+  query_timeout_seconds: 1800
+  max_retries: 2
+  retry_backoff_seconds: 2.0
+  retry_backoff_multiplier: 2.0
+  run_summary_dir: run_summaries
+
+# The 13 model entries formerly registered here (gold_player_round_stats
+# through gold_match_team_summary) were removed -- those marts finished migrating to
+# live dbt Python models (models/marts/gold/*.py) and their gold_tables/*.sql sources
+# were deleted as dead Trino-orchestrator artifacts. This registry's remaining scope is
+# the still-pending sniper feature migration below: those marts are NOT yet ported to
+# dbt (no models/marts/gold/gold_sniper_*.py exists) and downstream consumers
+# (dashboards/sql/evidence_views_duckdb/gold_powerbi/base/gold_ml/gold_sniper_*.sql,
+# bootstrap_manifest.json "gold_ml_gated": true) are already wired up waiting on it --
+# see gold_tables/sniper_features/MIGRATION.md for the retirement/cutover plan.
+models:
+  - name: gold_sniper_awp_acquired_in_or_after_freeze
+    sql_file: ../gold_tables/sniper_features/gold_sniper_awp_acquired_in_or_after_freeze.sql
+    enabled: false
+    depends_on: []
+    watermark_column: match_date
+
+  - name: gold_sniper_had_awp_round_start
+    sql_file: ../gold_tables/sniper_features/gold_sniper_had_awp_round_start.sql
+    enabled: false
+    depends_on: []
+    watermark_column: match_date
+
+  - name: gold_sniper_map_specific_form_prev_maps
+    sql_file: ../gold_tables/sniper_features/gold_sniper_map_specific_form_prev_maps.sql
+    enabled: false
+    depends_on: [gold_sniper_awp_acquired_in_or_after_freeze]
+    watermark_column: match_date
+
+  - name: gold_sniper_recent_form_l5_maps
+    sql_file: ../gold_tables/sniper_features/gold_sniper_recent_form_l5_maps.sql
+    enabled: false
+    depends_on: [gold_sniper_awp_acquired_in_or_after_freeze]
+    watermark_column: match_date
+
+  - name: gold_sniper_role_share_prev_maps
+    sql_file: ../gold_tables/sniper_features/gold_sniper_role_share_prev_maps.sql
+    enabled: false
+    depends_on: [gold_sniper_awp_acquired_in_or_after_freeze]
+    watermark_column: match_date
+
+  - name: gold_sniper_team_economy_prev_maps
+    sql_file: ../gold_tables/sniper_features/gold_sniper_team_economy_prev_maps.sql
+    enabled: false
+    depends_on: []
+    watermark_column: match_date

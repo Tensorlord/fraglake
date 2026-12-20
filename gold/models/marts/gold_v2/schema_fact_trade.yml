@@ -1,0 +1,356 @@
+version: 2
+
+# ============================================================================
+# fact_trade — gold_v2 pair-grain trade mart: windowed DQ suite
+# (specs/fact_trade.md §6, specs/_crosscutting.md DQ conventions).
+#
+# The terminal fact is a PYTHON model, so its schema contract uses the
+# schema_contract macro (DESCRIBEs the on-disk Delta table — delta_path
+# override to the v2 parallel prefix, DD18), same as fact_player_round.
+#
+# All tests are window-scoped (gold_scope_predicate_optional via the
+# windowed macros in macros/test_gold_v2_windowed.sql).
+#
+# identity_canonical_coverage_windowed thresholds: rates-only, re-derived from
+# measured v2 window builds with a 5pp margin (card §6: the legacy references
+# — actor ids 92.7/5.09, match-level 95.0/5.0 — are documented but NOT copied
+# as gates). Measured values are recorded next to each instantiation.
+#
+# MNAR (binds the whole pairing population — card §4/§6/§7): kills with NULL
+# round_time_from_freeze_end are excluded from pairing ENTIRELY and the
+# missingness is concentrated in early coverage, so window-over-window
+# trade-rate comparisons must treat early-coverage windows as a distinct
+# regime. The monitor (mnar_null_rate_monitor_windowed on
+# int_kills_clean.round_time_from_freeze_end, severity warn) lives in
+# schema_int_intermediates.yml. Measured NULL rates feeding its ceiling
+# (int_kills_clean grain — the card's monitored population): 2026-03-10 (in
+# the 02-27..03-16 hole) 0.00% of 14,252 rows, 2026-03-20 (post 03-17
+# boundary) 0.00% of 12,809 rows -> warn_ceiling 10.0 (generous headroom,
+# warn-only). Note: at the RAW hygiene-filtered silver grain 03-10 shows
+# 3.55% NULL, but all NULL-time kills sit in rounds outside int_run_scope
+# (coverage-artifact rounds), so the run-scope join removes them before
+# pairing — the int-grain exclusion is residual on these windows and the
+# MNAR concentration lives in EARLY-coverage windows (the monitored regime).
+# ============================================================================
+
+models:
+  - name: fact_trade
+    description: >
+      gold_v2 pair-grain trade fact (DD11): one row per (death, avenging-kill)
+      PAIR within the canonical 5s window (policies.yaml trade_window_seconds).
+      Composite key (trade_event_key, death_event_key) MANDATORY —
+      trade_event_key is NOT unique (one avenging kill can form N pairs),
+      death_event_key IS unique post-dedup (G2.4). Consumers count
+      traded_deaths / trade_kills as count(distinct ...) — never raw count(*).
+      Spec card: specs/fact_trade.md. MNAR caveat: NULL-round_time kills are
+      excluded from pairing entirely; missingness concentrated in early
+      coverage (see header).
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            # v2 parallel prefix (DD18) — the macro default would resolve the
+            # FROZEN legacy warehouse/gold/ prefix.
+            delta_path: "{{ gold_v2_delta_path('fact_trade') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              # On-disk the write path casts NTZ -> UTC
+              # (delta_writer._cast_ntz_timestamps_to_utc), so DESCRIBE on the
+              # Delta reports TIMESTAMPTZ. The v2 "plain TIMESTAMP"
+              # standardization (_crosscutting.md) holds at the int/logical
+              # level; the physical type follows the shared writer.
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: trade_event_key, data_type: VARCHAR}
+              - {name: death_event_key, data_type: VARCHAR}
+              - {name: death_tick, data_type: BIGINT}
+              - {name: death_round_time_from_freeze_end, data_type: DOUBLE}
+              - {name: traded_player_steam_id, data_type: BIGINT}
+              - {name: traded_player_name, data_type: VARCHAR}
+              - {name: traded_player_team_id, data_type: INTEGER}
+              - {name: traded_player_side, data_type: VARCHAR}
+              - {name: traded_player_clan_name, data_type: VARCHAR}
+              - {name: traded_player_hltv_id, data_type: INTEGER}
+              - {name: traded_player_canonical_name, data_type: VARCHAR}
+              - {name: traded_player_identity_status, data_type: VARCHAR}
+              - {name: traded_player_team_hltv_id, data_type: INTEGER}
+              - {name: traded_player_team_canonical_name, data_type: VARCHAR}
+              - {name: original_killer_steam_id, data_type: BIGINT}
+              - {name: original_killer_name, data_type: VARCHAR}
+              - {name: original_killer_team_id, data_type: INTEGER}
+              - {name: original_killer_side, data_type: VARCHAR}
+              - {name: original_killer_clan_name, data_type: VARCHAR}
+              - {name: original_killer_hltv_id, data_type: INTEGER}
+              - {name: original_killer_canonical_name, data_type: VARCHAR}
+              - {name: original_killer_identity_status, data_type: VARCHAR}
+              - {name: original_killer_team_hltv_id, data_type: INTEGER}
+              - {name: original_killer_team_canonical_name, data_type: VARCHAR}
+              - {name: trade_kill_tick, data_type: BIGINT}
+              - {name: trade_kill_round_time_from_freeze_end, data_type: DOUBLE}
+              - {name: trade_killer_steam_id, data_type: BIGINT}
+              - {name: trade_killer_name, data_type: VARCHAR}
+              - {name: trade_killer_team_id, data_type: INTEGER}
+              - {name: trade_killer_side, data_type: VARCHAR}
+              - {name: trade_killer_clan_name, data_type: VARCHAR}
+              - {name: trade_killer_hltv_id, data_type: INTEGER}
+              - {name: trade_killer_canonical_name, data_type: VARCHAR}
+              - {name: trade_killer_identity_status, data_type: VARCHAR}
+              - {name: trade_killer_team_hltv_id, data_type: INTEGER}
+              - {name: trade_killer_team_canonical_name, data_type: VARCHAR}
+              - {name: trade_weapon, data_type: VARCHAR}
+              - {name: trade_is_headshot, data_type: BOOLEAN}
+              - {name: time_to_trade_seconds, data_type: DOUBLE}
+              - {name: trade_speed_bucket, data_type: VARCHAR}
+              - {name: trade_killer_own_buy_type, data_type: VARCHAR}
+              - {name: original_killer_own_buy_type, data_type: VARCHAR}
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+      # DD11 composite key: the grain is the PAIR, not the trade kill.
+      - unique_combination_windowed:
+          description: "Composite uniqueness at the pair grain (trade_event_key, death_event_key) — DD11 MANDATORY."
+          arguments:
+            column_names: [trade_event_key, death_event_key]
+          config:
+            tags: ['gold_v2', 'dq']
+      # G2.4: column-level unique on death_event_key RESTORED (the old yml's
+      # pre-dedup ~0.05% duplicate carve-out is retired — v2 rebuilds
+      # partitions wholesale, so the death_dedup_rank = 1 collapse applies
+      # uniformly). NOT-unique is NOT asserted on trade_event_key (1:N legal).
+      - unique_combination_windowed:
+          description: "death_event_key unique post-dedup (death -> earliest avenging kill, death_dedup_rank = 1; G2.4)."
+          arguments:
+            column_names: [death_event_key]
+          config:
+            tags: ['gold_v2', 'dq']
+      # Range/consistency (card §6; windowed).
+      - no_rows_where_windowed:
+          description: "time_to_trade_seconds in [0.0, 5.0] by the pair join predicate (canonical window = policies.yaml trade_window_seconds)."
+          arguments:
+            predicate: "time_to_trade_seconds < 0.0 OR time_to_trade_seconds > 5.0"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Avenging kill strictly after the death (k2.tick > k1.tick join clause)."
+          arguments:
+            predicate: "trade_kill_tick <= death_tick"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "trade_speed_bucket consistent with time_to_trade_seconds at the FIXED build-time bounds (C4; policies.yaml trade_speed_bucket_bounds_seconds 1.5/3.0)."
+          arguments:
+            predicate: "(trade_speed_bucket = 'instant' AND time_to_trade_seconds > 1.5) OR (trade_speed_bucket = 'fast' AND (time_to_trade_seconds <= 1.5 OR time_to_trade_seconds > 3.0)) OR (trade_speed_bucket = 'late' AND time_to_trade_seconds <= 3.0)"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Same-team avenger (k1.victim_team = k2.killer_team join clause): traded-player and trade-killer team ids must agree; via side labels where either team id is NULL."
+          arguments:
+            predicate: "(traded_player_team_id IS NOT NULL AND trade_killer_team_id IS NOT NULL AND traded_player_team_id <> trade_killer_team_id) OR ((traded_player_team_id IS NULL OR trade_killer_team_id IS NULL) AND traded_player_side <> 'UNKNOWN' AND trade_killer_side <> 'UNKNOWN' AND traded_player_side <> trade_killer_side)"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "C3 own_buy_type (equipment-state axis B) is never NULL: a participant whose team-round row is missing, or whose side id is not 2/3, gets 'unknown'."
+          arguments:
+            predicate: "trade_killer_own_buy_type IS NULL OR original_killer_own_buy_type IS NULL"
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - name: trade_killer_own_buy_type
+        description: >
+          C3 own buy type of the trade killer's team (= the traded player's team).
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['eco', 'force', 'full', 'unknown']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: original_killer_own_buy_type
+        description: >
+          C3 own buy type of the original killer's team (the opponents of the trade killer).
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['eco', 'force', 'full', 'unknown']
+              config:
+                tags: ['gold_v2', 'dq']
+      - {name: match_id, tests: [not_null_windowed]}
+      - {name: map_partition, tests: [not_null_windowed]}
+      - {name: round_num, tests: [not_null_windowed]}
+      - {name: match_date, tests: [not_null_windowed]}
+      - name: trade_event_key
+        description: >
+          Avenging-kill identity ('trade:' || kill_event_key). NOT unique at
+          the pair grain by design (one avenging kill can avenge N teammate
+          deaths) — no uniqueness assertion here, only the composite.
+        tests: [not_null_windowed]
+      - name: death_event_key
+        description: >
+          Traded teammate's death identity ('death:' || kill_event_key).
+          Unique post death_dedup_rank = 1 collapse (G2.4 column-level unique
+          restored; asserted via unique_combination_windowed above).
+        tests: [not_null_windowed]
+      - {name: death_tick, tests: [not_null_windowed]}
+      # NOT NULL by the join predicate — subject to the MNAR caveat (header).
+      - {name: death_round_time_from_freeze_end, tests: [not_null_windowed]}
+      - {name: trade_kill_tick, tests: [not_null_windowed]}
+      - {name: trade_kill_round_time_from_freeze_end, tests: [not_null_windowed]}
+      - name: time_to_trade_seconds
+        description: >
+          Per-pair lag (trade-kill time - death time), in [0.0,
+          trade_window_seconds] by construction. Non-additive atom (DD2);
+          sum+count are catalog-computed; the event mean over this column is
+          the C4-canonical avg_time_to_trade_event_mean.
+        tests: [not_null_windowed]
+      - name: traded_player_side
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T', 'UNKNOWN']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: original_killer_side
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T', 'UNKNOWN']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: trade_killer_side
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T', 'UNKNOWN']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: trade_speed_bucket
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['instant', 'fast', 'late']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: traded_player_hltv_id
+        description: >
+          HLTV player id of the traded (killed) player, raw from the
+          kill-event chain (DD3: NULL kept, rows never dropped). FK dim_players.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6 derive_at_build; legacy references 92.7/5.09 documented, not copied). Measured: window 2026-03-20 null 1.54% / dangling 0.00%; window 2026-03-10 null 0.62% / dangling 0.00%. Floor = worst nonnull (98.46) - 5pp = 93.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 93.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_players
+                dim_key: hltv_player_id
+      - name: original_killer_hltv_id
+        description: >
+          HLTV player id of the player who got traded (the original killer),
+          raw from the kill-event chain. FK dim_players.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (same rule as traded_player_hltv_id). Measured: window 2026-03-20 null 1.68% / dangling 0.00%; window 2026-03-10 null 0.62% / dangling 0.00%. Floor = worst nonnull (98.32) - 5pp = 93.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 93.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_players
+                dim_key: hltv_player_id
+      - name: trade_killer_hltv_id
+        description: >
+          HLTV player id of the avenging teammate, raw from the kill-event
+          chain. FK dim_players.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (same rule as traded_player_hltv_id). Measured: window 2026-03-20 null 1.54% / dangling 0.00%; window 2026-03-10 null 0.71% / dangling 0.00%. Floor = worst nonnull (98.46) - 5pp = 93.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 93.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_players
+                dim_key: hltv_player_id
+      - name: traded_player_team_hltv_id
+        description: >
+          HLTV team id of the traded player's team (silver-resolved via
+          int_player_round_identity). FK dim_team (join-on-id only).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6 derive_at_build; legacy match-level references 95.0/5.0 documented, not copied). Measured: window 2026-03-20 null 3.50% / dangling 0.00%; window 2026-03-10 null 3.70% / dangling 0.00%. Floor = worst nonnull (96.30) - 5pp = 91.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 91.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: original_killer_team_hltv_id
+        description: >
+          HLTV team id of the original killer's team (silver-resolved). FK
+          dim_team.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (same rule as traded_player_team_hltv_id). Measured: window 2026-03-20 null 3.93% / dangling 0.00%; window 2026-03-10 null 3.67% / dangling 0.00%. Floor = worst nonnull (96.07) - 5pp = 91.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 91.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: trade_killer_team_hltv_id
+        description: >
+          HLTV team id of the trade killer's team (silver-resolved). FK
+          dim_team.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (same rule as traded_player_team_hltv_id). Measured: window 2026-03-20 null 3.43% / dangling 0.00%; window 2026-03-10 null 3.67% / dangling 0.00%. Floor = worst nonnull (96.33) - 5pp = 91.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 91.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team1_hltv_id
+        description: >
+          Match-level HLTV team id of team 1 (per-match metadata from
+          int_round_base, not per-stint resolution).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (same rule as traded_player_team_hltv_id). Measured: window 2026-03-20 null 0.00% / dangling 0.00%; window 2026-03-10 null 0.00% / dangling 0.00%. Floor = 100.0 - 5pp = 95.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: >
+          Match-level HLTV team id of team 2 (per-match metadata from
+          int_round_base, not per-stint resolution).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (same rule as team1_hltv_id). Measured: window 2026-03-20 null 0.00% / dangling 0.00%; window 2026-03-10 null 0.00% / dangling 0.00%. Floor = 100.0 - 5pp = 95.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id

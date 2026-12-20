@@ -1,0 +1,113 @@
+name: Map Round Projection CI
+
+# Separate from map_prediction_ci.yml and player_duel_rating_ci.yml: the projection needs neither torch nor a
+# database driver, so this one installs only ml/map_round_projection/requirements.txt (it imports the duel rating's
+# config and strength-history reader, which need nothing more).
+
+on:
+  pull_request:
+    paths:
+      - "ml/map_round_projection/**"
+      - "ml/player_duel_rating/**"
+      - "ml/tests/test_map_round_projection_*.py"
+      - "common/**"
+      - ".github/workflows/map_round_projection_ci.yml"
+  push:
+    branches:
+      - main
+      - agent-*
+    paths:
+      - "ml/map_round_projection/**"
+      - "ml/player_duel_rating/**"
+      - "ml/tests/test_map_round_projection_*.py"
+      - "common/**"
+      - ".github/workflows/map_round_projection_ci.yml"
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: ml
+
+jobs:
+  quality-gates:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # Explicit list of the package's test files, shared by pytest, ruff and mypy.
+      # A new ml/tests/test_map_round_projection_*.py file must be added here; the
+      # "Test list guard" step fails the job when one is missing, so it cannot be
+      # silently left out of the gate.
+      GATE_TESTS: >-
+        tests/test_map_round_projection_command.py
+        tests/test_map_round_projection_comparison.py
+        tests/test_map_round_projection_config.py
+        tests/test_map_round_projection_evaluation.py
+        tests/test_map_round_projection_halftime_dataset.py
+        tests/test_map_round_projection_score_process.py
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r map_round_projection/requirements.txt
+          # Shared lake access and match format; an absolute path because the step runs in ml/.
+          pip install -e "$GITHUB_WORKSPACE/common"
+          pip install pytest ruff mypy
+
+      - name: Test list guard
+        id: list_guard
+        continue-on-error: true
+        run: |
+          expected=$(printf '%s\n' $GATE_TESTS | sort)
+          actual=$(ls tests/test_map_round_projection_*.py | sort)
+          if [ "$expected" != "$actual" ]; then
+            echo "GATE_TESTS differs from tests/test_map_round_projection_*.py" >&2
+            diff <(echo "$expected") <(echo "$actual") >&2 || true
+            exit 1
+          fi
+
+      - name: Lint gate
+        id: lint_gate
+        continue-on-error: true
+        run: |
+          ruff check map_round_projection $GATE_TESTS --select F,E9
+
+      - name: Type gate
+        id: type_gate
+        continue-on-error: true
+        run: |
+          mypy --ignore-missing-imports map_round_projection $GATE_TESTS
+
+      - name: Test gate
+        id: test_gate
+        continue-on-error: true
+        # No lake and no real credentials: Gold V2 is in-memory fixture tables.
+        run: |
+          python -m pytest -q $GATE_TESTS
+
+      - name: Enforce quality gates
+        if: always()
+        env:
+          LIST_GUARD_STATUS: ${{ steps.list_guard.outcome }}
+          LINT_STATUS: ${{ steps.lint_gate.outcome }}
+          TYPE_STATUS: ${{ steps.type_gate.outcome }}
+          TEST_STATUS: ${{ steps.test_gate.outcome }}
+        run: |
+          failed=""
+          [ "$LIST_GUARD_STATUS" = "success" ] || failed="$failed test_list"
+          [ "$LINT_STATUS" = "success" ] || failed="$failed lint"
+          [ "$TYPE_STATUS" = "success" ] || failed="$failed types"
+          [ "$TEST_STATUS" = "success" ] || failed="$failed tests"
+          if [ -n "$failed" ]; then
+            echo "Failing CI gates:$failed" >&2
+            exit 1
+          fi
+          echo "All CI gates passed."

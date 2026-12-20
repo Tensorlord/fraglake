@@ -1,0 +1,9 @@
+{
+  "service_base_url": "http://127.0.0.1:8080",
+  "timeout_seconds": 10,
+  "mlflow_tracking_uri": "http://mlflow-production:5000",
+  "mlflow_registry_uri": "http://mlflow-production:5000",
+  "registry_stage": "Production",
+  "database_url": "postgresql://user:password@db-host:5432/cs_esports",
+  "database_role": "map_prediction_inference"
+}

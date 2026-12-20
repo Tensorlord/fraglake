@@ -1,0 +1,13 @@
+*
+!Dockerfile
+!go.mod
+!go.sum
+!cmd/
+!cmd/**
+!config/
+!config/**
+!internal/
+!internal/**
+**/*_test.go
+**/testdata/
+**/testdata/**

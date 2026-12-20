@@ -1,0 +1,131 @@
+version: 1
+kind: catalog_target
+target:
+  name: fact_pistol_followup
+  relation: warehouse/gold_v2/fact_pistol_followup
+  kind: fact
+  build_layer: L3  # v2 refs ONLY: fact_team_round + fact_player_round
+  spec_card: gold/models/marts/gold_v2/specs/fact_pistol_followup.md
+  description: >-
+    One row per player of the pistol-WINNING team per pistol-win event
+    (rounds 1/13), with the next-3-rounds follow-up atoms for both grains.
+    Unified replacement of the two old Evidence views; the designated atom
+    source for the future second-half-kills model (C1 resolution).
+grain:
+  statement: "One row per (match_id, map_partition, pistol_round_num, team_id, player_steam_id); ~<=5 rows per pistol win (roster caveat: ghost-row filter can yield fewer than 5)."
+  key_columns: [match_id, map_partition, pistol_round_num, team_id, player_steam_id]
+  partition_key: match_date
+defaults:
+  identity_policy: synthetic_fallback  # player-level measures; team-level measures override to strict_hltv (C8 both defaults, spec card section 5)
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: map, column: map_name, type: categorical, filter_key_allowed: true}
+  - {name: event, column: event_key, type: categorical, filter_key_allowed: true}
+  - {name: player, column: player_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver}
+  - {name: player_identity_status, column: player_identity_status, type: identity_status, filter_key_allowed: false, provenance: silver_identity_resolver}
+  - {name: team, column: team_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver}
+  - {name: team_identity_status, column: team_identity_status, type: identity_status, filter_key_allowed: false, provenance: silver_identity_resolver}
+  - {name: opponent_team, column: opponent_team_hltv_id, type: identity, filter_key_allowed: true, note: "side-flip derivation over the match-context block"}
+  - {name: pistol_round_num, column: pistol_round_num, type: categorical, filter_key_allowed: true, values: [1, 13], note: "pistol_round_nums constant"}
+  - {name: pistol_half, column: pistol_half_number, type: categorical, filter_key_allowed: true, values: [1, 2], note: "round-num CASE arithmetic (same as the old source views; no definitional change)"}
+  - {name: pistol_side, column: pistol_side, type: categorical, filter_key_allowed: true, values: ['CT', 'T'], note: "side of the WINNING team at the pistol round"}
+  - name: pistol_buy_type
+    column: pistol_buy_type
+    type: categorical
+    filter_key_allowed: true
+    values: ['eco', 'force', 'full', 'unknown']
+    provenance: own_buy_type_equipment_state
+    note: "C3: = fact_team_round.own_buy_type at the pistol round (equipment-state axis), never the economy axis."
+  - {name: player_canonical_name, column: player_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: team_canonical_name, column: team_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: opponent_team_canonical_name, column: opponent_team_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+
+measures:
+  # Player atoms: additive over the grain.
+  - {name: pistol_win_rows, column: '*', agg: count, additivity: additive, sparse: true, description: "Player x pistol-win rows; a player's pistol-win count under the player grain."}
+  - {name: pistol_player_kills, column: pistol_player_kills, agg: sum, additivity: additive, sparse: true}
+  - {name: pistol_player_damage, column: pistol_player_damage, agg: sum, additivity: additive, sparse: true}
+  - {name: player_kills_next_3_total, column: player_kills_next_3_total, agg: sum, additivity: additive, sparse: true, note: "SUM over the player's follow-up window (pistol_round_num + 1 .. + 3; pistol_followup_window_rounds)"}
+  - {name: player_damage_next_3_total, column: player_damage_next_3_total, agg: sum, additivity: additive, sparse: true}
+  - {name: player_multikill_rounds_next_3, column: player_multikill_rounds_next_3, agg: sum, additivity: additive, sparse: true, note: "N3 count side over multikill_class threshold classes"}
+  # Team atoms: SEMI-ADDITIVE — repeated on every player row of the same pistol
+  # win; additive ONLY after dedup to (match_id, map_partition, pistol_round_num,
+  # team_id). The dedup is the binding catalog contract (spec card section 7;
+  # DQ asserts within-group identity of all team atoms).
+  - {name: pistol_wins, column: pistol_win_key, agg: count_distinct, additivity: semi_additive, sparse: true, description: "Distinct pistol-win events after the contract dedup.", note: "pistol_win_key = (match_id, map_partition, pistol_round_num, team_id)"}
+  - {name: pistol_round_kills, column: pistol_round_kills, agg: sum, additivity: semi_additive, sparse: true, identity_policy: strict_hltv}
+  - {name: pistol_round_damage, column: pistol_round_damage, agg: sum, additivity: semi_additive, sparse: true, identity_policy: strict_hltv}
+  - {name: followup_rounds_available, column: followup_rounds_available, agg: sum, additivity: semi_additive, sparse: true, identity_policy: strict_hltv, note: "0-3; 0 only when the map ends after the pistol win; C1 zero-availability wins wash out naturally under sum-then-divide"}
+  - {name: team_wins_next_3_total, column: team_wins_next_3_total, agg: sum, additivity: semi_additive, sparse: true, identity_policy: strict_hltv, note: "sourced from fact_team_round (team grain) — same round set as the old player-view source, cleaner provenance"}
+  - {name: team_kills_next_3_total, column: team_kills_next_3_total, agg: sum, additivity: semi_additive, sparse: true, identity_policy: strict_hltv}
+  - {name: team_damage_next_3_total, column: team_damage_next_3_total, agg: sum, additivity: semi_additive, sparse: true, identity_policy: strict_hltv}
+  - {name: multikill_rounds_next_3, column: multikill_rounds_next_3, agg: sum, additivity: semi_additive, sparse: true, identity_policy: strict_hltv}
+  - {name: full_window_pistol_wins, column: has_full_next_3_window, agg: sum, additivity: semi_additive, sparse: true, identity_policy: strict_hltv, note: "0/1 flag: followup_rounds_available = pistol_followup_window_rounds"}
+
+metrics:
+  # C1 resolution: V2 sum-then-divide CANONICAL everywhere (weighted;
+  # statistically correct). Team-level metrics dedup to the pistol-win key
+  # BEFORE summing (semi-additive contract).
+  - name: player_kills_per_pistol_win
+    family: ratio
+    expression: sum(player_kills_next_3_total) / nullif(sum(pistol_win_rows), 0)
+    measures: [player_kills_next_3_total, pistol_win_rows]
+    filter_scope: pistol_subset
+    status: canonical
+    ledger_ref: [C1]
+  - name: player_kills_per_followup_round
+    family: ratio
+    expression: sum(player_kills_next_3_total) / nullif(sum(followup_rounds_available), 0)
+    measures: [player_kills_next_3_total, followup_rounds_available]
+    filter_scope: pistol_subset
+    status: canonical
+    ledger_ref: [C1, N2]
+  - name: team_win_rate_next_3
+    family: ratio
+    expression: sum(team_wins_next_3_total) / nullif(sum(followup_rounds_available), 0)  # after pistol-win-key dedup
+    measures: [team_wins_next_3_total, followup_rounds_available]
+    filter_scope: pistol_subset
+    identity_policy: strict_hltv
+    status: canonical
+    ledger_ref: [C1, N2]
+  - name: team_kills_per_followup_round
+    family: ratio
+    expression: sum(team_kills_next_3_total) / nullif(sum(followup_rounds_available), 0)  # after dedup
+    measures: [team_kills_next_3_total, followup_rounds_available]
+    filter_scope: pistol_subset
+    identity_policy: strict_hltv
+    status: canonical
+    ledger_ref: [C1]
+  - name: team_damage_per_followup_round
+    family: ratio
+    expression: sum(team_damage_next_3_total) / nullif(sum(followup_rounds_available), 0)  # after dedup
+    measures: [team_damage_next_3_total, followup_rounds_available]
+    filter_scope: pistol_subset
+    identity_policy: strict_hltv
+    status: canonical
+    ledger_ref: [C1]
+  - name: next3_rate_avg_of_avg
+    family: ratio
+    expression: avg over pistol-win events of (per-event next-3 totals / per-event followup_rounds_available)  # unweighted avg-of-avg
+    measures: [team_wins_next_3_total, followup_rounds_available]
+    filter_scope: pistol_subset
+    identity_policy: strict_hltv
+    status: legacy_documented
+    ledger_ref: [C1, N2]
+    note: >-
+      C1 V1 legacy (combat.md:164-171 lineage): unweighted avg-of-precomputed —
+      biases short windows; NOT canonical. The ONLY documented avg-of-avg in the
+      catalog (N2 exception); declared solely so the retired-page number stays
+      reconstructible for parity triage. Never bind a consumer to it.
+filter_options:
+  - name: followup_availability_gate
+    definition: followup_rounds_available > 0  # or full-window: has_full_next_3_window = 1
+    status: declared_option
+    ledger_ref: [C1]
+    note: "C1 V3 gate kept as a DECLARED FILTER OPTION (team-pistol.md:83-94 lineage), never baked into a canonical metric."
+
+caveats:
+  - "SEMI-ADDITIVE CONTRACT (binding): team-level measures MUST dedup to (match_id, map_partition, pistol_round_num, team_id) before summing; player-level measures sum directly."
+  - "Roster caveat: count(*) per pistol win is <= 5, NOT a constant (fact_player_round ghost-row filter)."
+  - "no_rejected_map_leakage is inherited from the referenced v2 facts, not re-asserted here."

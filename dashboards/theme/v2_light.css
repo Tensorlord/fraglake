@@ -1,0 +1,106 @@
+/* ============================================================
+   v2_light EDITORIAL THEME FONTS + OVERRIDES
+   Warm cream paper · Hot-magenta ink · Fraunces/Archivo
+   This file is committed to git and injected into build/ by
+   scripts/apply-theme-fonts.mjs after `evidence build`.
+   ============================================================ */
+
+/* Google Fonts (Fraunces + Archivo + Space Mono) are loaded via the <link> tag
+   injected by scripts/apply-theme-fonts.mjs — no @import here to avoid a double fetch. */
+
+/* Body: Archivo grotesque */
+body {
+	font-family: 'Archivo', 'Inter', ui-sans-serif, sans-serif !important;
+}
+
+/* --- Heading font: Fraunces editorial serif, falling back to Spectral --- */
+h1.title,
+h1.markdown,
+h2.markdown,
+h3.markdown,
+h4.markdown,
+h5.markdown,
+h6.markdown {
+	font-family: 'Fraunces', 'Spectral', Georgia, serif !important;
+	letter-spacing: -0.02em !important;
+}
+
+/* Page title (h1) — larger editorial weight */
+h1.title,
+h1.markdown {
+	font-size: 2rem !important;
+	font-weight: 600 !important;
+	color: #17110d !important;
+	letter-spacing: -0.03em !important;
+}
+
+/* Section headings */
+h2.markdown {
+	font-size: 1.15rem !important;
+	font-weight: 600 !important;
+	color: #17110d !important;
+	letter-spacing: -0.015em !important;
+	padding-bottom: 0.4rem;
+	border-bottom: 1px solid #ddccac;
+	margin-bottom: 0.75rem !important;
+}
+
+/* Table header: uppercase Archivo label style */
+th {
+	font-family: 'Archivo', 'Inter', sans-serif !important;
+	font-size: 0.68rem !important;
+	letter-spacing: 0.08em !important;
+	text-transform: uppercase !important;
+	color: #756b60 !important;
+	font-weight: 700 !important;
+}
+
+/* Table body: monospaced numerals */
+td {
+	font-family: 'Space Mono', 'JetBrains Mono', 'Courier New', monospace !important;
+	font-size: 0.73rem !important;
+	color: #2a2420 !important;
+}
+
+/* First column (category names) stays Archivo */
+td:first-child {
+	font-family: 'Archivo', 'Inter', sans-serif !important;
+	font-weight: 600 !important;
+	font-size: 0.78rem !important;
+	color: #17110d !important;
+}
+
+/* Accent links */
+a {
+	color: #d61f69 !important;
+}
+a:hover {
+	color: #7a1230 !important;
+}
+
+/* Scrollbar matches cream palette */
+::-webkit-scrollbar-thumb {
+	background: #d8cdbd;
+	border-radius: 6px;
+}
+::-webkit-scrollbar-thumb:hover {
+	background: #e7a8c3;
+}
+
+/* --- BigValue / KPI card: Fraunces for large number values --- */
+/* The KPI wrapper has class "inline-block font-sans pt-2 ..."
+   The value div inside has "relative text-xl font-medium mt-1.5"
+   Override font-sans parent first, then the value div */
+div[class*="inline-block"][class*="font-sans"][class*="pt-2"] {
+	font-family: 'Fraunces', 'Spectral', Georgia, serif !important;
+}
+
+div[class*="relative"][class*="text-xl"][class*="font-medium"],
+div[class*="relative"][class*="text-2xl"][class*="font-medium"],
+div[class*="relative"][class*="text-3xl"][class*="font-medium"],
+div[class*="relative"][class*="text-4xl"][class*="font-medium"] {
+	font-family: 'Fraunces', 'Spectral', Georgia, serif !important;
+	font-weight: 600 !important;
+	letter-spacing: -0.04em !important;
+	color: #17110d !important;
+}

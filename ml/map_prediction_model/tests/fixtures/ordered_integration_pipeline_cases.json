@@ -1,0 +1,236 @@
+{
+  "name": "ordered_integration_pipeline_matrix",
+  "feature_strength_by_map": {
+    "Ancient": 0.9,
+    "Dust2": 0.8,
+    "Inferno": 0.7,
+    "Mirage": 0.6,
+    "Nuke": 0.5
+  },
+  "cases": [
+    {
+      "name": "bo1_team_x",
+      "request": {
+        "match_datetime": "2026-03-01 18:00:00",
+        "best_of": 1,
+        "match_format": "Online",
+        "team_x_hltv_id": 6665,
+        "team_y_hltv_id": 4608,
+        "starting_team": "team_x"
+      },
+      "slot_raw_scores": {
+        "1": {
+          "Ancient": 6.0,
+          "Mirage": 3.0,
+          "Nuke": 1.0
+        }
+      },
+      "expected_exact_map_order": [
+        "Ancient"
+      ],
+      "expected_starting_team_hltv_id": 6665
+    },
+    {
+      "name": "bo1_team_y",
+      "request": {
+        "match_datetime": "2026-03-01 18:00:00",
+        "best_of": 1,
+        "match_format": "Online",
+        "team_x_hltv_id": 6665,
+        "team_y_hltv_id": 4608,
+        "starting_team": "team_y"
+      },
+      "slot_raw_scores": {
+        "1": {
+          "Ancient": 2.0,
+          "Mirage": 7.0,
+          "Nuke": 1.0
+        }
+      },
+      "expected_exact_map_order": [
+        "Mirage"
+      ],
+      "expected_starting_team_hltv_id": 4608
+    },
+    {
+      "name": "bo3_team_x",
+      "request": {
+        "match_datetime": "2026-03-01 18:00:00",
+        "best_of": 3,
+        "match_format": "Online",
+        "team_x_hltv_id": 6665,
+        "team_y_hltv_id": 4608,
+        "starting_team": "team_x"
+      },
+      "slot_raw_scores": {
+        "1": {
+          "Ancient": 9.0,
+          "Inferno": 2.0,
+          "Nuke": 1.0
+        },
+        "2": {
+          "Ancient": 1.0,
+          "Inferno": 8.0,
+          "Nuke": 1.0
+        },
+        "3": {
+          "Ancient": 1.0,
+          "Inferno": 1.0,
+          "Nuke": 8.0
+        }
+      },
+      "expected_exact_map_order": [
+        "Ancient",
+        "Inferno",
+        "Nuke"
+      ],
+      "expected_starting_team_hltv_id": 6665
+    },
+    {
+      "name": "bo3_team_y",
+      "request": {
+        "match_datetime": "2026-03-01 18:00:00",
+        "best_of": 3,
+        "match_format": "Online",
+        "team_x_hltv_id": 6665,
+        "team_y_hltv_id": 4608,
+        "starting_team": "team_y"
+      },
+      "slot_raw_scores": {
+        "1": {
+          "Ancient": 6.0,
+          "Inferno": 3.0,
+          "Nuke": 1.0
+        },
+        "2": {
+          "Ancient": 7.0,
+          "Inferno": 2.0,
+          "Nuke": 1.0
+        },
+        "3": {
+          "Ancient": 2.0,
+          "Inferno": 3.0,
+          "Nuke": 5.0
+        }
+      },
+      "expected_exact_map_order": [
+        "Inferno",
+        "Ancient",
+        "Nuke"
+      ],
+      "expected_starting_team_hltv_id": 4608
+    },
+    {
+      "name": "bo5_team_x",
+      "request": {
+        "match_datetime": "2026-03-01 18:00:00",
+        "best_of": 5,
+        "match_format": "Online",
+        "team_x_hltv_id": 6665,
+        "team_y_hltv_id": 4608,
+        "starting_team": "team_x"
+      },
+      "slot_raw_scores": {
+        "1": {
+          "Ancient": 9.0,
+          "Dust2": 5.0,
+          "Inferno": 4.0,
+          "Mirage": 3.0,
+          "Nuke": 2.0
+        },
+        "2": {
+          "Ancient": 2.0,
+          "Dust2": 9.2,
+          "Inferno": 6.0,
+          "Mirage": 4.0,
+          "Nuke": 3.0
+        },
+        "3": {
+          "Ancient": 3.0,
+          "Dust2": 2.0,
+          "Inferno": 9.1,
+          "Mirage": 5.0,
+          "Nuke": 4.0
+        },
+        "4": {
+          "Ancient": 4.0,
+          "Dust2": 3.0,
+          "Inferno": 2.0,
+          "Mirage": 9.3,
+          "Nuke": 6.0
+        },
+        "5": {
+          "Ancient": 5.0,
+          "Dust2": 4.0,
+          "Inferno": 3.0,
+          "Mirage": 2.0,
+          "Nuke": 9.4
+        }
+      },
+      "expected_exact_map_order": [
+        "Ancient",
+        "Dust2",
+        "Inferno",
+        "Mirage",
+        "Nuke"
+      ],
+      "expected_starting_team_hltv_id": 6665
+    },
+    {
+      "name": "bo5_team_y",
+      "request": {
+        "match_datetime": "2026-03-01 18:00:00",
+        "best_of": 5,
+        "match_format": "Online",
+        "team_x_hltv_id": 6665,
+        "team_y_hltv_id": 4608,
+        "starting_team": "team_y"
+      },
+      "slot_raw_scores": {
+        "1": {
+          "Ancient": 4.5,
+          "Dust2": 8.0,
+          "Inferno": 3.0,
+          "Mirage": 2.0,
+          "Nuke": 1.0
+        },
+        "2": {
+          "Ancient": 8.5,
+          "Dust2": 4.0,
+          "Inferno": 3.0,
+          "Mirage": 2.0,
+          "Nuke": 1.0
+        },
+        "3": {
+          "Ancient": 2.0,
+          "Dust2": 3.0,
+          "Inferno": 8.0,
+          "Mirage": 4.0,
+          "Nuke": 1.0
+        },
+        "4": {
+          "Ancient": 1.0,
+          "Dust2": 2.0,
+          "Inferno": 4.0,
+          "Mirage": 7.5,
+          "Nuke": 3.0
+        },
+        "5": {
+          "Ancient": 1.0,
+          "Dust2": 2.0,
+          "Inferno": 3.0,
+          "Mirage": 4.0,
+          "Nuke": 9.0
+        }
+      },
+      "expected_exact_map_order": [
+        "Dust2",
+        "Ancient",
+        "Inferno",
+        "Mirage",
+        "Nuke"
+      ],
+      "expected_starting_team_hltv_id": 4608
+    }
+  ]
+}

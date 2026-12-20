@@ -1,0 +1,235 @@
+{
+  "captured_at": "2026-07-24T13:50:17.505615+00:00",
+  "target_file_size": 134217728,
+  "row_group_size": 1000000,
+  "minio_data_usage": {
+    "size_bytes": 1081101176832,
+    "used_bytes": 233773854720,
+    "avail_bytes": 792334966784,
+    "captured_at": "2026-07-24T13:44:53.126029+00:00"
+  },
+  "tables": {
+    "bomb_defuses": {
+      "table": "bomb_defuses",
+      "version": 242,
+      "physical_file_count": 154,
+      "physical_bytes": 13329491,
+      "active_file_count": 154,
+      "active_bytes": 13329491,
+      "delta_log_bytes": 485039,
+      "row_count": 107285,
+      "orphan_bytes": 0
+    },
+    "bomb_pickup_drop_events": {
+      "table": "bomb_pickup_drop_events",
+      "version": 242,
+      "physical_file_count": 154,
+      "physical_bytes": 73885130,
+      "active_file_count": 154,
+      "active_bytes": 73885130,
+      "delta_log_bytes": 408640,
+      "row_count": 1238929,
+      "orphan_bytes": 0
+    },
+    "bomb_plant_events": {
+      "table": "bomb_plant_events",
+      "version": 242,
+      "physical_file_count": 154,
+      "physical_bytes": 33700113,
+      "active_file_count": 154,
+      "active_bytes": 33700113,
+      "delta_log_bytes": 476138,
+      "row_count": 326246,
+      "orphan_bytes": 0
+    },
+    "damage_events": {
+      "table": "damage_events",
+      "version": 333,
+      "physical_file_count": 154,
+      "physical_bytes": 597119440,
+      "active_file_count": 154,
+      "active_bytes": 597119440,
+      "delta_log_bytes": 488387,
+      "row_count": 6984060,
+      "orphan_bytes": 0
+    },
+    "dq_rejected_maps": {
+      "table": "dq_rejected_maps",
+      "version": 4,
+      "physical_file_count": 23,
+      "physical_bytes": 29287,
+      "active_file_count": 23,
+      "active_bytes": 29287,
+      "delta_log_bytes": 20180,
+      "row_count": 397,
+      "orphan_bytes": 0
+    },
+    "economy_events": {
+      "table": "economy_events",
+      "version": 382,
+      "physical_file_count": 192,
+      "physical_bytes": 1004314301,
+      "active_file_count": 192,
+      "active_bytes": 1004314301,
+      "delta_log_bytes": 502928,
+      "row_count": 28367151,
+      "orphan_bytes": 0
+    },
+    "event_index": {
+      "table": "event_index",
+      "version": 143,
+      "physical_file_count": 105,
+      "physical_bytes": 267377523,
+      "active_file_count": 105,
+      "active_bytes": 267377523,
+      "delta_log_bytes": 256532,
+      "row_count": 7236648,
+      "orphan_bytes": 0
+    },
+    "event_state_availability": {
+      "table": "event_state_availability",
+      "version": 248,
+      "physical_file_count": 154,
+      "physical_bytes": 1104465,
+      "active_file_count": 154,
+      "active_bytes": 1104465,
+      "delta_log_bytes": 360161,
+      "row_count": 12006,
+      "orphan_bytes": 0
+    },
+    "flash_events": {
+      "table": "flash_events",
+      "version": 63,
+      "physical_file_count": 154,
+      "physical_bytes": 254592267,
+      "active_file_count": 154,
+      "active_bytes": 254592267,
+      "delta_log_bytes": 1091474,
+      "row_count": 3076191,
+      "orphan_bytes": 0
+    },
+    "freeze_events": {
+      "table": "freeze_events",
+      "version": 54,
+      "physical_file_count": 154,
+      "physical_bytes": 17290832,
+      "active_file_count": 154,
+      "active_bytes": 17290832,
+      "delta_log_bytes": 409759,
+      "row_count": 532703,
+      "orphan_bytes": 0
+    },
+    "grenade_events": {
+      "table": "grenade_events",
+      "version": 63,
+      "physical_file_count": 154,
+      "physical_bytes": 673966086,
+      "active_file_count": 154,
+      "active_bytes": 673966086,
+      "delta_log_bytes": 933971,
+      "row_count": 7111395,
+      "orphan_bytes": 0
+    },
+    "kill_events": {
+      "table": "kill_events",
+      "version": 334,
+      "physical_file_count": 154,
+      "physical_bytes": 276538457,
+      "active_file_count": 154,
+      "active_bytes": 276538457,
+      "delta_log_bytes": 525234,
+      "row_count": 1891605,
+      "orphan_bytes": 0
+    },
+    "match_metadata": {
+      "table": "match_metadata",
+      "version": 123,
+      "physical_file_count": 154,
+      "physical_bytes": 1314466,
+      "active_file_count": 154,
+      "active_bytes": 1314466,
+      "delta_log_bytes": 1540100,
+      "row_count": 12006,
+      "orphan_bytes": 0
+    },
+    "player_event_states": {
+      "table": "player_event_states",
+      "version": 454,
+      "physical_file_count": 285,
+      "physical_bytes": 4998703595,
+      "active_file_count": 285,
+      "active_bytes": 4998703595,
+      "delta_log_bytes": 742068,
+      "row_count": 71830872,
+      "orphan_bytes": 0
+    },
+    "player_states": {
+      "table": "player_states",
+      "version": 11614,
+      "physical_file_count": 5244,
+      "physical_bytes": 25578911895,
+      "active_file_count": 5244,
+      "active_bytes": 25578911895,
+      "delta_log_bytes": 35392680,
+      "row_count": 560120078,
+      "orphan_bytes": 0
+    },
+    "round_events": {
+      "table": "round_events",
+      "version": 54,
+      "physical_file_count": 154,
+      "physical_bytes": 8884058,
+      "active_file_count": 154,
+      "active_bytes": 8884058,
+      "delta_log_bytes": 420704,
+      "row_count": 257344,
+      "orphan_bytes": 0
+    },
+    "team_event_states": {
+      "table": "team_event_states",
+      "version": 145,
+      "physical_file_count": 105,
+      "physical_bytes": 453352066,
+      "active_file_count": 105,
+      "active_bytes": 453352066,
+      "delta_log_bytes": 267820,
+      "row_count": 14370275,
+      "orphan_bytes": 0
+    },
+    "team_states": {
+      "table": "team_states",
+      "version": 242,
+      "physical_file_count": 154,
+      "physical_bytes": 2581801766,
+      "active_file_count": 154,
+      "active_bytes": 2581801766,
+      "delta_log_bytes": 303307,
+      "row_count": 113886282,
+      "orphan_bytes": 0
+    },
+    "weapon_fire_events": {
+      "table": "weapon_fire_events",
+      "version": 370,
+      "physical_file_count": 154,
+      "physical_bytes": 1735741721,
+      "active_file_count": 154,
+      "active_bytes": 1735741721,
+      "delta_log_bytes": 594207,
+      "row_count": 28498765,
+      "orphan_bytes": 0
+    }
+  },
+  "totals": {
+    "physical_bytes": 38571956959
+  },
+  "ac5_probe": {
+    "n_rows": 4673119,
+    "distinct_steam": 267,
+    "avg_health": 76.91478924461371
+  },
+  "ac5_wallclock_seconds": [
+    8.27704729999823,
+    0.3684602000066661
+  ],
+  "ac5_multiset_checksum": 2336830317318695
+}

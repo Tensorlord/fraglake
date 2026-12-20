@@ -1,0 +1,4 @@
+
+# Keep executable scripts and GitHub workflow files portable across Windows checkouts.
+*.sh text eol=lf
+.github/workflows/*.yml text eol=lf

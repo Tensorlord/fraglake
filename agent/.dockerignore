@@ -1,0 +1,11 @@
+.git
+.mypy_cache
+.mypy_cache_tmp
+.ruff_cache
+.venv
+artifacts
+deploy/runtime
+deploy/.env
+deploy/secrets
+__pycache__
+*.pyc

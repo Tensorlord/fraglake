@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "base_dir": "/srv/cs-platform",
+  "docker_network": "host",
+  "release_retention": 3,
+  "resources": {
+    "silver": {
+      "duckdb_threads": 2,
+      "duckdb_memory_limit": "6GB",
+      "container_memory": "9g"
+    },
+    "gold": {
+      "duckdb_threads": 4,
+      "duckdb_memory_limit": "6GB",
+      "container_memory": "9g"
+    },
+    "replay": {
+      "duckdb_threads": 4,
+      "duckdb_memory_limit": "6GB",
+      "container_memory": "9g"
+    }
+  },
+  "airflow": {
+    "bind_address": "192.0.2.10",
+    "port": 8081,
+    "uid": 1000,
+    "gid": 1000,
+    "docker_gid": 999,
+    "memory": {
+      "init": "1g",
+      "apiserver": "2g",
+      "scheduler": "3g",
+      "dag_processor": "1g",
+      "triggerer": "1g"
+    },
+    "parallelism": 8,
+    "max_active_tasks_per_dag": 4
+  }
+}

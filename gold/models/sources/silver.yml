@@ -1,0 +1,131 @@
+version: 2
+
+sources:
+  - name: silver
+    description: Current main.silver contracts used by enabled gold dbt models.
+    # database omitted intentionally: DuckDB in-memory uses the 'memory' catalog (not 'main').
+    #
+    # NOTE (2026-07): a legacy Spark-era "silver_optimized" second copy
+    # (s3://<OVH_S3_BUCKET>/silver_optimized/*) was investigated and found dead: no scheduled
+    # DAG writes it, it's disabled in every non-prod config in databricks_cs_transformations,
+    # and the path does not exist in the live MinIO bucket (verified via `mc ls`). No
+    # gold_layer source or staging model has ever referenced it. This `silver` schema
+    # (s3://<OVH_S3_BUCKET>/silver/*) is the single physical layout for all consumers
+    # (gold_layer, Evidence dashboards, CS_ML). See docs/silver_consolidation.md.
+    schema: silver
+    # ---------------------------------------------------------------------------
+    # The ONE definition of where gold reads silver. dbt-duckdb formats
+    # a source's meta.external_location with the source's meta and name fields, and
+    # table-level meta inherits from this source-level meta, so every table below
+    # resolves to delta_scan('<silver_path>/<table>'). The bucket is the required
+    # OVH_S3_BUCKET of the shared object-storage contract (no default; a blank value fails
+    # the run in on-run-start before any source read). SILVER_PREFIX (optional, default
+    # silver) points a scratch run at a silver copy under another prefix without editing
+    # the sources. Mirrors gold_pipeline/duckdb_paths.py::silver_delta_path
+    # (gold/tests/test_silver_source_path.py pins both).
+    # ---------------------------------------------------------------------------
+    meta:
+      silver_path: "s3://{{ env_var('OVH_S3_BUCKET') }}/{{ env_var('SILVER_PREFIX', 'silver') | trim('/') }}"
+      external_location: "delta_scan('{silver_path}/{identifier}')"
+    # ---------------------------------------------------------------------------
+    # DuckDB: meta.external_location is picked up by SourceConfig.create_from_source
+    # (reads source.meta). DuckDBRelation.render() returns delta_scan('s3://...')
+    # directly in compiled SQL — no VIEW needed, no pyarrow dependency.
+    # ---------------------------------------------------------------------------
+    # NOTE: Column-level not_null tests are intentionally absent from sources.
+    # dbt source tests compile to: SELECT col FROM delta_scan('s3://...') WHERE col IS NULL
+    # — full-history scans with no match_date filter, O(100M rows) per column.
+    # Integrity is validated instead by the staging-layer schema.yml tests,
+    # which run against date-scoped staging tables.
+    # ---------------------------------------------------------------------------
+    tables:
+      - name: match_metadata
+        description: Match and map metadata used to enrich round and event grains.
+
+      - name: round_events
+        description: Round-grain silver events, including the map_incomplete integrity flag.
+
+      - name: freeze_events
+        description: Freeze-time events used by economy and round timeline models.
+
+      - name: kill_events
+        description: Kill events with canonical round_time_from_freeze_end timing.
+
+      - name: damage_events
+        description: Damage events used by combat and utility marts.
+
+      - name: flash_events
+        description: Flash events used by utility and clutch models.
+
+      - name: economy_events
+        description: Economy events used by buy and clutch models.
+
+      - name: team_states
+        description: Team state snapshots used by economy and team round models.
+
+      - name: player_states
+        description: Player state snapshots used for player-round economy and end-state fields.
+
+      - name: event_index
+        description: Parser-native event index keyed by event_id for event-state boundary selection.
+
+      - name: player_event_states
+        # is_non_player is documented in the table description, not in a columns block:
+        # silver source tables other than dq_rejected_maps carry no columns (see header;
+        # pinned by test_dbt_silver_sources_have_lightweight_key_tests).
+        description: >
+          Parser-native player event-state snapshots used for exact round boundary player fields.
+          Column is_non_player (BOOLEAN) is the silver non-player flag of the map and the id: true for a non-player, false otherwise, NULL
+          when unknown (never "player"). Gold excludes only true, read window-scoped by
+          int_map_non_players.
+
+      - name: team_event_states
+        description: Parser-native team event-state snapshots used for exact round boundary team fields.
+
+      - name: event_state_availability
+        description: Match-map availability contract for event-state capture coverage and allowed exceptions.
+
+      - name: grenade_events
+        description: Grenade events used by utility impact models.
+
+      - name: weapon_fire_events
+        description: Weapon fire events used by weapon usage models.
+
+      - name: bomb_pickup_drop_events
+        description: Bomb carrier pickup/drop events, separate from plant lifecycle events.
+
+      - name: bomb_plant_events
+        description: Bomb plant lifecycle events.
+
+      - name: bomb_defuses
+        description: Bomb defuse lifecycle events.
+        # Column-level not_null tests intentionally absent — same policy as all silver event
+        # sources (see header comment): dbt source tests compile to unpartitioned delta_scan
+        # full-history scans, O(millions of rows) per column. Integrity validated instead
+        # in the date-scoped staging-layer schema.yml tests.
+
+      - name: dq_rejected_maps
+        description: >
+          SSOT quarantine artifact — map keys with a rejection reason detected
+          at silver write time.
+          Grain: one row per (match_id, map_partition, rejection_reason).
+          The reason unresolved_player marks every map of a match that silver holds back because
+          one of its players has no HLTV identity.
+          Produced once by the silver writer (databricks_cs_transformations
+          data_quality_framework) using gold_pipeline/rejected_maps.py
+          CLAN_IDENTITY_SOURCE_COLUMNS as the single definition.
+          Consumed by models/marts/gold/gold_rejected_maps_keys.sql, which owns
+          the shared exclusion reason list for gold readers and leakage tests.
+        columns:
+          - name: match_id
+            tests:
+              - not_null
+          - name: map_partition
+            tests:
+              - not_null
+          - name: match_date
+            tests:
+              - not_null
+          - name: rejection_reason
+            tests:
+              - not_null

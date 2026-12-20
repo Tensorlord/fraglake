@@ -1,0 +1,60 @@
+version: 1
+kind: catalog_target
+target:
+  name: fact_position_sample
+  relation: warehouse/gold_v2/fact_position_sample
+  kind: fact
+  build_layer: L1
+  spec_card: gold/models/marts/gold_v2/specs/fact_position_sample.md
+  description: >-
+    One row per player x round x sample offset (10/25/40s post-freeze): the
+    nearest-at-or-after banded player-state snapshot. Identity-free BY DESIGN.
+grain:
+  statement: One row per (match_id, map_partition, round_num, player_steam_id, sample_offset_seconds); rows exist only where a nonblank-place player_state lands inside the +/-2s band — SPARSE by design, not zero-filled.
+  key_columns: [match_id, map_partition, round_num, player_steam_id, sample_offset_seconds]
+  partition_key: match_date
+defaults:
+  identity_policy: keep_all  # identity-FREE fact (no hltv ids, no dim joins — spec card section 5); no identity filter exists, so keep_all holds trivially
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: player_steam_id, column: player_steam_id, type: identity_raw, filter_key_allowed: true, note: "raw steam key; identity enrichment is CONSUMER-SIDE via dim_player_identity / fact_player_round (DD19 SSOT), never baked here"}
+  - {name: sample_offset, column: sample_offset_seconds, type: categorical, filter_key_allowed: true, values: [10, 25, 40], note: "position_sample_offsets_seconds constant"}
+  - {name: side, column: player_side, type: categorical, filter_key_allowed: true, values: ['CT', 'T', 'Unassigned', 'Spectator']}
+  - {name: place, column: player_last_place_name, type: categorical, filter_key_allowed: true, note: "nonblank by construction (final build filter)"}
+  - {name: sample_selection_method, column: sample_selection_method, type: provenance, filter_key_allowed: false, values: ['nearest_at_or_after', 'nearest_before']}
+  # Deliberately NO match-context block (lean fact); consumers needing match
+  # context join fact_player_round / int_round_base on round keys.
+
+measures:
+  - {name: position_samples, column: '*', agg: count, additivity: additive, sparse: true, description: "Sample rows; sparse by design (band coverage), the base for occupancy/density aggregates."}
+  # All remaining columns are non-additive attributes of the chosen snapshot.
+  - {name: target_round_time, column: target_round_time_from_freeze_end, agg: none, additivity: non_additive, sparse: true, note: "= CAST(sample_offset_seconds AS DOUBLE)"}
+  - {name: sampled_tick, column: sampled_tick, agg: none, additivity: non_additive, sparse: true}
+  - {name: sampled_round_time, column: sampled_round_time_from_freeze_end, agg: none, additivity: non_additive, sparse: true}
+  - {name: sample_time_delta_seconds, column: sample_time_delta_seconds, agg: none, additivity: non_additive, sparse: true, note: "SIGNED sampled - target; DQ: abs <= position_sample_band_seconds (2.0)"}
+
+metrics:
+  - name: place_occupancy
+    family: simple
+    expression: sum(position_samples) grouped by map (consumer-joined), place, sample_offset, side
+    measures: [position_samples]
+    filter_scope: team_basic
+    status: canonical
+    note: "Coverage/density consumers pool by place/map/offset and never need identity (spec card section 5)."
+  - name: offset_coverage_share
+    family: ratio
+    expression: count(distinct round keys with a sample at the offset) / nullif(rounds played, 0)
+    measures: [position_samples]
+    filter_scope: team_basic
+    status: canonical
+    cross_mart:  # DD15 declared cross-mart ratio
+      join_target: fact_player_round
+      join_keys: [match_id, map_partition, round_num]
+      shared_scope: same round population (int_round_base; both inherit the rejected-maps anti-join)
+    note: "Rounds-with-a-sample / rounds-played; denominator from fact_player_round (this fact carries no round denominator by design)."
+
+caveats:
+  - "No structural floor: silver player_states round_time_from_freeze_end is taken from bronze team_states when the parser's own value is empty, so every date can carry rows. A round time stays NULL (and yields no sample) only where no agreed team snapshot exists for the tick."
+  - "Identity-free by design (DD3-consistent): no identity-resolution columns; baking identity here would force a third player_states dependency and duplicate DD19's COALESCE logic."
+  - "Heatmap binning and pathing aggregates are consumer-side derivations over position_samples."

@@ -1,0 +1,194 @@
+name: Bronze Parser Release Artifacts
+
+on:
+  push:
+    tags:
+      - "v*"
+    paths:
+      - "parser/**"
+      - ".github/workflows/bronze-parser-release.yml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release identity to embed when running manually"
+        required: false
+        default: "dev"
+
+permissions:
+  contents: write
+  packages: write
+
+defaults:
+  run:
+    working-directory: parser
+
+jobs:
+  release-bronze-quality-gates:
+    name: Release Bronze Quality Gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: parser/go.mod
+
+      - name: Enforce Parser/Dependency Test Updates
+        run: ./scripts/require_bronze_tests.sh
+
+      - name: Validate Fixture Hydration Script
+        run: python -m unittest discover -s scripts -p 'test_hydrate_bronze_fixtures.py'
+
+      - name: Run Bronze Quality Gates
+        run: ./scripts/bronze_quality_gates.sh
+
+  release-artifacts:
+    needs: release-bronze-quality-gates
+    runs-on: ubuntu-latest
+    env:
+      SCHEMA_VERSION: bronze_parser_v1.1
+    outputs:
+      version: ${{ steps.release-identity.outputs.version }}
+      build_date: ${{ steps.release-identity.outputs.build_date }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: parser/go.mod
+
+      - name: Resolve Release Identity
+        id: release-identity
+        shell: bash
+        run: |
+          manual_version="${{ github.event.inputs.version || '' }}"
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && -n "${manual_version}" ]]; then
+            version="${manual_version}"
+          else
+            version="${GITHUB_REF_NAME}"
+          fi
+          build_date="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          {
+            echo "RELEASE_VERSION=${version}"
+            echo "BUILD_DATE=${build_date}"
+          } >> "${GITHUB_ENV}"
+          {
+            echo "version=${version}"
+            echo "build_date=${build_date}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Build Release Artifacts
+        run: >
+          python scripts/build_release_artifacts.py
+          --version "${{ steps.release-identity.outputs.version }}"
+          --commit "${GITHUB_SHA}"
+          --build-date "${{ steps.release-identity.outputs.build_date }}"
+          --schema-version "${SCHEMA_VERSION}"
+          --dist-dir dist/release
+
+      - name: Verify Local Release Checksums
+        run: cd dist/release && sha256sum -c SHA256SUMS
+
+      - name: Resolve Container Image Tags
+        id: container-image
+        shell: bash
+        run: |
+          image_repo="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/${image_repo}/bronze-parser"
+          {
+            echo "image=${image}"
+            echo "version_tag=${image}:${{ steps.release-identity.outputs.version }}"
+            echo "commit_tag=${image}:${GITHUB_SHA}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Parser Container Image
+        uses: docker/build-push-action@v6
+        with:
+          context: parser
+          file: parser/Dockerfile
+          load: true
+          tags: |
+            ${{ steps.container-image.outputs.version_tag }}
+            ${{ steps.container-image.outputs.commit_tag }}
+          build-args: |
+            VERSION=${{ steps.release-identity.outputs.version }}
+            COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ steps.release-identity.outputs.build_date }}
+            SCHEMA_VERSION=${{ env.SCHEMA_VERSION }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.release-identity.outputs.version }}
+
+      - name: Verify Container Version
+        shell: bash
+        run: |
+          version_file="${RUNNER_TEMP}/bronze_parser_container_version.txt"
+          docker run --rm "${{ steps.container-image.outputs.commit_tag }}" --version > "${version_file}"
+          python - "${version_file}" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          version_file = Path(sys.argv[1])
+          manifest = json.loads(Path("dist/release/release_manifest.json").read_text(encoding="utf-8"))
+          actual = {}
+          for line in version_file.read_text(encoding="utf-8").splitlines():
+              key, separator, value = line.partition("=")
+              if separator:
+                  actual[key] = value
+
+          expected = {
+              "version": manifest["version"],
+              "commit": manifest["commit"],
+              "build_date": manifest["build_date"],
+              "schema_version": manifest["schema_version"],
+          }
+          mismatches = {
+              key: {"expected": value, "actual": actual.get(key)}
+              for key, value in expected.items()
+              if actual.get(key) != value
+          }
+          if mismatches:
+              raise SystemExit(f"container --version mismatch: {mismatches}")
+          PY
+
+      - name: Upload Workflow Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bronze-parser-${{ steps.release-identity.outputs.version }}
+          path: parser/dist/release/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release Assets
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: parser/dist/release/*
+
+      - name: Login to GHCR
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish Parser Container Image
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          docker push "${{ steps.container-image.outputs.version_tag }}"
+          docker push "${{ steps.container-image.outputs.commit_tag }}"
+

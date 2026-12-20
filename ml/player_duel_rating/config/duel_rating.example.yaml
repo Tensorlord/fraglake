@@ -1,0 +1,78 @@
+# Example configuration of the player duel rating (loader: ../config.py, every field required).
+# Copy it, set the team rankings database and the output directory, and pass the copy with --config.
+# The lake comes from the OVH_S3_* environment variables and the database user and password from
+# PLATFORM_PG_USER and PLATFORM_PG_PASSWORD; none of them belongs in this file.
+version: 2
+data:
+  silver_prefix: silver
+  excluded_weapons:
+    - C4
+    - HE grenade
+    - molotov
+    - Incendiary Grenade
+    - inferno
+    - Zeus x27
+    - Smoke Grenade
+    - Flashbang
+    - Unknown
+  window_start: null
+  window_end: null
+  post_round_kills: keep
+  team_rankings:
+    host: 192.0.2.10
+    port: 5432
+    database: cs_platform
+    schema: hltv_metadata_bronze
+    table: fact_team_rankings
+model:
+  half_life_days: 90
+  context_features:
+    - equipment_difference
+    - armor_difference
+    - side_map
+    - alive_difference
+    - blindness_difference
+    - is_bomb_planted
+    - round_decided
+  prior_source: first_match_team_rank
+  prior_strength: 1.0
+  context_ridge: 0.01
+optimizer:
+  device: cuda
+  dtype: float64
+  iterations: 500
+  tolerance: 0.000001
+ranking:
+  k: 1.0
+  display_min: 0.0
+  display_max: 100.0
+  min_maps: 20
+  map_window_days: 180
+  max_days_since_match: 60
+  first_as_of: "2026-03-31"
+  last_as_of: "2026-07-28"
+  as_of_step_days: 7
+evaluation:
+  step_days: 30
+  horizon_days: 30
+  lockbox_start: "2026-07-29"
+  lockbox_end: "2026-09-27"
+  max_calibration_error: 0.02
+  min_top20_from_top30_teams: null  # report only, no gate
+  strength_spread_min_duels: 100
+  map_auc_margin: 0.0  # grid selection: a variant's map AUC must be at least player_strength_v1's minus this
+comparison:
+  # Read from the database of data.team_rankings (same host, port and database).
+  player_strength:
+    schema: hltv_ml
+    relation: v_player_strength_ratings_history
+  hltv_ratings:
+    schema: hltv_metadata_bronze
+    performances_table: player_map_performances
+    matches_table: dim_matches
+  legacy_top_n: 50
+  sensitivity:
+    half_life_days: [60, 90, 180]
+    prior_strength: [0.5, 1.0, 2.0]
+output:
+  experiment_location: /srv/cs-platform/duel-rating

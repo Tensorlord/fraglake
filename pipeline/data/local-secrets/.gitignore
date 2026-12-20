@@ -1,0 +1,10 @@
+# This directory exists ONLY so the gold_v2 and silver DAGs' /run/secrets/cs-platform
+# bind has an existing, EMPTY source on the local Docker Desktop daemon
+# (a --mount bind fails at container launch when the source path is
+# missing). Real secrets NEVER live here — on the VPS the source is
+# /etc/cs-platform (root:root 0600), locally the shim treats an empty dir as
+# a pass-through. Refuse to track anything but the keep-file, so a stray
+# *.env dropped here can never be committed.
+*
+!.gitignore
+!.gitkeep

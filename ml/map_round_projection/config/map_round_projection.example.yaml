@@ -1,0 +1,25 @@
+# Example configuration of the map round projection (loader: ../config.py, every field required).
+# Copy it, set the output directory, and pass the copy with --config.
+# The lake comes from the OVH_S3_* environment variables.
+version: 2
+data:
+  gold_prefix: warehouse/gold_v2
+output:
+  experiment_location: /srv/cs-platform/map-round-projection
+split:
+  validation_start: 2026-05-29
+  validation_end: 2026-07-28
+  test_start: 2026-07-29
+  test_end: 2026-09-27
+model:
+  features:
+    - map_side
+    - halftime_score_difference
+    - world_rank_difference
+  regularisation_grid: [1.0, 10.0, 100.0, 1000.0]
+  baseline_mix_weight: 0.02
+# A configuration that lists duel_strength_difference names the duel-rating run here instead of null:
+#   strength: {experiment_location: <absolute path>, config_hash: <64 hex>}
+strength: null
+evaluation:
+  bootstrap_draws: 2000

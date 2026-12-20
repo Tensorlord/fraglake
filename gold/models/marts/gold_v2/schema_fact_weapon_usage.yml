@@ -1,0 +1,247 @@
+version: 2
+
+# ============================================================================
+# fact_weapon_usage + its mart-local scoped int — windowed DQ suite
+# (specs/fact_weapon_usage.md §6, specs/_crosscutting.md DQ
+# conventions).
+#
+# The terminal fact is a PYTHON model, so its schema contract uses the
+# schema_contract macro (DESCRIBEs the on-disk Delta table — delta_path
+# override to the v2 parallel prefix, DD18). The mart-local scoped int is a
+# SQL model writing a dbt-internal DuckDB table (no Delta to introspect), so
+# it carries a NATIVE dbt contract — the same documented deviation as the
+# shared ints (schema_int_intermediates.yml header).
+#
+# All fact-side tests are window-scoped (gold_scope_predicate_optional via the
+# windowed macros in
+# macros/test_gold_v2_windowed.sql).
+#
+# The weapon / weapon_class_name accepted_values lists are MIRRORED from the
+# catalog's N6 enum (policies.yaml weapon_vocabulary_n6.weapon_enum /
+# weapon_class_name_enum) — N6: the catalog owns the weapon literal set; the
+# mart imports it here instead of duplicating free-form literals (card §6).
+#
+# identity_canonical_coverage_windowed thresholds: rates-only, re-derived from
+# measured v2 window builds with a 5pp margin (card §6: the legacy references
+# 92.85/5.09 player, 95.0/5.0 match-team are documented but NOT copied as
+# gates). Measured values are recorded next to each instantiation.
+# ============================================================================
+
+models:
+  # ------------------------------------------------------------------ #
+  # Mart-local scoped int (fact_weapon_usage.md §2)                      #
+  # ------------------------------------------------------------------ #
+  - name: int_weapon_usage_weapon_fire_events_scoped
+    description: >
+      fact_weapon_usage mart-local scoped read of silver.weapon_fire_events
+      (shooter side): window predicate in the first CTE + int_run_scope
+      round-key join; shooter_steam_id IS NOT NULL retained; weapon /
+      weapon_class_name normalization verbatim (gold_weapon_usage.py:56-60).
+    contract:
+      enforced: true
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: shooter_steam_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: shooter_name, data_type: VARCHAR}
+      - {name: shooter_team_id, data_type: INTEGER}
+      - {name: shooter_team, data_type: VARCHAR}
+      - {name: shooter_clan_name, data_type: VARCHAR}
+      - {name: shooter_hltv_id, data_type: INTEGER}
+      # Normalization (UPPER(TRIM(COALESCE(...)))) guarantees non-null.
+      - {name: weapon, data_type: VARCHAR, tests: [not_null_windowed]}
+      - {name: weapon_class_name, data_type: VARCHAR, tests: [not_null_windowed]}
+
+  # ------------------------------------------------------------------ #
+  # fact_weapon_usage — player x round x weapon fact (terminal python)   #
+  # ------------------------------------------------------------------ #
+  - name: fact_weapon_usage
+    description: >
+      gold_v2 player x round x weapon fact: one row per
+      (match_id, map_partition, round_num, player_steam_id, weapon,
+      weapon_class_name) over the DISTINCT union of fired-or-killed-with
+      weapons (fired-only rows: kills = 0; killed-only rows: shots_fired = 0).
+      Spec card: specs/fact_weapon_usage.md.
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            # v2 parallel prefix (DD18) — the macro default would resolve the
+            # FROZEN legacy warehouse/gold/ prefix.
+            delta_path: "{{ gold_v2_delta_path('fact_weapon_usage') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: player_steam_id, data_type: BIGINT}
+              - {name: weapon, data_type: VARCHAR}
+              - {name: weapon_class_name, data_type: VARCHAR}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              # On-disk the write path casts NTZ -> UTC
+              # (delta_writer._cast_ntz_timestamps_to_utc), so DESCRIBE on the
+              # Delta reports TIMESTAMPTZ. The v2 "plain TIMESTAMP"
+              # standardization (_crosscutting.md) holds at the int/logical
+              # level; the physical type follows the shared writer.
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: player_raw_name, data_type: VARCHAR}
+              - {name: player_team_id, data_type: INTEGER}
+              - {name: player_side, data_type: VARCHAR}
+              - {name: player_clan_name, data_type: VARCHAR}
+              - {name: player_hltv_id, data_type: INTEGER}
+              - {name: player_canonical_name, data_type: VARCHAR}
+              - {name: player_identity_status, data_type: VARCHAR}
+              - {name: player_team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: own_buy_type, data_type: VARCHAR}
+              - {name: shots_fired, data_type: BIGINT}
+              - {name: kills, data_type: BIGINT}
+              - {name: headshot_kills, data_type: BIGINT}
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, round_num, player_steam_id, weapon, weapon_class_name]
+          config:
+            tags: ['gold_v2', 'dq']
+      # Cross-column consistency (card §6; windowed).
+      - no_rows_where_windowed:
+          description: "Measure sanity: headshot_kills <= kills (headshots are a kills subset)."
+          arguments:
+            predicate: "headshot_kills > kills"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Union construction guarantee (card §1): shots_fired > 0 OR kills > 0 — rows with both zero do not exist by construction."
+          arguments:
+            predicate: "shots_fired <= 0 AND kills <= 0"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "C3 own_buy_type (equipment-state axis B) is never NULL: a player whose team-round row is missing, or whose side id is not 2/3, gets 'unknown'."
+          arguments:
+            predicate: "own_buy_type IS NULL"
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, tests: [not_null_windowed]}
+      - {name: map_partition, tests: [not_null_windowed]}
+      - {name: round_num, tests: [not_null_windowed]}
+      - {name: player_steam_id, tests: [not_null_windowed]}
+      - {name: match_date, tests: [not_null_windowed]}
+      - name: own_buy_type
+        description: >
+          C3 own buy type of the player's team in the round (same value as
+          fact_team_round.own_buy_type on the same side id).
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['eco', 'force', 'full', 'unknown']
+              config:
+                tags: ['gold_v2', 'dq']
+      # Normalization guarantees non-null (card §6).
+      - {name: weapon, tests: [not_null_windowed]}
+      - {name: weapon_class_name, tests: [not_null_windowed]}
+      - name: weapon
+        description: >
+          Normalized weapon literal (UPPER(TRIM(...)), 'UNKNOWN' when blank).
+          Values mirrored from the catalog N6 enum (policies.yaml
+          weapon_vocabulary_n6.weapon_enum) — single source, no free-form
+          literals.
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                # policies.yaml weapon_vocabulary_n6.weapon_enum (N6, verbatim mirror).
+                values: ['AK-47', 'AUG', 'AWP', 'C4', 'CZ75 AUTO', 'DESERT EAGLE', 'DUAL BERETTAS', 'FAMAS', 'FIVE-SEVEN', 'FLASHBANG', 'G3SG1', 'GALIL AR', 'GLOCK-18', 'HE GRENADE', 'INCENDIARY GRENADE', 'KNIFE', 'M249', 'M4A1', 'M4A4', 'MAC-10', 'MAG-7', 'MOLOTOV', 'MP5-SD', 'MP7', 'MP9', 'NEGEV', 'NOVA', 'P2000', 'P250', 'P90', 'PP-BIZON', 'R8 REVOLVER', 'SAWED-OFF', 'SCAR-20', 'SG 553', 'SMOKE GRENADE', 'SSG 08', 'TEC-9', 'UMP-45', 'UNKNOWN', 'USP-S', 'XM1014', 'ZEUS X27']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: weapon_class_name
+        description: >
+          Title-case normalized weapon class ('Unknown' when blank). Values
+          mirrored from the catalog N6 enum (policies.yaml
+          weapon_vocabulary_n6.weapon_class_name_enum).
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                # policies.yaml weapon_vocabulary_n6.weapon_class_name_enum (N6, verbatim mirror).
+                values: ['Equipment', 'Grenade', 'Heavy', 'Pistol', 'Rifle', 'Smg', 'Unknown']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: player_side
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T', 'Unassigned', 'Spectator']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: player_hltv_id
+        description: >
+          Canonical HLTV player id, MAX over the fire/kill actor profile union
+          (DD3: nullable, rows kept; C8 default identity_policy for measures
+          over this fact is synthetic_fallback, declared catalog-side).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references 92.85/5.09 documented, not copied). Measured: window 2026-03-20 null 1.58% / dangling 0.00%; window 2026-03-10 null 0.63% / dangling 0.00%. Floor = worst nonnull (98.42) - 5pp = 93.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 93.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_players
+                dim_key: hltv_player_id
+      - name: player_team_hltv_id
+        description: >
+          Canonical HLTV team id of the player's team (silver-resolved, MAX per
+          round from int_player_round_identity). FK to dim_team (join-on-id
+          only).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build). Measured: window 2026-03-20 null 3.60% / dangling 0.00%; window 2026-03-10 null 3.43% / dangling 0.00%. Floor = worst nonnull (96.40) - 5pp = 91.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 91.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team1_hltv_id
+        description: >
+          Match-level HLTV team id of team 1 (int_round_base match-metadata
+          block; not per-stint resolution).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references 95.0/5.0 documented, not copied). Measured: window 2026-03-20 null 0.00% / dangling 0.00%; window 2026-03-10 null 0.00% / dangling 0.00%. Floor = 100.0 - 5pp = 95.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: >
+          Match-level HLTV team id of team 2 (int_round_base match-metadata
+          block; not per-stint resolution).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references 95.0/5.0 documented, not copied). Measured: window 2026-03-20 null 0.00% / dangling 0.00%; window 2026-03-10 null 0.00% / dangling 0.00%. Floor = 100.0 - 5pp = 95.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id

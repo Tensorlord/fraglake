@@ -1,0 +1,24 @@
+# NEGATIVE CONTROL: seeded R12 violation.
+# A bare atom name is accepted only when unique across the catalog. The real
+# catalog already declares "kills" in multiple targets, so a bare alias_of
+# reference to "kills" must be rejected as ambiguous.
+version: 1
+kind: catalog_target
+target:
+  name: zz_lint_fixture_alias_of_ambiguous_bare
+  relation: warehouse/gold_v2/zz_lint_fixture_alias_of_ambiguous_bare
+  kind: fact
+grain:
+  statement: Seeded negative-control fixture for R12 ambiguous bare alias_of.
+  key_columns: [match_id, map_partition]
+defaults:
+  identity_policy: synthetic_fallback
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+measures:
+  - name: aliased_metric
+    column: aliased_metric
+    agg: sum
+    additivity: additive
+    sparse: false
+    alias_of: kills

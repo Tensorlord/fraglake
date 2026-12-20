@@ -1,0 +1,107 @@
+{
+  "scheduler": {
+    "platform": "github_actions",
+    "cron_utc": "0 4 * * 1",
+    "timezone": "UTC",
+    "blackout_windows_utc": [],
+    "notes": "Weekly retraining every Monday at 04:00 UTC. Blackout windows are managed by temporarily disabling the workflow schedule."
+  },
+  "training": {
+    "args": {
+      "models": "logit,rf,gbt",
+      "test_fraction": 0.2,
+      "min_test_matches": 100,
+      "random_state": 42,
+      "data_quality_config": "map_prediction_model/config/data_quality_thresholds.yaml",
+      "mlflow_config": "map_prediction_model/config/mlflow.yaml",
+      "backtest_train_window_matches": 600,
+      "backtest_test_window_matches": 120,
+      "backtest_stride_matches": 120,
+      "backtest_min_train_matches": 300,
+      "backtest_min_test_matches": 60,
+      "slice_min_samples": 50,
+      "calibration_bins": 10
+    },
+    "env": {},
+    "runs": [
+      {
+        "name": "team_pick_unordered_v2",
+        "args": {
+          "targets": "team_pick_unordered_v2"
+        }
+      },
+      {
+        "name": "team_pick_ordered_v2",
+        "args": {
+          "targets": "team_pick_ordered_v2"
+        }
+      },
+      {
+        "name": "leftover_v2",
+        "args": {
+          "targets": "leftover_v2"
+        }
+      }
+    ]
+  },
+  "baselines": {
+    "production_training_report_path": "map_prediction_model/reports/production_training_report.json"
+  },
+  "reports": {
+    "run_history_dir": "map_prediction_model/reports/retraining_runs",
+    "model_card_path": "map_prediction_model/reports/model_card.md",
+    "comparison_report_path": "map_prediction_model/reports/challenger_vs_prod.json",
+    "v2_release_bundle_dir": "map_prediction_model/reports/v2_release_bundles"
+  },
+  "promotion_gates": {
+    "targets": [
+      "team_pick_unordered_v2",
+      "team_pick_ordered_v2",
+      "leftover_v2"
+    ],
+    "primary_metric": {
+      "min_relative_improvement": 0.0
+    },
+    "data_quality": {
+      "min_input_row_count": 1,
+      "min_train_row_count": 1,
+      "min_test_row_count": 1,
+      "max_label_staleness_hours": 168,
+      "require_label_freshness": true,
+      "require_active_map_pool": true,
+      "require_target_completeness": true
+    },
+    "calibration": {
+      "max_ece_increase": 0.005,
+      "target_thresholds": {
+        "team_pick_unordered_v2": {
+          "max_ece": 0.05,
+          "max_max_error": 0.2
+        },
+        "team_pick_ordered_v2": {
+          "max_ece": 0.05,
+          "max_max_error": 0.2
+        },
+        "leftover_v2": {
+          "max_ece": 0.05,
+          "max_max_error": 0.2
+        }
+      }
+    },
+    "slice_metrics": {
+      "critical_dimensions": [
+        "best_of",
+        "match_format",
+        "candidate_map",
+        "team_tier"
+      ],
+      "metric": "binary_logloss",
+      "max_metric_increase": 0.01,
+      "max_regressed_slices": 0
+    }
+  },
+  "promotion_policy": {
+    "auto_promotion_allowed": false,
+    "requires_manual_approval": true
+  }
+}

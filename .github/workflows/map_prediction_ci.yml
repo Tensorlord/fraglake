@@ -1,0 +1,331 @@
+name: Map Prediction CI
+
+on:
+  pull_request:
+    paths:
+      - "ml/map_prediction_model/**"
+      - "ml/player_strength_rating/**"
+      - "ml/tests/**"
+      # Shared lake_access, imported by the map loader and the strength rating.
+      - "common/**"
+      - ".github/workflows/map_prediction_ci.yml"
+      - ".github/workflows/map_prediction_release.yml"
+  push:
+    branches:
+      - main
+      - agent-*
+    paths:
+      - "ml/map_prediction_model/**"
+      - "ml/player_strength_rating/**"
+      - "ml/tests/**"
+      # Shared lake_access, imported by the map loader and the strength rating.
+      - "common/**"
+      - ".github/workflows/map_prediction_ci.yml"
+      - ".github/workflows/map_prediction_release.yml"
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: ml
+
+jobs:
+  quality-gates:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # A real Postgres service container so the
+    # AC3 negative-control test in test_player_strength_publish_default_backend.py
+    # (which asserts publish_player_strength_history's DEFAULT path lands rows
+    # without Trino) has something to connect to in CI. Without this, that
+    # test's own CI=true guard would turn the job permanently red the moment
+    # it got collected (Postgres unreachable -> pytest.fail, by design -- see
+    # _ac3_negative_control_must_run in that file). Host port 5433 / db
+    # cs_platform / user+password airflow are the values the test file injects as
+    # PLATFORM_PG_* itself (monkeypatch.setenv; the publisher has no credential
+    # defaults), so no PLATFORM_PG_* env wiring is needed on the step below.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: airflow
+          POSTGRES_PASSWORD: airflow
+          POSTGRES_DB: cs_platform
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U airflow -d cs_platform"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r map_prediction_model/requirements.txt
+          python -m pip install -e "$GITHUB_WORKSPACE/common"
+          pip install pytest ruff
+
+      - name: Dependency gate
+        id: dependency_gate
+        continue-on-error: true
+        run: |
+          python map_prediction_model/scripts/validate_runtime_dependencies.py \
+            --requirements map_prediction_model/requirements.txt \
+            --profile registry-runtime
+
+      - name: Lint gate
+        id: lint_gate
+        continue-on-error: true
+        run: |
+          ruff check map_prediction_model tests --select F,E9
+
+      - name: Schema gate
+        id: schema_gate
+        continue-on-error: true
+        run: |
+          python -m pytest -q tests/test_feature_contract.py
+
+      - name: Test gate
+        id: test_gate
+        continue-on-error: true
+        env:
+          # The coach bench tests create their own databases on the postgres service above.
+          POSTGRES_TEST_DSN: postgresql://airflow:airflow@127.0.0.1:5433/cs_platform
+        run: |
+          python -m pytest -q map_prediction_model/tests map_prediction_model/test_data_quality_gates.py tests/test_lake_duckdb_access.py tests/test_duckdb_sql_porting.py
+
+      - name: Player strength publish default-backend gate
+        id: player_strength_publish_gate
+        continue-on-error: true
+        # This file was previously collected by
+        # NO workflow, so AC3 (the rating publisher's default path no longer
+        # requires Trino) silently had zero CI coverage. The postgres
+        # service above gives the AC3 negative-control test AND the AC6
+        # negative control (PLAYER_STRENGTH_TRINO_* pointed at a blackhole
+        # with a bogus catalog -- see
+        # test_ac6_trino_blackhole_env_does_not_steer_default_publish_path
+        # in test_player_strength_publish_default_backend.py) a real target
+        # so this gate exercises the actual behaviour instead of skipping.
+        run: |
+          python -m pytest -q tests/test_player_strength_publish_default_backend.py
+
+      - name: Remote MLflow E2E gate
+        id: mlflow_e2e_gate
+        continue-on-error: true
+        env:
+          MAP_MODEL_MLFLOW_E2E_ENABLED: "1"
+        run: |
+          mkdir -p .gate-results .tmp/mlflow/backend .tmp/mlflow/artifacts
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import time
+          import urllib.request
+
+          gate_dir = Path(".gate-results")
+          gate_dir.mkdir(parents=True, exist_ok=True)
+          report_path = gate_dir / "mlflow_e2e_gate.json"
+          server_log_path = gate_dir / "mlflow_server.log"
+          pytest_log_path = gate_dir / "mlflow_e2e_pytest.log"
+
+          backend_db = (Path(".tmp/mlflow/backend/mlflow.db").resolve()).as_posix()
+          artifact_root = (Path(".tmp/mlflow/artifacts").resolve()).as_posix()
+          tracking_uri = "http://127.0.0.1:5000"
+
+          env = os.environ.copy()
+          env["MAP_MODEL_MLFLOW_TRACKING_URI"] = tracking_uri
+          env["MAP_MODEL_MLFLOW_REGISTRY_URI"] = tracking_uri
+          env["MAP_MODEL_MLFLOW_E2E_ENABLED"] = "1"
+
+          server_cmd = [
+              sys.executable,
+              "-m",
+              "mlflow",
+              "server",
+              "--host",
+              "127.0.0.1",
+              "--port",
+              "5000",
+              "--backend-store-uri",
+              f"sqlite:///{backend_db}",
+              "--artifacts-destination",
+              f"file://{artifact_root}",
+          ]
+          pytest_cmd = [
+              sys.executable,
+              "-m",
+              "pytest",
+              "-q",
+              "map_prediction_model/tests/test_registry_loader.py",
+              "-k",
+              "remote_mlflow_e2e_register_promote_and_registry_load_for_inference_contracts",
+              "--maxfail=1",
+              "--disable-warnings",
+          ]
+
+          server_process = None
+          status = "fail"
+          failure_reason = ""
+          pytest_stdout = ""
+          pytest_stderr = ""
+          try:
+              with server_log_path.open("w", encoding="utf-8") as server_log_handle:
+                  server_process = subprocess.Popen(
+                      server_cmd,
+                      stdout=server_log_handle,
+                      stderr=subprocess.STDOUT,
+                      env=env,
+                  )
+
+              healthy = False
+              for _ in range(90):
+                  if server_process.poll() is not None:
+                      failure_reason = "MLflow server exited before becoming healthy."
+                      break
+                  try:
+                      with urllib.request.urlopen(f"{tracking_uri}/health", timeout=2) as response:
+                          if response.status == 200:
+                              healthy = True
+                              break
+                  except Exception:
+                      time.sleep(1.0)
+              if not healthy and not failure_reason:
+                  failure_reason = "MLflow server health probe timed out after 90s."
+              if not healthy:
+                  raise SystemExit(2)
+
+              completed = subprocess.run(
+                  pytest_cmd,
+                  env=env,
+                  capture_output=True,
+                  text=True,
+              )
+              pytest_stdout = completed.stdout or ""
+              pytest_stderr = completed.stderr or ""
+              pytest_log_path.write_text(pytest_stdout + "\n" + pytest_stderr, encoding="utf-8")
+
+              if completed.returncode != 0:
+                  failure_reason = (
+                      "Registry E2E pytest failed. See mlflow_e2e_pytest.log for stack trace and gate output."
+                  )
+                  raise SystemExit(completed.returncode)
+
+              status = "pass"
+          except SystemExit:
+              status = "fail"
+              raise
+          finally:
+              if server_process is not None and server_process.poll() is None:
+                  server_process.terminate()
+                  try:
+                      server_process.wait(timeout=10)
+                  except subprocess.TimeoutExpired:
+                      server_process.kill()
+                      server_process.wait(timeout=10)
+
+              payload = {
+                  "status": status,
+                  "tracking_uri": tracking_uri,
+                  "pytest_command": pytest_cmd,
+                  "failure_reason": failure_reason,
+                  "pytest_stdout_tail": pytest_stdout.splitlines()[-60:],
+                  "pytest_stderr_tail": pytest_stderr.splitlines()[-60:],
+                  "artifacts": {
+                      "server_log": str(server_log_path),
+                      "pytest_log": str(pytest_log_path),
+                  },
+                  "triage_hints": [
+                      "Check mlflow_server.log for startup or backend-store errors.",
+                      "Check mlflow_e2e_pytest.log for failing registry step and assertion details.",
+                      "Verify feature_contract_hash and preprocessing_contract_hash tags are set on promoted model versions.",
+                  ],
+              }
+              report_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+              if status != "pass":
+                  print(json.dumps(payload, indent=2))
+          PY
+
+      - name: Build CI gate audit artifact
+        if: always()
+        env:
+          DEPENDENCY_STATUS: ${{ steps.dependency_gate.outcome }}
+          LINT_STATUS: ${{ steps.lint_gate.outcome }}
+          SCHEMA_STATUS: ${{ steps.schema_gate.outcome }}
+          TEST_STATUS: ${{ steps.test_gate.outcome }}
+          PLAYER_STRENGTH_PUBLISH_STATUS: ${{ steps.player_strength_publish_gate.outcome }}
+          E2E_STATUS: ${{ steps.mlflow_e2e_gate.outcome }}
+        run: |
+          mkdir -p .gate-results
+          python - <<'PY'
+          import json
+          import os
+          from datetime import datetime, timezone
+
+          gates = {
+              "dependencies": os.environ.get("DEPENDENCY_STATUS", "unknown"),
+              "lint": os.environ.get("LINT_STATUS", "unknown"),
+              "schema": os.environ.get("SCHEMA_STATUS", "unknown"),
+              "tests": os.environ.get("TEST_STATUS", "unknown"),
+              "player_strength_publish": os.environ.get("PLAYER_STRENGTH_PUBLISH_STATUS", "unknown"),
+              "remote_mlflow_e2e": os.environ.get("E2E_STATUS", "unknown"),
+          }
+          status = "pass" if all(v == "success" for v in gates.values()) else "fail"
+          payload = {
+              "status": status,
+              "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+              "gates": gates,
+          }
+          with open(".gate-results/ci_quality_gates.json", "w", encoding="utf-8") as handle:
+              json.dump(payload, handle, indent=2)
+          print(json.dumps(payload, indent=2))
+          PY
+
+      - name: Upload CI gate artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: map-prediction-ci-gates
+          path: |
+            ml/.gate-results/ci_quality_gates.json
+            ml/.gate-results/mlflow_e2e_gate.json
+            ml/.gate-results/mlflow_e2e_pytest.log
+            ml/.gate-results/mlflow_server.log
+          if-no-files-found: warn
+
+      - name: Enforce quality gates
+        if: always()
+        env:
+          DEPENDENCY_STATUS: ${{ steps.dependency_gate.outcome }}
+          LINT_STATUS: ${{ steps.lint_gate.outcome }}
+          SCHEMA_STATUS: ${{ steps.schema_gate.outcome }}
+          TEST_STATUS: ${{ steps.test_gate.outcome }}
+          PLAYER_STRENGTH_PUBLISH_STATUS: ${{ steps.player_strength_publish_gate.outcome }}
+          E2E_STATUS: ${{ steps.mlflow_e2e_gate.outcome }}
+        run: |
+          python - <<'PY'
+          import os
+          statuses = {
+              "dependencies": os.environ.get("DEPENDENCY_STATUS", "unknown"),
+              "lint": os.environ.get("LINT_STATUS", "unknown"),
+              "schema": os.environ.get("SCHEMA_STATUS", "unknown"),
+              "tests": os.environ.get("TEST_STATUS", "unknown"),
+              "player_strength_publish": os.environ.get("PLAYER_STRENGTH_PUBLISH_STATUS", "unknown"),
+              "remote_mlflow_e2e": os.environ.get("E2E_STATUS", "unknown"),
+          }
+          failed = [name for name, status in statuses.items() if status != "success"]
+          if failed:
+              raise SystemExit(f"Failing CI gates: {', '.join(failed)}")
+          print("All CI gates passed.")
+          PY

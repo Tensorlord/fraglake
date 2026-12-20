@@ -1,0 +1,51 @@
+{
+  "$note": "The non_trino_mapping_manifest for the DuckDB engine. This is the file QueryEngineSettings.non_trino_mapping_manifest points at when (and only when) accepted_non_trino_profile=True promotes DuckDB to a production profile. Semantics under Phase-C are 'bootstrap-manifest + gold-root' (NOT the retired 1:1 surface->path mapping): the source surface is produced by replaying the T3/T4 DuckDB bootstrap manifest against the live gold Delta root on MinIO, and the compiler emits 2-part names that resolve against the replayed views. approval.status stays 'pending_trino_pairing' until the DEFERRED paired-Trino maintenance window closes the full parity gate; do NOT flip accepted_non_trino_profile / the settings default (that is T7) before then.",
+  "engine": "duckdb",
+  "task_id": "duckdb-governed-parity",
+  "approval": {
+    "status": "pending_trino_pairing",
+    "gate": "full parity (PRIMARY row-count + column value parity incl. every max_by identity column; SECONDARY tie-stable hash) requires the paired Trino artifact",
+    "governed_metric_semantics_changed": false
+  },
+  "surface": {
+    "kind": "phase_c_bootstrap_replay",
+    "bootstrap_manifest": "dashboards/sql/evidence_views_duckdb/bootstrap_manifest.json",
+    "bootstrap_layers": ["gold", "views", "gold_powerbi_base", "gold_powerbi_views", "contract_views"],
+    "gold_ml_gated_layers_excluded": ["gold_ml_base", "gold_powerbi_sniper"],
+    "gold_root": {
+      "type": "delta_on_minio",
+      "minio_endpoint": "127.0.0.1:9000",
+      "minio_bucket": "example-legacy-lake-bucket",
+      "minio_gold_prefix": "warehouse/gold"
+    },
+    "compiler_emits_two_part_duckdb_names": true,
+    "retired": "the 1:1 delta_scan-surface / materialized_gold_fallback surface->path model and the rewrite_duckdb_catalog_references hop"
+  },
+  "semantics": {
+    "workload_ids": ["W01", "W02", "W03", "W04", "W05", "W06", "W07", "W08"],
+    "window_pin": ">= 2026-03-17 (event-state completeness boundary; earlier windows refused)",
+    "anti_vacuous_guard": "a 0-row workload is never scored a pass; W07 is structurally 0 in both engines (per-day date dimension vs governed >=100-round HAVING) and provides no value-parity evidence",
+    "hash_semantics": "rows are hashed only after tie-stable canonicalization -- above-boundary rows verbatim, the LIMIT-truncated boundary tie reduced to (sort_key value, count) -- so the digest is deterministic across cold processes and engines while still catching any real per-column (incl. max_by) value difference",
+    "numeric_canonicalization": "numeric metric cells are normalized to a canonical IEEE-754 float before hashing/comparison, so the same double returned as a DuckDB DOUBLE (float) and a Trino DECIMAL (text) compares equal; integers stay exact. DECIMAL-typed metrics (a decimal literal such as '2.0' -> DECIMAL in Trino / DOUBLE in DuckDB) are additionally compared with a scoped 12-significant-figure quantization that collapses the observed 1-ULP (~1e-16) DECIMAL-vs-DOUBLE arithmetic divergence while staying ~9 orders tighter than any real metric difference; integer-ratio metrics stay bit-exact and their hashes are unchanged"
+  },
+  "evidence": {
+    "duckdb_side": {
+      "harness": "agent/scripts/benchmarks/duckdb_governed_parity.py",
+      "artifact": "artifacts/benchmarks/duckdb_w01_w08_parity/summary.json",
+      "report": "agent/docs/reports/duckdb_governed_parity.md",
+      "status": "duckdb_side_accepted (W01-W06 non-vacuous, W08 semantic contract all-pass, window pinned, determinism verified across cold processes)"
+    },
+    "trino_paired": {
+      "status": "paired_2026-03-17_to_2026-03-31",
+      "runner": "agent/scripts/benchmarks/trino_governed_parity_baseline.py",
+      "artifact": "artifacts/benchmarks/trino_w01_w08_pilot/paired_baseline.json",
+      "gate_wiring": "duckdb_governed_parity.py --trino-paired-baseline <artifact> consumes it and sets full_parity_accepted",
+      "result": "W01,W02,W03,W04,W05,W06 full_parity_status=pass; W07 row_count_parity_vacuous (0==0); W08 unpaired -- the Trino stored view main.gold_powerbi.v_economy_round is broken (references non-existent column team_side, an upstream Trino-view bug; the DuckDB port is correct). W02 required the DECIMAL/DOUBLE numeric canonicalization + scoped quantization (92/100 rows were same-double serialization, 8/100 were 1-ULP DECIMAL-vs-DOUBLE arithmetic). full_parity_accepted stays False solely because W08 cannot be paired (out of scope)."
+    },
+    "live_golden_evals": {
+      "status": "passed_2026-03-17_to_2026-03-31",
+      "command": "cs2-agent eval run --mode live --suite golden",
+      "result": "9/9 passed (planner via Ollama Cloud gpt-oss:120b + Trino execution + result-tolerance). Requires the agent[planner] extra (pydantic-ai), a live query engine (host/port/username), and Ollama credentials."
+    }
+  }
+}

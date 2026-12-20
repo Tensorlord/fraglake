@@ -1,0 +1,2 @@
+*.sh text eol=lf
+docker/Dockerfile.gold-dbt text eol=lf

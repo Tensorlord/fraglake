@@ -1,0 +1,11 @@
+# Example database target of the match predictions API (loader: ../config.py, every field required).
+# The API reads match_predictions_api.yaml from the directory named by CS_PLATFORM_CONFIG_DIR; copy this file
+# there under that name. The password (HLTV_ML_READER_PASSWORD) and the API key (MATCH_PREDICTIONS_API_KEY)
+# come from the environment, never from this file.
+version: 1
+database:
+  host: 192.0.2.10
+  port: 5432
+  database: cs_platform
+  user: hltv_ml_reader
+  sslmode: require

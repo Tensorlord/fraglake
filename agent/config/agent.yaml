@@ -1,0 +1,127 @@
+# Sample YAML configuration for cs2-analytics-agent.
+#
+# This file is entirely OPTIONAL. When it is absent (or the path pointed to
+# by CS2_AGENT_CONFIG_FILE does not exist), Settings construction is a no-op
+# with respect to YAML: every field falls through to environment variables,
+# .env, and finally the code-level defaults baked into settings.py.
+#
+# Precedence (highest to lowest):
+#   1. init kwargs   (Settings(...) constructor arguments -- tests/scripts only)
+#   2. environment   (CS2_AGENT_* / aliased env vars, e.g. OLLAMA_API_KEY)
+#   3. .env file     (CWD-relative dotenv file)
+#   4. this file      (YAML -- path from CS2_AGENT_CONFIG_FILE, default
+#                       config/agent.yaml relative to the process CWD)
+#   5. code defaults  (the Field(default=...) values in settings.py)
+#
+# An out-of-bounds value here (e.g. retrieval.scoped_context_limit: 0, or a
+# validation limit above/below its Field bounds) fails Settings construction
+# at boot with a pydantic ValidationError -- the process will not start with
+# a silently-clamped or ignored value.
+#
+# Only the fields shown below are documented here; every other Settings
+# field (provider, query_engine, cache, security, ...) can be overridden the
+# same way by nesting it under its own top-level key.
+
+# ---------------------------------------------------------------------------
+# retrieval: metric-match scoring + scoped-context size limits
+# ---------------------------------------------------------------------------
+retrieval:
+  # Minimum keyword-overlap score for a metric to be considered a query match.
+  min_query_match_score: 2
+  # Score assigned when a metric's normalized name/synonym/id is an exact
+  # substring of the normalized query. Must be >= min_query_match_score.
+  exact_query_match_score: 10
+  # Maximum number of metrics in the planner's scoped prompt context for one
+  # /ask question.
+  scoped_context_limit: 5
+  # Maximum number of metrics in the dashboard-design scoped prompt context.
+  dashboard_context_limit: 10
+
+# ---------------------------------------------------------------------------
+# validation: metric validation policy, two profiles
+# ---------------------------------------------------------------------------
+validation:
+  query:
+    require_time_window: true
+    max_unbounded_result_limit: 25
+    max_filter_list_values: 50
+    max_filter_string_value_length: 200
+  dashboard:
+    require_time_window: false
+    max_unbounded_result_limit: 25
+    max_filter_list_values: 50
+    max_filter_string_value_length: 200
+
+# ---------------------------------------------------------------------------
+# policy: policy-strategy profile selection
+#
+# Each field selects, by name, one entry from a literal registry dict in
+# cs2_analytics_agent.policy (CONTEXT_SELECTORS / ANSWER_COMPOSERS). The
+# registries themselves are code.
+# ---------------------------------------------------------------------------
+policy:
+  planner_context_selector: planner_default
+  planner_answer_composer: planner_default
+
+# ---------------------------------------------------------------------------
+# answer_composition: named fallback-suggestion lists
+# ---------------------------------------------------------------------------
+answer_composition:
+  team_metric_suggestions:
+    - team.combat_round_win_rate
+    - team.economy_buy_conversion_rate
+    - team.objective_conversion_rate
+  player_metric_suggestions:
+    - player.opening_success_rate
+    - player.trade_success_rate
+    - player.utility_flash_impact
+  hidden_memory_metric_suggestions:
+    - player.opening_success_rate
+    - player.utility_flash_impact
+    - team.combat_round_win_rate
+
+# ---------------------------------------------------------------------------
+# interfaces: HTTP status-code maps (API) + CLI exit-code map
+#
+# Every key shown for planner_status_codes / dashboard_status_codes is
+# REQUIRED -- Settings construction fails fast if one is missing. Any status
+# not present in cli_planner_exit_codes falls back to
+# cli_planner_default_exit_code.
+# ---------------------------------------------------------------------------
+interfaces:
+  planner_status_codes:
+    answered: 200
+    clarification_requested: 200
+    refused: 400
+    validation_failed: 400
+    execution_failed: 503
+    provider_failed: 502
+    # Admission-time hostile-input reject -- generic-failure code,
+    # deliberately NOT 400/403 (fully-opaque channel: body AND HTTP status).
+    input_rejected: 500
+  dashboard_status_codes:
+    designed: 200
+    clarification_requested: 200
+    refused: 400
+    provider_failed: 502
+  cli_planner_exit_codes:
+    refused: 2
+    validation_failed: 2
+    execution_failed: 4
+    provider_failed: 5
+  cli_planner_default_exit_code: 1
+
+# ---------------------------------------------------------------------------
+# security: CORS allowed methods/headers
+#
+# Only applied when security.cors_enabled: true.
+# ---------------------------------------------------------------------------
+security:
+  cors_allow_methods:
+    - GET
+    - POST
+  cors_allow_headers:
+    - Content-Type
+    - x-api-key
+    - Authorization
+    - x-request-id

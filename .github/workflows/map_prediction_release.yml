@@ -1,0 +1,226 @@
+name: Map Prediction Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      training_report_path:
+        description: "Path to a generated training_report.json in the workflow workspace"
+        required: false
+        default: "map_prediction_model/reports/production_training_report.json"
+      backtest_summary_path:
+        description: "Path to backtest_summary.json (optional, used for audit context)"
+        required: false
+        default: "map_prediction_model/reports/backtest_summary.json"
+      benchmark_model:
+        description: "Benchmark model name used by release gate"
+        required: false
+        default: "logit"
+      max_metric_delta:
+        description: "Max allowed (best - benchmark) metric delta. Lower is better."
+        required: false
+        default: "0.0"
+      promote_target:
+        description: "Active v2 target model scope for promotion"
+        required: true
+        type: choice
+        options:
+          - team_pick_unordered_v2
+          - team_pick_ordered_v2
+          - leftover_v2
+        default: leftover_v2
+      candidate_version:
+        description: "Candidate MLflow model version to promote"
+        required: true
+        type: string
+      previous_version:
+        description: "Current production/rollback MLflow model version"
+        required: true
+        type: string
+      release_bundle_path:
+        description: "Path to reports/v2_release_bundles/<target>/report_bundle.json"
+        required: true
+        default: "map_prediction_model/reports/v2_release_bundles/leftover_v2/report_bundle.json"
+      promotion_reason:
+        description: "Approver note written to registry tags"
+        required: true
+      actor:
+        description: "Audit actor override (defaults to github.actor when blank)"
+        required: false
+        default: ""
+      dry_run:
+        description: "If true, run promotion plan without mutating registry"
+        required: true
+        type: boolean
+        default: true
+      override_failed_gates:
+        description: "Allow promotion even if gate checks fail"
+        required: true
+        type: boolean
+        default: false
+      override_reason:
+        description: "Mandatory when override_failed_gates=true"
+        required: false
+        default: ""
+
+defaults:
+  run:
+    working-directory: ml
+
+jobs:
+  promotion-gates:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      MAP_MODEL_MLFLOW_TRACKING_URI: ${{ secrets.MAP_MODEL_MLFLOW_TRACKING_URI }}
+      MAP_MODEL_MLFLOW_REGISTRY_URI: ${{ secrets.MAP_MODEL_MLFLOW_REGISTRY_URI }}
+    outputs:
+      gates_passed: ${{ steps.gate_summary.outputs.gates_passed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "$GITHUB_WORKSPACE/common"
+          pip install -r map_prediction_model/requirements.txt
+
+      - name: Validate registry runtime dependencies
+        run: |
+          python map_prediction_model/scripts/validate_runtime_dependencies.py \
+            --requirements map_prediction_model/requirements.txt \
+            --profile registry-runtime
+
+      - name: Run release gate checks
+        id: gate_check
+        continue-on-error: true
+        run: |
+          python map_prediction_model/scripts/check_release_gates.py \
+            --training-report "${{ github.event.inputs.training_report_path }}" \
+            --backtest-summary "${{ github.event.inputs.backtest_summary_path }}" \
+            --benchmark-model "${{ github.event.inputs.benchmark_model }}" \
+            --max-metric-delta "${{ github.event.inputs.max_metric_delta }}" \
+            --output ".gate-results/release_gate_results.json"
+
+      - name: Record release gate status
+        id: gate_summary
+        if: always()
+        env:
+          GATE_STEP_STATUS: ${{ steps.gate_check.outcome }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          gate_path = Path(".gate-results/release_gate_results.json")
+          step_status = os.environ.get("GATE_STEP_STATUS", "unknown")
+          payload = {"status": "fail", "failures": [f"gate step outcome={step_status}"]}
+          if gate_path.exists():
+              payload = json.loads(gate_path.read_text(encoding="utf-8"))
+          else:
+              gate_path.parent.mkdir(parents=True, exist_ok=True)
+              gate_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+          gates_passed = str(payload.get("status") == "pass").lower()
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              handle.write(f"gates_passed={gates_passed}\n")
+          print(json.dumps(payload, indent=2))
+          PY
+
+      - name: Upload release gate artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: map-prediction-release-gates
+          path: ml/.gate-results/release_gate_results.json
+          if-no-files-found: warn
+
+  promote:
+    runs-on: ubuntu-latest
+    needs: promotion-gates
+    permissions:
+      contents: read
+    env:
+      MAP_MODEL_MLFLOW_TRACKING_URI: ${{ secrets.MAP_MODEL_MLFLOW_TRACKING_URI }}
+      MAP_MODEL_MLFLOW_REGISTRY_URI: ${{ secrets.MAP_MODEL_MLFLOW_REGISTRY_URI }}
+    if: needs.promotion-gates.outputs.gates_passed == 'true' || github.event.inputs.override_failed_gates == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "$GITHUB_WORKSPACE/common"
+          pip install -r map_prediction_model/requirements.txt
+
+      - name: Validate registry runtime dependencies
+        run: |
+          python map_prediction_model/scripts/validate_runtime_dependencies.py \
+            --requirements map_prediction_model/requirements.txt \
+            --profile registry-runtime
+
+      - name: Validate override payload
+        if: github.event.inputs.override_failed_gates == 'true'
+        run: |
+          if [ -z "${{ github.event.inputs.override_reason }}" ]; then
+            echo "override_reason is required when override_failed_gates=true"
+            exit 2
+          fi
+
+      - name: Write override audit record
+        if: github.event.inputs.override_failed_gates == 'true'
+        run: |
+          mkdir -p .gate-results
+          python - <<'PY'
+          import json
+          from datetime import datetime, timezone
+
+          payload = {
+              "status": "override",
+              "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+              "override_reason": "${{ github.event.inputs.override_reason }}",
+              "approved_by": "${{ github.actor }}",
+          }
+          with open(".gate-results/release_override.json", "w", encoding="utf-8") as handle:
+              json.dump(payload, handle, indent=2)
+          print(json.dumps(payload, indent=2))
+          PY
+
+      - name: Run promotion action
+        env:
+          MAP_MODEL_REGISTRY_ACTOR: ${{ github.event.inputs.actor != '' && github.event.inputs.actor || github.actor }}
+        run: |
+          mkdir -p .gate-results
+          DRY_FLAG=""
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            DRY_FLAG="--dry-run"
+          fi
+          python map_prediction_model/scripts/promote_v2_model.py \
+            ${DRY_FLAG} \
+            --actor "${MAP_MODEL_REGISTRY_ACTOR}" \
+            promote \
+            --target "${{ github.event.inputs.promote_target }}" \
+            --candidate-version "${{ github.event.inputs.candidate_version }}" \
+            --previous-version "${{ github.event.inputs.previous_version }}" \
+            --release-bundle "${{ github.event.inputs.release_bundle_path }}" \
+            --approver-note "${{ github.event.inputs.promotion_reason }}" | tee .gate-results/promotion_action.json
+
+      - name: Upload promotion artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: map-prediction-release-actions
+          path: ml/.gate-results/
+          if-no-files-found: warn

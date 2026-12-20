@@ -1,0 +1,283 @@
+name: Silver & Pipeline Maintenance Tests
+
+# MINIMAL tier of a tiered CI proposal: puts the
+# silver/+pipeline/ maintenance tests under CI. Runs an EXPLICIT, enumerated
+# file list -- never a bare `pytest silver/tests/` (that directory is
+# hang-prone as a whole) and
+# never a bare `pytest pipeline/tests/` (that tree pulls in Airflow/
+# Databricks suites well outside this workflow's scope). The file list
+# below IS the one checked-in enumeration (per the 2026-07-25 orchestrator
+# note); it is never duplicated elsewhere, and no test COUNT is hardcoded
+# anywhere in this workflow -- each listed file's own test count can grow
+# (e.g. a new test added to test_delta_backend.py) without touching
+# this file.
+#
+# Selected files and why:
+#   - silver/tests/test_delta_backend.py
+#   - silver/tests/test_silver_delta_maintenance_guards.py
+#       The two test files directly covering
+#       silver/maintenance/{delta_backend,silver_delta_maintenance}.py: every
+#       retention-floor/quiet-period/OVH/pre-commit guard test this epic's
+#       review rounds required. Pure/fast (< 1s combined) -- no live MinIO/
+#       OVH/network access, no Delta table on disk.
+#   - silver/tests/test_delta_table_properties_manifest.py
+#       Static invariants on the checked-in Delta table properties
+#       manifest (silver/pipeline/delta_table_properties.yaml) that Delta
+#       compaction and the recurring maintenance both read. PySpark-free
+#       (imports only silver.maintenance.set_silver_table_properties and
+#       silver.maintenance.vacuum_silver_orphans, both importable through the
+#       shim below), fast (well under 1s), and directly adjacent to
+#       this same maintenance surface -- a plausible member of this
+#       enumeration, verified green in the same PySpark-free venv this
+#       workflow builds.
+#   - pipeline/tests/unit/test_silver_delta_maintenance_tasks.py
+#       The test file covering the Airflow task wrappers in
+#       pipeline/dags/tasks/silver_delta_maintenance_tasks.py. Stubs the
+#       `airflow` package itself (see the file's own header comment), so it
+#       runs without a real Airflow install.
+#   - pipeline/tests/unit/test_cs2_gold_v2_pipeline_dag.py
+#       Static structural checks on
+#       pipeline/dags/cs2_gold_v2_pipeline.py (the v2 DAG scoping
+#       invariants). Parses the DAG source text directly -- no Airflow
+#       install required, imports only pytest + pathlib (its one runtime
+#       smoke test self-skips via pytest.importorskip("airflow") in this
+#       venv), pure/fast (< 1s). Admitted
+#       because the file otherwise ran in NO CI workflow: it is exactly the
+#       same kind of enumerated, dependency-light static DAG-guard check as
+#       the pipeline file above, so it joins this enumeration rather than
+#       starting a new workflow.
+#
+# Excluded, with reasons (never a silent omission):
+#   - Every other file in silver/tests/: this workflow enumerates only files
+#     directly adjacent to this maintenance surface (the guard and task-wrapper
+#     tests above, plus the manifest test, which was admitted on
+#     that same adjacency criterion, not on being one of them). Verified
+#     file-by-file in the PySpark-free venv this workflow builds: 10 other
+#     files in silver/tests/ (test_chunked_write_retry.py,
+#     test_config_roundtrip_freeze.py, test_damage_events_lag_determinism.py,
+#     test_dedup_tiebreak_determinism.py, test_duckdb_bronze_helper_parity.py,
+#     test_duckdb_sampling32_rebuild.py, test_identity_package_path_resolver.py,
+#     test_pipeline_static_duplicate_methods.py,
+#     test_player_event_states_batching_parity.py,
+#     test_write_retry_harness.py) are ALSO PySpark-free, fast, and fully
+#     green today, and are excluded correctly but purely on not being
+#     adjacent to this maintenance surface -- not because they're broken.
+#     Meanwhile 7 other files are genuinely RED today and 3 more fail on
+#     missing PySpark; a broader (non-adjacency-scoped) selection would have
+#     started this workflow red, which is exactly what this workflow's MINIMAL
+#     tier is chosen to avoid. Collecting the whole directory is also the
+#     documented hang-prone failure mode this workflow deliberately avoids by
+#     enumerating files.
+#   - Every other file in pipeline/tests/unit/ (Databricks/
+#     Airflow-DAG-parsing suites, etc.): likewise pre-existing and out
+#     of scope; several need heavier fixtures/deps this MINIMAL tier does
+#     not install. Sole exception: test_cs2_gold_v2_pipeline_dag.py, admitted
+#     above as a dependency-light static
+#     DAG-guard check.
+#
+# PySpark note: silver/tests/conftest.py installs a PySpark-free import shim
+# so `silver.maintenance.*` is importable without installing
+# PySpark+a JVM in CI -- mirroring the identical, already-shipped
+# `_ensure_silver_maintenance_importable` shim in
+# pipeline/dags/tasks/silver_delta_maintenance_tasks.py, which
+# solves the same problem for the (also PySpark-free) Airflow worker image.
+# It is a no-op whenever PySpark IS importable. `silver/__init__.py` has
+# several `from .<module>` submodule imports that pull in PySpark, which is
+# what the shim avoids executing.
+#
+# cwd: repo root, for all five files in one invocation. This property is
+# NOT "verified from both cwds" in the CI (PySpark-free) environment: some
+# tests in pipeline/tests/unit/test_silver_delta_maintenance_tasks.py import
+# `silver.maintenance.delta_backend` at test-body level (bypassing that
+# module's own `_ensure_silver_maintenance_importable()` guard), so running
+# that file ALONE gives failures when PySpark is absent
+# (ModuleNotFoundError: pyspark) -- it silently depends on
+# silver/tests/conftest.py's shim being co-loaded in the same pytest
+# session, which only happens because this job's single invocation always
+# includes a silver/tests/ path argument. Splitting this into two
+# per-directory jobs, or running the pipeline file alone in a PySpark-free
+# container, reproduces those failures.
+#
+# Runtime (AC5): measured via the Actions REST API (job-level start-to-complete,
+# not run-level duration shown in the UI) across repeated batches
+# of runs (one batch per review round to date), whole-job wall time
+# (checkout + setup-python + pip install + pytest) is 16-26s; the "Install
+# dependencies" step alone is ~7-12s and the pytest step itself is 1-3s
+# (pytest self-reports under 1s). Stated as the observed empirical min/max
+# to date rather than an order of magnitude, so deviations on ordinary
+# runner-to-runner variance. `push` on feat/**/epic/**/main and
+# `pull_request` both match the same path filters, so a single commit on a
+# task branch with an open PR triggers both, not just one -- roughly double
+# a single run's wall time in total CI minutes per commit.
+#
+# `cache: pip` (round-1 MINOR-6) was removed (round-3 NIT-E): the only
+# glob target available for `cache-dependency-path`, without adding a new
+# file (out of this task's file scope), is this workflow file itself -- and
+# GitHub Actions hashes the whole file, so any comment-only edit to it (like
+# this one) busts the cache on exactly the PRs that touch it. The measured
+# effect while the cache was present is honestly unmeasurable, not "roughly
+# a wash": cache-ABSENT n=6 (mean 19.0s: 16-23s) vs. cache-PRESENT n=12
+# (mean 21.25s: 16-26s) -- runner variance dominates a control this small.
+# `pyarrow` is a 47.6 MB
+# wheel, so a working cache would be real tail-risk reduction on a slow
+# PyPI day even with an unchanged median -- but a cache key that reliably
+# invalidates on this very file's own comment edits does not deliver that,
+# so it is dropped rather than kept with a self-defeating key.
+
+concurrency:
+  group: silver-pipeline-tests-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # Cancelling a superseded run is desirable on a
+  # task/PR branch (fast feedback, no wasted minutes) but NOT on main --
+  # `cancelled` is not `success` for a commit status / required check, so
+  # cancelling a run triggered by a push to main can leave main's check
+  # permanently non-green until another push happens to land after it.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+on:
+  pull_request:
+    paths:
+      - "silver/**"
+      - "pipeline/**"
+      # silver (delta_backend, delta_ops, the pipeline runner) imports
+      # cs_platform_common.lake_access, installed by the step below, so a PR
+      # touching only common/ can break these tests (this replaces the former
+      # gold/** trigger, which existed for the gold OVH credentials import
+      # that lake_access superseded).
+      - "common/**"
+      # AC1 path-filter footgun: without its own path here, a PR touching
+      # ONLY this workflow file would never trigger it, and AC1 ("a PR
+      # touching silver/ or pipeline/" is provable) becomes unprovable for
+      # the PR that adds/changes the workflow itself.
+      - ".github/workflows/silver-pipeline-tests.yml"
+  push:
+    branches:
+      - main
+      # This workflow first lands on an epic integration branch, not main -- "green on the
+      # default branch" is inherited at merge (same workflow file, same
+      # runner, same file selection) rather than provable pre-merge. Task
+      # branches (feat/**) and integration branches (epic/**) are included
+      # here so the gate runs, and can be proven green, pre-merge.
+      - "epic/**"
+      - "feat/**"
+    paths:
+      - "silver/**"
+      - "pipeline/**"
+      - "common/**"
+      - ".github/workflows/silver-pipeline-tests.yml"
+  workflow_dispatch:
+
+jobs:
+  silver-pipeline-tests:
+    # Job id must be unique repo-wide. gold/tests'
+    # CI workflow (gold-tests.yml) also names its job "test" -- once a PR
+    # touches both gold/ and silver/, GitHub would show two checks both
+    # literally named "test" (one from each workflow), indistinguishable by
+    # name, and a required-status-check configured by that name would be
+    # ambiguous between them.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          # `cache: pip` was added here once and later
+          # removed -- see the "Runtime (AC5)" note near the top of this
+          # file for the measurement and the reasoning (no stable
+          # cache-dependency-path target exists within this task's file
+          # scope, so the cache busted on exactly the PRs it existed to
+          # help).
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Pinned floor + next-major ceiling, matching what these five
+          # test files (and the silver/maintenance modules they exercise)
+          # actually import: pytest, pyarrow, deltalake, boto3 directly;
+          # duckdb + pyyaml transitively via silver/maintenance/delta_ops.py
+          # and set_silver_table_properties.py. No pip-installable pytest plugins
+          # are used by these five files; only stock pytest markers (@pytest.mark.parametrize).
+          #
+          # cs-platform-common (lake_access: the OVH_S3_* settings, the
+          # DuckDB, delta-rs and boto3 connection builders) is installed from
+          # the checkout below, with an absolute path (a relative -e in a
+          # requirements file would resolve against the wrong directory).
+          #
+          # pytest's own ceiling is deliberately
+          # kept at <10.0 (not agent-ci.yml's <9.0) -- this job resolves to
+          # pytest 9.1.1 today, which agent-ci.yml's stricter cap would
+          # exclude. These five test files use no pytest 8-only plugin or
+          # removed API, so the wider range is a deliberate choice for this
+          # job, not an oversight; revisit if a future pytest major breaks
+          # collection here.
+          python -m pip install \
+            "pytest>=8.3,<10.0" \
+            "pyarrow>=17.0,<24.0" \
+            "deltalake>=0.18,<2.0" \
+            "boto3>=1.34,<2.0" \
+            "duckdb>=1.0,<2.0" \
+            "pyyaml>=6.0,<7.0"
+          python -m pip install -e "$GITHUB_WORKSPACE/common"
+
+      - name: Run silver + pipeline maintenance tests
+        run: |
+          # --rootdir=. pins rootdir to the repo
+          # root (this step's cwd) and, as a side effect, stops pytest's ini
+          # discovery from picking up pipeline/pytest.ini as configfile --
+          # without this, pytest resolves rootdir to pipeline/ (the nearest
+          # ancestor of pipeline/tests/unit/test_silver_delta_maintenance_tasks.py
+          # that has an ini file), silver test node ids report with no file
+          # path (bare "pipeline"), and pipeline/pytest.ini's own addopts
+          # (--disable-warnings, filterwarnings = ignore::DeprecationWarning)
+          # silently governs these tests too, hiding early warning signal
+          # for a floating dependency about to break. Proven: without
+          # --rootdir=. -> `rootdir: .../pipeline, configfile: pytest.ini`,
+          # silver node ids bare; with it -> `rootdir: <repo root>`, no
+          # configfile, node ids file-qualified (e.g.
+          # `silver/tests/test_delta_backend.py::test_unset_target_fails_closed`).
+          #
+          # Round-2 NIT-I: `--rootdir=.` only stops pipeline/pytest.ini
+          # from being picked up as a *side effect* of determine_setup()'s
+          # rootdir-resolution order (traced to
+          # _pytest/config/findpaths.py::determine_setup on pytest 8.3.5/
+          # 9.0.2/9.1.1) -- a future pytest major could change that order with
+          # no signal in this `-q` log (rootdir/configfile lines are
+          # suppressed under -q).
+          #
+          # `--override-ini=addopts=` alone does NOT
+          # do what round-2's comment implied. `addopts` and `filterwarnings`
+          # are two separate ini keys, overridden independently. Measured
+          # (PySpark-free venv, all four flag combinations): with
+          # `--override-ini=addopts=` alone (no `--rootdir=.`), `inipath` is
+          # STILL `pipeline/pytest.ini` and pipeline/pytest.ini's
+          # `filterwarnings = ['ignore::DeprecationWarning',
+          # 'ignore::PendingDeprecationWarning']` is STILL applied -- only
+          # `--rootdir=.` actually detaches the ini file (see NIT-I above).
+          # As shipped, `--rootdir=.` already makes `inipath: None`, so
+          # `filterwarnings` already resolves empty today -- but that
+          # protection rode entirely on `--rootdir=.`'s rootdir-resolution
+          # side effect, and `--override-ini=addopts=` covered none of it:
+          # if a future pytest resolved configfile differently despite
+          # `--rootdir=.`, filterwarnings would again be silently applied,
+          # since overriding `addopts` does not touch the `filterwarnings`
+          # key. Adding `--override-ini=filterwarnings=` closes that gap
+          # explicitly and version-independently, matching what
+          # `--override-ini=addopts=` was already documented (round-2) as
+          # doing for `addopts`. Verified: the shipped combination
+          # `--rootdir=. --override-ini=addopts= --override-ini=filterwarnings=`
+          # yields rootdir=repo root, inipath=None, addopts=[],
+          # filterwarnings=[] -- identical collection and
+          # identical all-pass result across every flag combination tested,
+          # including at the pinned floor pytest 8.3.5.
+          python -m pytest -q --rootdir=. --override-ini=addopts= \
+            --override-ini=filterwarnings= \
+            silver/tests/test_delta_backend.py \
+            silver/tests/test_silver_delta_maintenance_guards.py \
+            silver/tests/test_delta_table_properties_manifest.py \
+            pipeline/tests/unit/test_silver_delta_maintenance_tasks.py \
+            pipeline/tests/unit/test_cs2_gold_v2_pipeline_dag.py

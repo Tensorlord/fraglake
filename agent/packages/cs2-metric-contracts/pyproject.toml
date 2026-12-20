@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cs2-metric-contracts"
+version = "0.1.3"
+description = "Typed contracts for governed CS2 metric queries (L1 layer, extracted from cs2-analytics-agent)"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "CS2 Analytics Agent Maintainers" }]
+dependencies = [
+  "pydantic>=2.8,<3.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cs2_metric_contracts"]
+
+# _build_info.py is a gitignored build stamp generated before
+# `pip wheel`; hatchling's VCS-aware file selection would silently EXCLUDE
+# it from the wheel, so declare it an explicit build artifact.
+artifacts = ["**/_build_info.py"]

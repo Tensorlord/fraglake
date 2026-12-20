@@ -1,0 +1,6 @@
+# Context allow-list of the API image (Docker reads <Dockerfile>.dockerignore; the name is fixed by Docker).
+*
+!common/src/cs_platform_common
+!ml/match_predictions_api
+ml/match_predictions_api/config
+**/__pycache__

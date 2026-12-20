@@ -1,0 +1,75 @@
+version: 1
+kind: catalog_target
+target:
+  name: fact_weapon_usage
+  relation: warehouse/gold_v2/fact_weapon_usage
+  kind: fact
+  build_layer: L1
+  spec_card: gold/models/marts/gold_v2/specs/fact_weapon_usage.md
+  description: >-
+    One row per player x round x weapon, over the DISTINCT union of
+    fired-or-killed-with weapons (fired-only rows have kills = 0; killed-only
+    rows have shots_fired = 0).
+grain:
+  statement: One row per player per round per weapon (activity union — rows with both zero do not exist by construction).
+  key_columns: [match_id, map_partition, round_num, player_steam_id, weapon, weapon_class_name]
+  partition_key: match_date
+defaults:
+  identity_policy: synthetic_fallback  # C8 per-grain default: player/event measures
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: map, column: map_name, type: categorical, filter_key_allowed: true}
+  - {name: event, column: event_key, type: categorical, filter_key_allowed: true}
+  - {name: player, column: player_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver, note: "nullable per DD3"}
+  - {name: player_canonical_name, column: player_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: player_identity_status, column: player_identity_status, type: identity_status, filter_key_allowed: false, provenance: silver_identity_resolver}
+  - {name: team, column: player_team_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver}
+  - {name: side, column: player_side, type: categorical, filter_key_allowed: true, values: ['CT', 'T', 'Unassigned', 'Spectator']}
+  - {name: own_buy_type, column: own_buy_type, type: categorical, filter_key_allowed: true, values: ['eco', 'force', 'full', 'unknown'], provenance: own_buy_type_equipment_state, note: "C3 equipment-state axis B: same value as fact_team_round.own_buy_type of the player's team in the round, joined at build on the side id (team_id); never NULL, 'unknown' = no team-round row or unresolved equipment. Never the economy axis."}
+  - {name: weapon, column: weapon, type: categorical, filter_key_allowed: true, note: "N6: literals owned by policies.yaml weapon_vocabulary_n6; normalized UPPER(TRIM(...)), 'UNKNOWN' when blank"}
+  - {name: weapon_class_name, column: weapon_class_name, type: categorical, filter_key_allowed: true, note: "title-case normalized ('Unknown' when blank); accepted_values derived from the catalog weapon enum (N6) — the mart test imports it"}
+  - {name: player_raw_name, column: player_raw_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: player_clan_name, column: player_clan_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+
+measures:
+  - {name: shots_fired, column: shots_fired, agg: sum, additivity: additive, sparse: false}
+  - {name: weapon_kills, column: kills, agg: sum, additivity: additive, sparse: false, note: "hygiene-filtered kills, killer side"}
+  - {name: headshot_kills, column: headshot_kills, agg: sum, additivity: additive, sparse: false, note: "DQ: headshot_kills <= kills"}
+  - {name: rounds_with_weapon, column: round_key, agg: count_distinct, additivity: non_additive_distinct_count, sparse: false, description: "N11 string-concat key over (match_id, map_partition, round_num, player_steam_id): count(distinct cast(match_id as varchar) || '-' || cast(map_partition as varchar) || '-' || cast(round_num as varchar) || '-' || cast(player_steam_id as varchar)) — NEVER count(distinct round_num) and NEVER sum per-weapon distinct counts (multi-weapon aggregates would double-count player-rounds).", note: "round_key per policies.yaml rounds_with_weapon_key_n11; denominator for per-weapon rates (WP0.5)."}
+
+metrics:
+  - name: kills_per_shot
+    family: ratio
+    expression: sum(weapon_kills) / nullif(sum(shots_fired), 0)
+    measures: [weapon_kills, shots_fired]
+    filter_scope: role_full
+    status: canonical
+    note: "DD2: the old stored column AND its zero-denominator special cases (shots=0 -> 0.0) were dropped; zero-denominator policy is this NULLIF (NULL, not 0.0)."
+  - name: headshot_rate
+    family: ratio
+    expression: sum(headshot_kills) / nullif(sum(weapon_kills), 0)
+    measures: [headshot_kills, weapon_kills]
+    filter_scope: role_full
+    status: canonical
+    note: "Same DD2 drop: kills=0 -> 0.0 special case removed; NULLIF-guarded over an identical population (N2)."
+  - name: headshot_leaderboard
+    family: derived
+    expression: headshot_rate per player, ranked
+    measures: [headshot_kills, weapon_kills]
+    filter_scope: role_full
+    status: canonical
+    ledger_ref: [C9]
+    having_floor:
+      min_rounds: null  # C9: declared property; canonical value re-derived at first build — legacy lineages (min 50 rounds + LIMIT 50, min 20 for splits) documented in policies.yaml leaderboard_gate_property, NOT copied
+      require_resolved: null
+      limit: null
+      derive_at_build: true
+  # Sniper-role slices (AWP / SSG 08) are consumer filters on the weapon
+  # dimension using policies.yaml weapon_vocabulary_n6.sniper_weapons — no
+  # separate metrics; the literal set is owned there (N6).
+
+caveats:
+  - "Policy-neutral (DD3): rows with unmapped identity KEPT; player_hltv_id / player_team_hltv_id may be NULL."
+  - "Union construction guarantee (DQ): shots_fired > 0 OR kills > 0 per row."
+  - "identity_canonical_coverage floors re-derived from the first full-history v2 build (legacy references 92.85/5.09 player documented, not copied)."

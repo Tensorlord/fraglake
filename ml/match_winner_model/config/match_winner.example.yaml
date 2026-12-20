@@ -1,0 +1,79 @@
+# Example configuration of the match winner model (loader: ../config.py, every field required).
+# Copy it, set the database, artifact store, Rill address and parity inputs, and pass the copy with --config.
+# Credentials are not here: PLATFORM_PG_USER/PLATFORM_PG_PASSWORD (database), OVH_S3_* (lake),
+# ML_ARTIFACTS_* (artifact store). Relative paths are read from this file's directory.
+version: 1
+database:
+  host: 192.0.2.10
+  port: 5432
+  name: cs_platform
+  publication_schema: hltv_ml
+lake:
+  gold_prefix: warehouse/gold_v2
+duel_rating:
+  config: duel_rating.example.yaml
+  config_hash: 38b0d87d8dfc62bdc9e08cd39f3d5eb111729cedaa269c192fb0fd0b52025684
+rating:
+  half_life: 60.0
+  ridge: 10.0
+  lam_map: 100.0
+  win_pseudo_rounds: 13.0
+  loss_pseudo_rounds: 9.0
+  offset_maps: [ancient, anubis, cache, dust, inferno, mirage, nuke, overpass, train]
+elo:
+  k: 0.12
+  k_map: 0.05
+  map_shrink: 0.0
+  init_slope: 0.7
+  init_unranked: -0.8
+  rank_ref: 100.0
+  mov: 1.0
+  new_team_k_boost: 1.0
+  k_new_n: 10.0
+features:
+  rank_snapshot: strictly_before
+  unranked_rank: 400.0
+  map_win_prior_wins: 2.0
+  map_win_prior_maps: 4.0
+  veto_share_prior_count: 0.5
+  veto_share_prior_total: 3.0
+  active_pool_min_share: 0.05
+  active_pool_window_days: 30
+model:
+  map_features: [bt_map, duel_mean, duel_mean_na, banshare, pickshare, mapwr, duel_max, x_var]
+  pool_map_features: [bt_map, duel_mean, duel_mean_na, banshare, pickshare, mapwr]
+  map_free_features: [bt, duel_mean, duel_mean_na]
+  C: 1.0
+  train_start: 2026-02-15
+  gauss_hermite_nodes: 15
+sufficiency:
+  min_n_eff: 1.0
+  min_lineup_strength_players: 0
+gates:
+  max_data_age_days: 3
+  max_row_drop_share: 0.01
+  max_unknown_team_share: 0.10
+  max_missing_strength_share: 0.25
+  not_worse_tolerance: 0.002
+store:
+  endpoint: http://192.0.2.10:8333
+  bucket: example-ml-artifacts
+  registry_directory: ../registry
+  retention_daily_days: 90
+rill:
+  refresh_url: http://192.0.2.10:9009/v1/instances/default/trigger
+# Frozen input slice and reference of the parity check.
+parity:
+  extract_directory: /srv/cs-platform/match-winner/parity/inputs/hltv_extract
+  map_outcomes: /srv/cs-platform/match-winner/parity/inputs/demo_maps/maps.parquet
+  strength_directory: /srv/cs-platform/match-winner/parity/inputs/duel_strength
+  strength_config_hash: "0000000000000000000000000000000000000000000000000000000000000000"
+  reference_directory: /srv/cs-platform/match-winner/parity/reference
+  cut: 2026-09-28
+  rank_snapshot: strictly_before
+  min_n_eff: 0.0
+  windows:
+    validation: {start: 2026-05-29, end: 2026-07-28}
+    test: {start: 2026-07-29, end: 2026-09-27}
+  max_abs_prob_diff: 0.001
+  max_log_loss_diff: 0.0001

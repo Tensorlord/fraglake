@@ -1,0 +1,58 @@
+# Checked-in Delta table properties for every silver table.
+#
+# This file is the SINGLE SOURCE OF TRUTH for the property values below.
+# The compaction script reads `delta.targetFileSize` from here as its
+# compaction target instead of hardcoding a literal; the recurring
+# maintenance job and any future `write_deltalake(..., configuration=...)` call
+# creating a new silver table should read this same file. Do not duplicate
+# these literals in another script -- import/parse this file instead
+# (see silver/maintenance/set_silver_table_properties.py for the loader).
+#
+# Values are applied via deltalake 1.6.0's
+# `DeltaTable(...).alter.set_table_properties(properties)` -- a metadata-only
+# commit that adds one JSON commit entry per table and touches zero data
+# files. Confirmed on the installed deltalake==1.6.0 (delta-rs) before use
+# (sandbox verification).
+
+properties:
+  # 128 MiB -- the low end of the 128-256 MiB band that
+  # compaction targets. Chosen over a higher value in that band because two of our
+  # 19 tables are enormous by row/version count (player_states: 560M rows,
+  # 11,611+ log versions; player_event_states: 71.8M rows) and a smaller
+  # target keeps individual compacted files -- and therefore individual
+  # future OPTIMIZE/rewrite units and DuckDB scan-parallelism grains -- from
+  # growing so large that a single-file rewrite or a single scan task becomes
+  # the bottleneck. The smallest tables (e.g. dq_rejected_maps at 33 KB
+  # active) are far below this target already and are unaffected; this value
+  # only governs how future writes/compactions bin large tables.
+  delta.targetFileSize: "134217728"
+
+  # 168 hours (7 days) -- identical to the `retention_hours=168` value
+  # the orphan vacuum used (silver/maintenance/vacuum_silver_orphans.py,
+  # RETENTION_HOURS = 168) and the epic-wide standard stated in the compaction and
+  # recurring-maintenance briefs. Setting this explicitly (rather than leaving delta-rs's 7-day
+  # default implicit) means the next vacuum -- whether run ad hoc or via
+  # the recurring job -- inherits the epic's intended retention
+  # automatically from `DeltaTable.vacuum(retention_hours=None)`, instead of
+  # depending on every caller remembering to pass --retention-hours=168.
+  delta.deletedFileRetentionDuration: "interval 168 hours"
+
+  # 720 hours (30 days) -- delta-rs's own default, set explicitly rather than
+  # left implicit. Chosen specifically because it is >= deletedFileRetentionDuration
+  # (168h): the log/checkpoint retention window must outlive the tombstone
+  # retention window, otherwise a checkpoint referencing a still-live
+  # tombstone could be cleaned up before that tombstone's file is vacuumed,
+  # breaking time-travel reads and vacuum bookkeeping consistency. 30 days
+  # also gives a comfortable audit/time-travel window beyond the 7-day vacuum
+  # cycle without indefinitely retaining every historical JSON commit file on
+  # the highest-churn tables (player_states alone is at version 11,611+).
+  delta.logRetentionDuration: "interval 720 hours"
+
+  # 10 -- delta-rs's own default, set explicitly. A checkpoint every 10
+  # commits bounds how many JSON log entries a reader must replay after the
+  # last checkpoint to reconstruct current table state. This matters most for
+  # player_states (11,611+ versions) and match_metadata/event_index (100+
+  # versions each): without an explicit, deliberate value here, a future
+  # change to delta-rs's own default would silently change read-path replay
+  # cost for every silver table at once.
+  delta.checkpointInterval: "10"

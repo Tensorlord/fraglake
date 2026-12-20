@@ -1,0 +1,180 @@
+{
+  "approval": {
+    "status": "approved",
+    "approved_by": "benchmark-owner",
+    "approved_at": "2026-05-23",
+    "source_record": "docs/benchmarks/query_engine_benchmark_prerequisites.md"
+  },
+  "surface": {
+    "kind": "materialized_gold_fallback",
+    "root": "C:/path/to/approved-gold/materialized",
+    "format": "parquet",
+    "refresh_mode": "snapshot",
+    "source_snapshot": "main.gold plus curated main.evidence_views and main.gold_powerbi"
+  },
+  "semantics": {
+    "governed_metric_semantics_changed": false,
+    "source_surfaces": [
+      "main.gold",
+      "main.evidence_views",
+      "main.gold_powerbi"
+    ],
+    "workload_ids": [
+      "W01",
+      "W02",
+      "W03",
+      "W04",
+      "W05",
+      "W06",
+      "W07",
+      "W08"
+    ],
+    "source_surface_mappings": {
+      "main.evidence_views.v_player_opening_metrics": {
+        "path": "evidence_views/v_player_opening_metrics",
+        "format": "parquet",
+        "columns": [
+          "match_date",
+          "player_name",
+          "team_name",
+          "opening_kills",
+          "opening_attempts",
+          "player_rounds"
+        ],
+        "workload_ids": [
+          "W01"
+        ],
+        "row_count": 224763
+      },
+      "main.evidence_views.v_player_utility_metrics": {
+        "path": "evidence_views/v_player_utility_metrics",
+        "format": "parquet",
+        "columns": [
+          "match_date",
+          "player_name",
+          "team_name",
+          "map_name",
+          "enemy_flashes",
+          "flash_assists",
+          "player_rounds"
+        ],
+        "workload_ids": [
+          "W02"
+        ],
+        "row_count": 224763
+      },
+      "main.evidence_views.v_player_trading_metrics": {
+        "path": "evidence_views/v_player_trading_metrics",
+        "format": "parquet",
+        "columns": [
+          "match_date",
+          "player_name",
+          "team_name",
+          "trade_kills",
+          "traded_teammate_events"
+        ],
+        "workload_ids": [
+          "W03"
+        ],
+        "row_count": 224763
+      },
+      "main.evidence_views.v_team_round_combat": {
+        "path": "evidence_views/v_team_round_combat",
+        "format": "parquet",
+        "columns": [
+          "match_date",
+          "team_name",
+          "map_name",
+          "team_side",
+          "buy_type",
+          "round_won"
+        ],
+        "workload_ids": [
+          "W04",
+          "W07"
+        ],
+        "row_count": 178607
+      },
+      "main.gold_powerbi.v_objective_events": {
+        "path": "gold_powerbi/v_objective_events",
+        "format": "parquet",
+        "columns": [
+          "match_date",
+          "match_id",
+          "map_partition",
+          "round_num",
+          "map_name",
+          "planting_clan_name",
+          "defusing_clan_name",
+          "bomb_site",
+          "plant_attempts",
+          "successful_plants",
+          "defuse_attempts",
+          "successful_defuses",
+          "seconds_from_plant_to_successful_defuse",
+          "objective_outcome",
+          "round_end_reason_name"
+        ],
+        "workload_ids": [
+          "W05"
+        ],
+        "row_count": 89318
+      },
+      "main.gold_powerbi.v_team_round_stats": {
+        "path": "gold_powerbi/v_team_round_stats",
+        "format": "parquet",
+        "columns": [
+          "match_id",
+          "map_partition",
+          "round_num",
+          "match_date",
+          "map_name",
+          "team_side",
+          "team_name",
+          "round_won",
+          "round_end_reason_name",
+          "objective"
+        ],
+        "workload_ids": [
+          "W05"
+        ],
+        "row_count": 178607
+      },
+      "main.evidence_views.v_player_sniping_metrics": {
+        "path": "evidence_views/v_player_sniping_metrics",
+        "format": "parquet",
+        "columns": [
+          "match_date",
+          "event_name",
+          "map_name",
+          "team_name",
+          "player_name",
+          "player_side",
+          "player_rounds",
+          "awp_opening_kills",
+          "ssg08_opening_kills"
+        ],
+        "workload_ids": [
+          "W06"
+        ],
+        "row_count": 224763
+      },
+      "main.gold_powerbi.v_semantic_contract_validation_summary": {
+        "path": "gold_powerbi/v_semantic_contract_validation_summary",
+        "format": "parquet",
+        "columns": [
+          "validation_status"
+        ],
+        "workload_ids": [
+          "W08"
+        ],
+        "row_count": 7
+      }
+    }
+  },
+  "storage": {
+    "total_bytes": null,
+    "table_count": null,
+    "row_count": null
+  }
+}

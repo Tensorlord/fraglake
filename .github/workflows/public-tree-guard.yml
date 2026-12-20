@@ -1,0 +1,39 @@
+name: Public Tree Guard
+
+# The tracked tree must hold nothing private: no address, personal path, e-mail address, secret or
+# tracker-shaped token outside the reviewed allow-list. The guard's own tests run first, then the guard
+# itself over the checkout. No path filter: any file can carry a leak.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  public-tree-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # pydantic and pyyaml: the registry loader of the registry-pin check.
+          python -m pip install "pytest>=8.3,<9.0" "pydantic>=2.8,<3.0" "pyyaml>=6.0,<7.0"
+
+      - name: Guard tests
+        run: python -m pytest -q -rs public_tree_guard/tests
+
+      - name: Guard check
+        # The secrets check runs gitleaks in a container (Docker is on the runner).
+        run: python -m public_tree_guard check

@@ -1,0 +1,115 @@
+{
+  "dashboard_design": {
+    "kind": "dashboard_design",
+    "spec": {
+      "title": "string",
+      "audience": "must exactly match user_intent.audience",
+      "use_case": "must exactly match user_intent.use_case",
+      "global_filters": "must exactly copy user_intent.global_filters",
+      "sections": [
+        {
+          "title": "string",
+          "summary": "optional string",
+          "widgets": [
+            {
+              "kind": "narrative",
+              "title": "string",
+              "description": "optional string",
+              "body": "string"
+            },
+            {
+              "kind": "kpi",
+              "title": "string",
+              "description": "optional string",
+              "value_label": "string",
+              "comparison_label": "optional string",
+              "query": {
+                "metric_ids": ["approved.metric_id"],
+                "dimensions": [],
+                "filters": [],
+                "time_window": {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"},
+                "grain": "approved_grain",
+                "sort": [],
+                "limit": 1
+              }
+            },
+            {
+              "kind": "table",
+              "title": "string",
+              "description": "optional string",
+              "columns": ["dimension_name", "metric_value"],
+              "query": {
+                "metric_ids": ["approved.metric_id"],
+                "dimensions": ["dimension_name"],
+                "filters": [],
+                "time_window": {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"},
+                "grain": "approved_grain",
+                "sort": [{"field": "metric_value", "direction": "desc"}],
+                "limit": 10
+              }
+            },
+            {
+              "kind": "bar_chart",
+              "title": "string",
+              "description": "optional string",
+              "category_field": "dimension_name",
+              "value_field": "metric_value",
+              "query": {
+                "metric_ids": ["approved.metric_id"],
+                "dimensions": ["dimension_name"],
+                "filters": [],
+                "time_window": {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"},
+                "grain": "approved_grain",
+                "sort": [{"field": "metric_value", "direction": "desc"}],
+                "limit": 10
+              }
+            },
+            {
+              "kind": "line_chart",
+              "title": "string",
+              "description": "optional string",
+              "x_field": "date",
+              "y_field": "metric_value",
+              "query": {
+                "metric_ids": ["approved.metric_id"],
+                "dimensions": ["date"],
+                "filters": [],
+                "time_window": {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"},
+                "grain": "approved_grain",
+                "sort": [{"field": "date", "direction": "asc"}],
+                "limit": 100
+              }
+            },
+            {
+              "kind": "comparison",
+              "title": "string",
+              "description": "optional string",
+              "comparison_field": "dimension_name",
+              "value_field": "metric_value",
+              "query": {
+                "metric_ids": ["approved.metric_id"],
+                "dimensions": ["dimension_name"],
+                "filters": [],
+                "time_window": {"start": "YYYY-MM-DD", "end": "YYYY-MM-DD"},
+                "grain": "approved_grain",
+                "sort": [{"field": "metric_value", "direction": "desc"}],
+                "limit": 10
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "clarification": {
+    "kind": "clarification",
+    "question": "string",
+    "reason": "string",
+    "options": ["optional approved metric ids or bounded choices"]
+  },
+  "refusal": {
+    "kind": "refusal",
+    "reason": "string",
+    "safety_classification": "unsafe or unsupported"
+  }
+}

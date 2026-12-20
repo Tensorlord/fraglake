@@ -1,0 +1,2551 @@
+{
+  "target_spec": {
+    "label_col": "is_team_pick_unordered_label",
+    "mode": "binary",
+    "primary_metric": "binary_logloss"
+  },
+  "best_model": "gbt",
+  "primary_metric": {
+    "challenger": 0.32421137303671005,
+    "production": null,
+    "absolute_delta": null,
+    "required_relative_improvement": 0.0,
+    "required_absolute_improvement": null,
+    "pass": false
+  },
+  "rolling_backtest": {
+    "status": "pass",
+    "pass": true,
+    "fold_count": 38,
+    "window_count": 38,
+    "primary_metric_value": 0.32421137303671005,
+    "failures": []
+  },
+  "rolling_backtest_fold_count": 38,
+  "rolling_backtest_windows": [
+    {
+      "fold_index": 0,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-01-24T07:00:00",
+      "train_end_time": "2026-02-14T09:00:00",
+      "test_start_time": "2026-02-14T09:30:00",
+      "test_end_time": "2026-02-16T15:00:00"
+    },
+    {
+      "fold_index": 1,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-01-28T19:10:00",
+      "train_end_time": "2026-02-16T15:00:00",
+      "test_start_time": "2026-02-16T15:10:00",
+      "test_end_time": "2026-02-19T11:30:00"
+    },
+    {
+      "fold_index": 2,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-01T18:30:00",
+      "train_end_time": "2026-02-19T11:30:00",
+      "test_start_time": "2026-02-19T11:30:00",
+      "test_end_time": "2026-02-22T11:00:00"
+    },
+    {
+      "fold_index": 3,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-06T13:20:00",
+      "train_end_time": "2026-02-22T11:00:00",
+      "test_start_time": "2026-02-22T11:00:00",
+      "test_end_time": "2026-02-25T15:00:00"
+    },
+    {
+      "fold_index": 4,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-10T21:00:00",
+      "train_end_time": "2026-02-25T15:00:00",
+      "test_start_time": "2026-02-25T15:00:00",
+      "test_end_time": "2026-02-27T19:00:00"
+    },
+    {
+      "fold_index": 5,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-14T09:30:00",
+      "train_end_time": "2026-02-27T19:00:00",
+      "test_start_time": "2026-02-27T19:15:00",
+      "test_end_time": "2026-03-02T18:00:00"
+    },
+    {
+      "fold_index": 6,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-16T15:10:00",
+      "train_end_time": "2026-03-02T18:00:00",
+      "test_start_time": "2026-03-02T18:00:00",
+      "test_end_time": "2026-03-05T13:45:00"
+    },
+    {
+      "fold_index": 7,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-19T11:30:00",
+      "train_end_time": "2026-03-05T13:45:00",
+      "test_start_time": "2026-03-05T14:00:00",
+      "test_end_time": "2026-03-08T09:00:00"
+    },
+    {
+      "fold_index": 8,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-22T11:00:00",
+      "train_end_time": "2026-03-08T09:00:00",
+      "test_start_time": "2026-03-08T10:30:00",
+      "test_end_time": "2026-03-10T18:00:00"
+    },
+    {
+      "fold_index": 9,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-25T15:00:00",
+      "train_end_time": "2026-03-10T18:00:00",
+      "test_start_time": "2026-03-10T18:05:00",
+      "test_end_time": "2026-03-14T15:15:00"
+    },
+    {
+      "fold_index": 10,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-02-27T19:15:00",
+      "train_end_time": "2026-03-14T15:15:00",
+      "test_start_time": "2026-03-14T15:30:00",
+      "test_end_time": "2026-03-18T09:00:00"
+    },
+    {
+      "fold_index": 11,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-02T18:00:00",
+      "train_end_time": "2026-03-18T09:00:00",
+      "test_start_time": "2026-03-18T10:00:00",
+      "test_end_time": "2026-03-21T10:00:00"
+    },
+    {
+      "fold_index": 12,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-05T14:00:00",
+      "train_end_time": "2026-03-21T10:00:00",
+      "test_start_time": "2026-03-21T11:00:00",
+      "test_end_time": "2026-03-24T02:00:00"
+    },
+    {
+      "fold_index": 13,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-08T10:30:00",
+      "train_end_time": "2026-03-24T02:00:00",
+      "test_start_time": "2026-03-24T02:00:00",
+      "test_end_time": "2026-03-26T15:00:00"
+    },
+    {
+      "fold_index": 14,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-10T18:05:00",
+      "train_end_time": "2026-03-26T15:00:00",
+      "test_start_time": "2026-03-26T15:00:00",
+      "test_end_time": "2026-03-29T08:00:00"
+    },
+    {
+      "fold_index": 15,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-14T15:30:00",
+      "train_end_time": "2026-03-29T08:00:00",
+      "test_start_time": "2026-03-29T08:15:00",
+      "test_end_time": "2026-03-31T12:20:00"
+    },
+    {
+      "fold_index": 16,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-18T10:00:00",
+      "train_end_time": "2026-03-31T12:20:00",
+      "test_start_time": "2026-03-31T13:00:00",
+      "test_end_time": "2026-04-02T03:00:00"
+    },
+    {
+      "fold_index": 17,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-21T11:00:00",
+      "train_end_time": "2026-04-02T03:00:00",
+      "test_start_time": "2026-04-02T05:00:00",
+      "test_end_time": "2026-04-03T16:00:00"
+    },
+    {
+      "fold_index": 18,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-24T02:00:00",
+      "train_end_time": "2026-04-03T16:00:00",
+      "test_start_time": "2026-04-03T16:45:00",
+      "test_end_time": "2026-04-05T12:40:00"
+    },
+    {
+      "fold_index": 19,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-26T15:00:00",
+      "train_end_time": "2026-04-05T12:40:00",
+      "test_start_time": "2026-04-05T13:00:00",
+      "test_end_time": "2026-04-09T01:00:00"
+    },
+    {
+      "fold_index": 20,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-29T08:15:00",
+      "train_end_time": "2026-04-09T01:00:00",
+      "test_start_time": "2026-04-09T07:00:00",
+      "test_end_time": "2026-04-14T16:40:00"
+    },
+    {
+      "fold_index": 21,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-03-31T13:00:00",
+      "train_end_time": "2026-04-14T16:40:00",
+      "test_start_time": "2026-04-14T17:15:00",
+      "test_end_time": "2026-04-22T15:00:00"
+    },
+    {
+      "fold_index": 22,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-02T05:00:00",
+      "train_end_time": "2026-04-22T15:00:00",
+      "test_start_time": "2026-04-22T16:15:00",
+      "test_end_time": "2026-04-25T21:00:00"
+    },
+    {
+      "fold_index": 23,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-03T16:45:00",
+      "train_end_time": "2026-04-25T21:00:00",
+      "test_start_time": "2026-04-25T21:00:00",
+      "test_end_time": "2026-04-28T15:00:00"
+    },
+    {
+      "fold_index": 24,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-05T13:00:00",
+      "train_end_time": "2026-04-28T15:00:00",
+      "test_start_time": "2026-04-28T17:00:00",
+      "test_end_time": "2026-05-02T01:00:00"
+    },
+    {
+      "fold_index": 25,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-09T07:00:00",
+      "train_end_time": "2026-05-02T01:00:00",
+      "test_start_time": "2026-05-02T03:25:00",
+      "test_end_time": "2026-05-06T22:00:00"
+    },
+    {
+      "fold_index": 26,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-14T17:15:00",
+      "train_end_time": "2026-05-06T22:00:00",
+      "test_start_time": "2026-05-07T08:00:00",
+      "test_end_time": "2026-05-11T14:05:00"
+    },
+    {
+      "fold_index": 27,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-22T16:15:00",
+      "train_end_time": "2026-05-11T14:05:00",
+      "test_start_time": "2026-05-11T14:15:00",
+      "test_end_time": "2026-05-15T11:05:00"
+    },
+    {
+      "fold_index": 28,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-25T21:00:00",
+      "train_end_time": "2026-05-15T11:05:00",
+      "test_start_time": "2026-05-15T11:25:00",
+      "test_end_time": "2026-05-20T11:20:00"
+    },
+    {
+      "fold_index": 29,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-04-28T17:00:00",
+      "train_end_time": "2026-05-20T11:20:00",
+      "test_start_time": "2026-05-20T11:45:00",
+      "test_end_time": "2026-05-23T14:00:00"
+    },
+    {
+      "fold_index": 30,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-02T03:25:00",
+      "train_end_time": "2026-05-23T14:00:00",
+      "test_start_time": "2026-05-23T14:10:00",
+      "test_end_time": "2026-05-26T14:00:00"
+    },
+    {
+      "fold_index": 31,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-07T08:00:00",
+      "train_end_time": "2026-05-26T14:00:00",
+      "test_start_time": "2026-05-26T14:15:00",
+      "test_end_time": "2026-05-29T13:40:00"
+    },
+    {
+      "fold_index": 32,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-11T14:15:00",
+      "train_end_time": "2026-05-29T13:40:00",
+      "test_start_time": "2026-05-29T13:45:00",
+      "test_end_time": "2026-06-03T11:00:00"
+    },
+    {
+      "fold_index": 33,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-15T11:25:00",
+      "train_end_time": "2026-06-03T11:00:00",
+      "test_start_time": "2026-06-03T11:15:00",
+      "test_end_time": "2026-06-09T08:00:00"
+    },
+    {
+      "fold_index": 34,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-20T11:45:00",
+      "train_end_time": "2026-06-09T08:00:00",
+      "test_start_time": "2026-06-09T08:30:00",
+      "test_end_time": "2026-06-13T19:30:00"
+    },
+    {
+      "fold_index": 35,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-23T14:10:00",
+      "train_end_time": "2026-06-13T19:30:00",
+      "test_start_time": "2026-06-13T19:30:00",
+      "test_end_time": "2026-06-21T12:30:00"
+    },
+    {
+      "fold_index": 36,
+      "train_match_count": 600,
+      "test_match_count": 120,
+      "train_start_time": "2026-05-26T14:15:00",
+      "train_end_time": "2026-06-21T12:30:00",
+      "test_start_time": "2026-06-21T13:00:00",
+      "test_end_time": "2026-06-30T13:00:00"
+    },
+    {
+      "fold_index": 37,
+      "train_match_count": 600,
+      "test_match_count": 95,
+      "train_start_time": "2026-05-29T13:45:00",
+      "train_end_time": "2026-06-30T13:00:00",
+      "test_start_time": "2026-06-30T13:45:00",
+      "test_end_time": "2026-07-09T10:30:00"
+    }
+  ],
+  "baseline_backtests": {
+    "popularity_global": {
+      "fold_count": 38,
+      "primary_metric": "binary_logloss",
+      "primary_metric_mean": 0.40528023659081847,
+      "primary_metric_std": 0.004170248923097116,
+      "aggregate_test": {
+        "average_precision": 0.18194520346886106,
+        "binary_logloss": 0.40528023659081847,
+        "positive_rate": 0.1441020313942752,
+        "roc_auc": 0.5947786234367476,
+        "row_brier": 0.12163429063338171,
+        "row_count": 1670.7894736842106
+      },
+      "fold_metrics": [
+        {
+          "fold_index": 0,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-01-24T07:00:00",
+          "train_end_time": "2026-02-14T09:00:00",
+          "test_start_time": "2026-02-14T09:30:00",
+          "test_end_time": "2026-02-16T15:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14357142857142857,
+            "binary_logloss": 0.40496158148985584,
+            "row_brier": 0.12146646825396826,
+            "roc_auc": 0.5863074120639504,
+            "average_precision": 0.1753867073363342
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.4068814300225542,
+            "row_brier": 0.12172896825396824,
+            "roc_auc": 0.5652777777777778,
+            "average_precision": 0.16462351190476193
+          }
+        },
+        {
+          "fold_index": 1,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-01-28T19:10:00",
+          "train_end_time": "2026-02-16T15:00:00",
+          "test_start_time": "2026-02-16T15:10:00",
+          "test_end_time": "2026-02-19T11:30:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1430952380952381,
+            "binary_logloss": 0.40492659784773694,
+            "row_brier": 0.12133809523809524,
+            "roc_auc": 0.5801664725688731,
+            "average_precision": 0.1710894029131342
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.4047965886128367,
+            "row_brier": 0.12120952380952381,
+            "roc_auc": 0.5847222222222223,
+            "average_precision": 0.17246114417989417
+          }
+        },
+        {
+          "fold_index": 2,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-01T18:30:00",
+          "train_end_time": "2026-02-19T11:30:00",
+          "test_start_time": "2026-02-19T11:30:00",
+          "test_end_time": "2026-02-22T11:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1432142857142857,
+            "binary_logloss": 0.40480167195635136,
+            "row_brier": 0.12133244047619046,
+            "roc_auc": 0.5839917713012176,
+            "average_precision": 0.17312381249257808
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.4018893719335377,
+            "row_brier": 0.12061498015873016,
+            "roc_auc": 0.5993055555555556,
+            "average_precision": 0.1796781994047619
+          }
+        },
+        {
+          "fold_index": 3,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-06T13:20:00",
+          "train_end_time": "2026-02-22T11:00:00",
+          "test_start_time": "2026-02-22T11:00:00",
+          "test_end_time": "2026-02-25T15:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1430952380952381,
+            "binary_logloss": 0.40400281207360605,
+            "row_brier": 0.12112242063492062,
+            "roc_auc": 0.5869625922157152,
+            "average_precision": 0.17409852791643557
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.4139777286309206,
+            "row_brier": 0.1234123015873016,
+            "roc_auc": 0.5503454062690376,
+            "average_precision": 0.16137322904368356
+          }
+        },
+        {
+          "fold_index": 4,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-10T21:00:00",
+          "train_end_time": "2026-02-25T15:00:00",
+          "test_start_time": "2026-02-25T15:00:00",
+          "test_end_time": "2026-02-27T19:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1430952380952381,
+            "binary_logloss": 0.40551224194304447,
+            "row_brier": 0.12142738095238095,
+            "roc_auc": 0.5791955983336099,
+            "average_precision": 0.17124316615165203
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.40472208262025333,
+            "row_brier": 0.12112619047619048,
+            "roc_auc": 0.5875000000000001,
+            "average_precision": 0.17415897817460319
+          }
+        },
+        {
+          "fold_index": 5,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-14T09:30:00",
+          "train_end_time": "2026-02-27T19:00:00",
+          "test_start_time": "2026-02-27T19:15:00",
+          "test_end_time": "2026-03-02T18:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1430952380952381,
+            "binary_logloss": 0.40567275725228913,
+            "row_brier": 0.12145238095238096,
+            "roc_auc": 0.5790569020142866,
+            "average_precision": 0.17134007474315294
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.15,
+            "binary_logloss": 0.4152757700995823,
+            "row_brier": 0.12572817460317462,
+            "roc_auc": 0.592703748165933,
+            "average_precision": 0.1797054122574956
+          }
+        },
+        {
+          "fold_index": 6,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-16T15:10:00",
+          "train_end_time": "2026-03-02T18:00:00",
+          "test_start_time": "2026-03-02T18:00:00",
+          "test_end_time": "2026-03-05T13:45:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.4071297174274057,
+            "row_brier": 0.12220515873015876,
+            "roc_auc": 0.5856965608122329,
+            "average_precision": 0.17542642386443869
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.3983720524718616,
+            "row_brier": 0.11966289682539685,
+            "roc_auc": 0.6381944444444444,
+            "average_precision": 0.20299727182539679
+          }
+        },
+        {
+          "fold_index": 7,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-19T11:30:00",
+          "train_end_time": "2026-03-05T13:45:00",
+          "test_start_time": "2026-03-05T14:00:00",
+          "test_end_time": "2026-03-08T09:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.4058344189810277,
+            "row_brier": 0.12189642857142857,
+            "roc_auc": 0.5957380518865394,
+            "average_precision": 0.18101440535027852
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.40067663962501304,
+            "row_brier": 0.1202642857142857,
+            "roc_auc": 0.6097222222222223,
+            "average_precision": 0.18115947420634917
+          }
+        },
+        {
+          "fold_index": 8,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-22T11:00:00",
+          "train_end_time": "2026-03-08T09:00:00",
+          "test_start_time": "2026-03-08T10:30:00",
+          "test_end_time": "2026-03-10T18:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.4053799004470351,
+            "row_brier": 0.12178869047619047,
+            "roc_auc": 0.597801371970301,
+            "average_precision": 0.18129350370021705
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.40125001688268414,
+            "row_brier": 0.12065376984126984,
+            "roc_auc": 0.6200013793261991,
+            "average_precision": 0.20086358717040537
+          }
+        },
+        {
+          "fold_index": 9,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-25T15:00:00",
+          "train_end_time": "2026-03-10T18:00:00",
+          "test_start_time": "2026-03-10T18:05:00",
+          "test_end_time": "2026-03-14T15:15:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.4029112688890729,
+            "row_brier": 0.1212015873015873,
+            "roc_auc": 0.6118319485398801,
+            "average_precision": 0.18932601788656153
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.4105135493983492,
+            "row_brier": 0.12258809523809523,
+            "roc_auc": 0.572414625455465,
+            "average_precision": 0.17843655712973897
+          }
+        },
+        {
+          "fold_index": 10,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-27T19:15:00",
+          "train_end_time": "2026-03-14T15:15:00",
+          "test_start_time": "2026-03-14T15:30:00",
+          "test_end_time": "2026-03-18T09:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14476190476190476,
+            "binary_logloss": 0.4040484816051673,
+            "row_brier": 0.12148789682539682,
+            "roc_auc": 0.6094812302192005,
+            "average_precision": 0.19024628628863827
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.40597113704945975,
+            "row_brier": 0.12190496031746031,
+            "roc_auc": 0.5882768767457097,
+            "average_precision": 0.17532401941492848
+          }
+        },
+        {
+          "fold_index": 11,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-02T18:00:00",
+          "train_end_time": "2026-03-18T09:00:00",
+          "test_start_time": "2026-03-18T10:00:00",
+          "test_end_time": "2026-03-21T10:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14357142857142857,
+            "binary_logloss": 0.40243029203385916,
+            "row_brier": 0.12078849206349207,
+            "roc_auc": 0.6069160729574258,
+            "average_precision": 0.187368456987549
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.4016825209116076,
+            "row_brier": 0.12061924603174604,
+            "roc_auc": 0.5993055555555555,
+            "average_precision": 0.17774760251322752
+          }
+        },
+        {
+          "fold_index": 12,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-05T14:00:00",
+          "train_end_time": "2026-03-21T10:00:00",
+          "test_start_time": "2026-03-21T11:00:00",
+          "test_end_time": "2026-03-24T02:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14357142857142857,
+            "binary_logloss": 0.4034572327958514,
+            "row_brier": 0.12106269841269843,
+            "roc_auc": 0.5998621017791221,
+            "average_precision": 0.18286240095817213
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14642857142857144,
+            "binary_logloss": 0.4060788293594347,
+            "row_brier": 0.12259305555555557,
+            "roc_auc": 0.6163384018777426,
+            "average_precision": 0.18888267841011744
+          }
+        },
+        {
+          "fold_index": 13,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-08T10:30:00",
+          "train_end_time": "2026-03-24T02:00:00",
+          "test_start_time": "2026-03-24T02:00:00",
+          "test_end_time": "2026-03-26T15:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.40453649818324144,
+            "row_brier": 0.12151865079365079,
+            "roc_auc": 0.6008281128613696,
+            "average_precision": 0.1841636577348211
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.40571489156459134,
+            "row_brier": 0.12171448412698414,
+            "roc_auc": 0.5862078874469822,
+            "average_precision": 0.18132018234290959
+          }
+        },
+        {
+          "fold_index": 14,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-10T18:05:00",
+          "train_end_time": "2026-03-26T15:00:00",
+          "test_start_time": "2026-03-26T15:00:00",
+          "test_end_time": "2026-03-29T08:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.40536163917537166,
+            "row_brier": 0.12173948412698413,
+            "roc_auc": 0.5942164333294766,
+            "average_precision": 0.1806970080936665
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.3990273593590526,
+            "row_brier": 0.12006607142857144,
+            "roc_auc": 0.6138888888888889,
+            "average_precision": 0.1799008763227513
+          }
+        },
+        {
+          "fold_index": 15,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-14T15:30:00",
+          "train_end_time": "2026-03-29T08:00:00",
+          "test_start_time": "2026-03-29T08:15:00",
+          "test_end_time": "2026-03-31T12:20:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.40288689589536986,
+            "row_brier": 0.12120595238095239,
+            "roc_auc": 0.6027598018368028,
+            "average_precision": 0.18121659779614324
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14642857142857144,
+            "binary_logloss": 0.40906430312797626,
+            "row_brier": 0.12322162698412699,
+            "roc_auc": 0.5918461067455862,
+            "average_precision": 0.18120378435927215
+          }
+        },
+        {
+          "fold_index": 16,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-18T10:00:00",
+          "train_end_time": "2026-03-31T12:20:00",
+          "test_start_time": "2026-03-31T13:00:00",
+          "test_end_time": "2026-04-02T03:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.40356620351291245,
+            "row_brier": 0.12149722222222221,
+            "roc_auc": 0.6038537775493351,
+            "average_precision": 0.18255422844590882
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.40929760293723444,
+            "row_brier": 0.12199484126984125,
+            "roc_auc": 0.5708333333333334,
+            "average_precision": 0.16878373015873016
+          }
+        },
+        {
+          "fold_index": 17,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-21T11:00:00",
+          "train_end_time": "2026-04-02T03:00:00",
+          "test_start_time": "2026-04-02T05:00:00",
+          "test_end_time": "2026-04-03T16:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.40512677864815855,
+            "row_brier": 0.12178769841269842,
+            "roc_auc": 0.5982140359870534,
+            "average_precision": 0.18067297370623153
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14523809523809525,
+            "binary_logloss": 0.4052643237268327,
+            "row_brier": 0.1219315476190476,
+            "roc_auc": 0.6109639709575779,
+            "average_precision": 0.19127183352849336
+          }
+        },
+        {
+          "fold_index": 18,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-24T02:00:00",
+          "train_end_time": "2026-04-03T16:00:00",
+          "test_start_time": "2026-04-03T16:45:00",
+          "test_end_time": "2026-04-05T12:40:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.4049990887834228,
+            "row_brier": 0.12166329365079365,
+            "roc_auc": 0.5973845297718421,
+            "average_precision": 0.18132512507203102
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14523809523809525,
+            "binary_logloss": 0.40617366056930315,
+            "row_brier": 0.12220575396825395,
+            "roc_auc": 0.6000045664185579,
+            "average_precision": 0.18274577966432476
+          }
+        },
+        {
+          "fold_index": 19,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-26T15:00:00",
+          "train_end_time": "2026-04-05T12:40:00",
+          "test_start_time": "2026-04-05T13:00:00",
+          "test_end_time": "2026-04-09T01:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.40489826351835445,
+            "row_brier": 0.12171726190476191,
+            "roc_auc": 0.5994520280373103,
+            "average_precision": 0.18139690874977119
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.4004235473254263,
+            "row_brier": 0.1205277777777778,
+            "roc_auc": 0.6227600317245027,
+            "average_precision": 0.19643349075167255
+          }
+        },
+        {
+          "fold_index": 20,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-29T08:15:00",
+          "train_end_time": "2026-04-09T01:00:00",
+          "test_start_time": "2026-04-09T07:00:00",
+          "test_end_time": "2026-04-14T16:40:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14476190476190476,
+            "binary_logloss": 0.40521737288259213,
+            "row_brier": 0.12181269841269841,
+            "roc_auc": 0.6017886971046771,
+            "average_precision": 0.18475838032581454
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.4074105342705941,
+            "row_brier": 0.12223888888888888,
+            "roc_auc": 0.5758629409533444,
+            "average_precision": 0.16934134363111636
+          }
+        },
+        {
+          "fold_index": 21,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-31T13:00:00",
+          "train_end_time": "2026-04-14T16:40:00",
+          "test_start_time": "2026-04-14T17:15:00",
+          "test_end_time": "2026-04-22T15:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.40507998587499894,
+            "row_brier": 0.12166051587301589,
+            "roc_auc": 0.5973845297718419,
+            "average_precision": 0.1813407623500445
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14523809523809525,
+            "binary_logloss": 0.4032463722642291,
+            "row_brier": 0.12127599206349207,
+            "roc_auc": 0.6308278916845518,
+            "average_precision": 0.20905481557377048
+          }
+        },
+        {
+          "fold_index": 22,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-02T05:00:00",
+          "train_end_time": "2026-04-22T15:00:00",
+          "test_start_time": "2026-04-22T16:15:00",
+          "test_end_time": "2026-04-25T21:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14476190476190476,
+            "binary_logloss": 0.40399149605604595,
+            "row_brier": 0.12150238095238097,
+            "roc_auc": 0.6093438635564412,
+            "average_precision": 0.18800760690789473
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.407181363096269,
+            "row_brier": 0.12161964285714287,
+            "roc_auc": 0.5774305555555554,
+            "average_precision": 0.17548354828042328
+          }
+        },
+        {
+          "fold_index": 23,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-03T16:45:00",
+          "train_end_time": "2026-04-25T21:00:00",
+          "test_start_time": "2026-04-25T21:00:00",
+          "test_end_time": "2026-04-28T15:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.40438166788894603,
+            "row_brier": 0.12144761904761905,
+            "roc_auc": 0.6033074926858295,
+            "average_precision": 0.18621452472628214
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14642857142857144,
+            "binary_logloss": 0.40444390416439324,
+            "row_brier": 0.12225376984126984,
+            "roc_auc": 0.6211007925978842,
+            "average_precision": 0.19178728706929926
+          }
+        },
+        {
+          "fold_index": 24,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-05T13:00:00",
+          "train_end_time": "2026-04-28T15:00:00",
+          "test_start_time": "2026-04-28T17:00:00",
+          "test_end_time": "2026-05-02T01:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.40390456354227744,
+            "row_brier": 0.12142142857142857,
+            "roc_auc": 0.6075677537001061,
+            "average_precision": 0.18799159606181845
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.402615288080008,
+            "row_brier": 0.1207720238095238,
+            "roc_auc": 0.5993055555555555,
+            "average_precision": 0.18042894345238092
+          }
+        },
+        {
+          "fold_index": 25,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-09T07:00:00",
+          "train_end_time": "2026-05-02T01:00:00",
+          "test_start_time": "2026-05-02T03:25:00",
+          "test_end_time": "2026-05-06T22:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.4042246205875279,
+            "row_brier": 0.12144384920634921,
+            "roc_auc": 0.6028942627150862,
+            "average_precision": 0.18378742665933262
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.40212763349874175,
+            "row_brier": 0.12079126984126987,
+            "roc_auc": 0.6144840745295923,
+            "average_precision": 0.19410730683457958
+          }
+        },
+        {
+          "fold_index": 26,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-14T17:15:00",
+          "train_end_time": "2026-05-06T22:00:00",
+          "test_start_time": "2026-05-07T08:00:00",
+          "test_end_time": "2026-05-11T14:05:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.4031417562368726,
+            "row_brier": 0.12114067460317461,
+            "roc_auc": 0.6101946588648849,
+            "average_precision": 0.1903131057153334
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.40375463647934445,
+            "row_brier": 0.12093571428571429,
+            "roc_auc": 0.5881944444444445,
+            "average_precision": 0.17846717923280425
+          }
+        },
+        {
+          "fold_index": 27,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-22T16:15:00",
+          "train_end_time": "2026-05-11T14:05:00",
+          "test_start_time": "2026-05-11T14:15:00",
+          "test_end_time": "2026-05-15T11:05:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1438095238095238,
+            "binary_logloss": 0.40327112702968787,
+            "row_brier": 0.12108809523809523,
+            "roc_auc": 0.6024869428135751,
+            "average_precision": 0.18479362779880162
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.3941695721605498,
+            "row_brier": 0.11843769841269841,
+            "roc_auc": 0.6465277777777778,
+            "average_precision": 0.22054344411375662
+          }
+        },
+        {
+          "fold_index": 28,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-25T21:00:00",
+          "train_end_time": "2026-05-15T11:05:00",
+          "test_start_time": "2026-05-15T11:25:00",
+          "test_end_time": "2026-05-20T11:20:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1438095238095238,
+            "binary_logloss": 0.4005992474290807,
+            "row_brier": 0.12043313492063491,
+            "roc_auc": 0.6165754443863307,
+            "average_precision": 0.19299129152212763
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14642857142857144,
+            "binary_logloss": 0.4045644283294454,
+            "row_brier": 0.12218095238095238,
+            "roc_auc": 0.6224614756607817,
+            "average_precision": 0.19552837462898442
+          }
+        },
+        {
+          "fold_index": 29,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-28T17:00:00",
+          "train_end_time": "2026-05-20T11:20:00",
+          "test_start_time": "2026-05-20T11:45:00",
+          "test_end_time": "2026-05-23T14:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1438095238095238,
+            "binary_logloss": 0.4006267337791296,
+            "row_brier": 0.12039206349206348,
+            "roc_auc": 0.6158848315641368,
+            "average_precision": 0.19360883790602335
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.40650611340123627,
+            "row_brier": 0.12152956349206348,
+            "roc_auc": 0.5777777777777778,
+            "average_precision": 0.17342551256613756
+          }
+        },
+        {
+          "fold_index": 30,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-02T03:25:00",
+          "train_end_time": "2026-05-23T14:00:00",
+          "test_start_time": "2026-05-23T14:10:00",
+          "test_end_time": "2026-05-26T14:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1438095238095238,
+            "binary_logloss": 0.4016683796957136,
+            "row_brier": 0.1206138888888889,
+            "roc_auc": 0.6114649095020958,
+            "average_precision": 0.19209113515715337
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.4078245853870808,
+            "row_brier": 0.1222452380952381,
+            "roc_auc": 0.582069908849527,
+            "average_precision": 0.17638979076479078
+          }
+        },
+        {
+          "fold_index": 31,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-07T08:00:00",
+          "train_end_time": "2026-05-26T14:00:00",
+          "test_start_time": "2026-05-26T14:15:00",
+          "test_end_time": "2026-05-29T13:40:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1438095238095238,
+            "binary_logloss": 0.4027588202370275,
+            "row_brier": 0.12090218253968253,
+            "roc_auc": 0.6053875166667895,
+            "average_precision": 0.18825232904972145
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14761904761904762,
+            "binary_logloss": 0.4111027145646284,
+            "row_brier": 0.12391031746031746,
+            "roc_auc": 0.5932600468552892,
+            "average_precision": 0.18759532610087046
+          }
+        },
+        {
+          "fold_index": 32,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-11T14:15:00",
+          "train_end_time": "2026-05-29T13:40:00",
+          "test_start_time": "2026-05-29T13:45:00",
+          "test_end_time": "2026-06-03T11:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14476190476190476,
+            "binary_logloss": 0.4041076168095164,
+            "row_brier": 0.12148134920634922,
+            "roc_auc": 0.6061844303129762,
+            "average_precision": 0.18984161086309526
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.40678977927797116,
+            "row_brier": 0.12194523809523809,
+            "roc_auc": 0.5827595719491028,
+            "average_precision": 0.1768529450347632
+          }
+        },
+        {
+          "fold_index": 33,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-15T11:25:00",
+          "train_end_time": "2026-06-03T11:00:00",
+          "test_start_time": "2026-06-03T11:15:00",
+          "test_end_time": "2026-06-09T08:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.145,
+            "binary_logloss": 0.4065622129268129,
+            "row_brier": 0.12217380952380955,
+            "roc_auc": 0.5938306357025569,
+            "average_precision": 0.18089046250684182
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.4074044277786692,
+            "row_brier": 0.12169523809523812,
+            "roc_auc": 0.5645833333333333,
+            "average_precision": 0.17135706018518518
+          }
+        },
+        {
+          "fold_index": 34,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-20T11:45:00",
+          "train_end_time": "2026-06-09T08:00:00",
+          "test_start_time": "2026-06-09T08:30:00",
+          "test_end_time": "2026-06-13T19:30:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.40693322825670963,
+            "row_brier": 0.12204107142857143,
+            "roc_auc": 0.5833347107665692,
+            "average_precision": 0.1782869388129289
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.4075055964428556,
+            "row_brier": 0.12218611111111112,
+            "roc_auc": 0.5620696789618271,
+            "average_precision": 0.16703664075823169
+          }
+        },
+        {
+          "fold_index": 35,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-23T14:10:00",
+          "train_end_time": "2026-06-13T19:30:00",
+          "test_start_time": "2026-06-13T19:30:00",
+          "test_end_time": "2026-06-21T12:30:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.40731426648587427,
+            "row_brier": 0.12220952380952381,
+            "roc_auc": 0.5848712327787282,
+            "average_precision": 0.17844521096467142
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.4058888968351171,
+            "row_brier": 0.12130238095238095,
+            "roc_auc": 0.5805555555555555,
+            "average_precision": 0.18086392195767195
+          }
+        },
+        {
+          "fold_index": 36,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-26T14:15:00",
+          "train_end_time": "2026-06-21T12:30:00",
+          "test_start_time": "2026-06-21T13:00:00",
+          "test_end_time": "2026-06-30T13:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.40689164130201405,
+            "row_brier": 0.12201904761904762,
+            "roc_auc": 0.5852631172967045,
+            "average_precision": 0.17968374783906965
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14523809523809525,
+            "binary_logloss": 0.40997532105836554,
+            "row_brier": 0.12307321428571429,
+            "roc_auc": 0.5705511667199415,
+            "average_precision": 0.17243734549830864
+          }
+        },
+        {
+          "fold_index": 37,
+          "train_match_count": 600,
+          "test_match_count": 95,
+          "train_start_time": "2026-05-29T13:45:00",
+          "train_end_time": "2026-06-30T13:00:00",
+          "test_start_time": "2026-06-30T13:45:00",
+          "test_end_time": "2026-07-09T10:30:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1438095238095238,
+            "binary_logloss": 0.4066138679001927,
+            "row_brier": 0.12183194444444446,
+            "roc_auc": 0.5808017001966865,
+            "average_precision": 0.17648365394723012
+          },
+          "test": {
+            "row_count": 1330.0,
+            "positive_rate": 0.14135338345864662,
+            "binary_logloss": 0.4010844171330903,
+            "row_brier": 0.11994123851294906,
+            "roc_auc": 0.5911521407012706,
+            "average_precision": 0.17414560337012744
+          }
+        }
+      ]
+    },
+    "popularity_team_role": {
+      "fold_count": 38,
+      "primary_metric": "binary_logloss",
+      "primary_metric_mean": 0.4057799537588807,
+      "primary_metric_std": 0.0043614056258507545,
+      "aggregate_test": {
+        "average_precision": 0.18356819002923008,
+        "binary_logloss": 0.4057799537588807,
+        "positive_rate": 0.1441020313942752,
+        "roc_auc": 0.5933417848791506,
+        "row_brier": 0.12176315981840566,
+        "row_count": 1670.7894736842106
+      },
+      "fold_metrics": [
+        {
+          "fold_index": 0,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-01-24T07:00:00",
+          "train_end_time": "2026-02-14T09:00:00",
+          "test_start_time": "2026-02-14T09:30:00",
+          "test_end_time": "2026-02-16T15:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14357142857142857,
+            "binary_logloss": 0.4045975404167514,
+            "row_brier": 0.12138373015873018,
+            "roc_auc": 0.5910100595161528,
+            "average_precision": 0.17818542272864413
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.4068249539842295,
+            "row_brier": 0.12173531746031746,
+            "roc_auc": 0.5656249999999998,
+            "average_precision": 0.16494499135124135
+          }
+        },
+        {
+          "fold_index": 1,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-01-28T19:10:00",
+          "train_end_time": "2026-02-16T15:00:00",
+          "test_start_time": "2026-02-16T15:10:00",
+          "test_end_time": "2026-02-19T11:30:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1430952380952381,
+            "binary_logloss": 0.404370546302804,
+            "row_brier": 0.1212218253968254,
+            "roc_auc": 0.5850208437451889,
+            "average_precision": 0.17420260274482405
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.4054371201922431,
+            "row_brier": 0.12137142857142857,
+            "roc_auc": 0.5756944444444445,
+            "average_precision": 0.16875981136918639
+          }
+        },
+        {
+          "fold_index": 2,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-01T18:30:00",
+          "train_end_time": "2026-02-19T11:30:00",
+          "test_start_time": "2026-02-19T11:30:00",
+          "test_end_time": "2026-02-22T11:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1432142857142857,
+            "binary_logloss": 0.4040039616194233,
+            "row_brier": 0.1211644841269841,
+            "roc_auc": 0.5892932321135469,
+            "average_precision": 0.17633850063993453
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.4030075774303107,
+            "row_brier": 0.12087718253968253,
+            "roc_auc": 0.5913194444444445,
+            "average_precision": 0.17903083028083028
+          }
+        },
+        {
+          "fold_index": 3,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-06T13:20:00",
+          "train_end_time": "2026-02-22T11:00:00",
+          "test_start_time": "2026-02-22T11:00:00",
+          "test_end_time": "2026-02-25T15:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1430952380952381,
+            "binary_logloss": 0.40313943660845497,
+            "row_brier": 0.12093968253968256,
+            "roc_auc": 0.5933426229045875,
+            "average_precision": 0.17710338987751634
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.4127533663042886,
+            "row_brier": 0.12311190476190474,
+            "roc_auc": 0.5541385533167048,
+            "average_precision": 0.16408137059221767
+          }
+        },
+        {
+          "fold_index": 4,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-10T21:00:00",
+          "train_end_time": "2026-02-25T15:00:00",
+          "test_start_time": "2026-02-25T15:00:00",
+          "test_end_time": "2026-02-27T19:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1430952380952381,
+            "binary_logloss": 0.40449766305626533,
+            "row_brier": 0.12121031746031746,
+            "roc_auc": 0.5860610661401138,
+            "average_precision": 0.17445059192979329
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.40481104626439846,
+            "row_brier": 0.12114087301587301,
+            "roc_auc": 0.5850694444444443,
+            "average_precision": 0.17982327182848018
+          }
+        },
+        {
+          "fold_index": 5,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-14T09:30:00",
+          "train_end_time": "2026-02-27T19:00:00",
+          "test_start_time": "2026-02-27T19:15:00",
+          "test_end_time": "2026-03-02T18:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1430952380952381,
+            "binary_logloss": 0.4043642906939881,
+            "row_brier": 0.12117619047619049,
+            "roc_auc": 0.5875867256526702,
+            "average_precision": 0.17544420480610165
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.15,
+            "binary_logloss": 0.41667274801548015,
+            "row_brier": 0.12603611111111113,
+            "roc_auc": 0.5823662798452715,
+            "average_precision": 0.18245661874134095
+          }
+        },
+        {
+          "fold_index": 6,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-16T15:10:00",
+          "train_end_time": "2026-03-02T18:00:00",
+          "test_start_time": "2026-03-02T18:00:00",
+          "test_end_time": "2026-03-05T13:45:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.4062205928993087,
+            "row_brier": 0.12201547619047617,
+            "roc_auc": 0.5911987477022639,
+            "average_precision": 0.1787783779997536
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.39752755880682505,
+            "row_brier": 0.11950238095238096,
+            "roc_auc": 0.6260416666666668,
+            "average_precision": 0.19218201994764497
+          }
+        },
+        {
+          "fold_index": 7,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-19T11:30:00",
+          "train_end_time": "2026-03-05T13:45:00",
+          "test_start_time": "2026-03-05T14:00:00",
+          "test_end_time": "2026-03-08T09:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.4048646155184004,
+            "row_brier": 0.12169166666666666,
+            "roc_auc": 0.6008963520959435,
+            "average_precision": 0.18457582848233592
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.40285195670196006,
+            "row_brier": 0.12070119047619045,
+            "roc_auc": 0.6020833333333334,
+            "average_precision": 0.17815660323472823
+          }
+        },
+        {
+          "fold_index": 8,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-22T11:00:00",
+          "train_end_time": "2026-03-08T09:00:00",
+          "test_start_time": "2026-03-08T10:30:00",
+          "test_end_time": "2026-03-10T18:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.40451346002367145,
+            "row_brier": 0.12157777777777777,
+            "roc_auc": 0.6046103282467145,
+            "average_precision": 0.1867873371975514
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.40284864223516437,
+            "row_brier": 0.12104325396825397,
+            "roc_auc": 0.611380590581501,
+            "average_precision": 0.19661545085615334
+          }
+        },
+        {
+          "fold_index": 9,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-25T15:00:00",
+          "train_end_time": "2026-03-10T18:00:00",
+          "test_start_time": "2026-03-10T18:05:00",
+          "test_end_time": "2026-03-14T15:15:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.4021253484507942,
+            "row_brier": 0.12101150793650793,
+            "roc_auc": 0.6183657954717919,
+            "average_precision": 0.19521986539758368
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.4083068438438343,
+            "row_brier": 0.12205198412698413,
+            "roc_auc": 0.5887941240703917,
+            "average_precision": 0.1944072599806071
+          }
+        },
+        {
+          "fold_index": 10,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-02-27T19:15:00",
+          "train_end_time": "2026-03-14T15:15:00",
+          "test_start_time": "2026-03-14T15:30:00",
+          "test_end_time": "2026-03-18T09:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14476190476190476,
+            "binary_logloss": 0.40271244956473645,
+            "row_brier": 0.12114087301587302,
+            "roc_auc": 0.616967713339585,
+            "average_precision": 0.1989127886002886
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.40645796045202853,
+            "row_brier": 0.12202777777777778,
+            "roc_auc": 0.5881044609708157,
+            "average_precision": 0.17758563845857234
+          }
+        },
+        {
+          "fold_index": 11,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-02T18:00:00",
+          "train_end_time": "2026-03-18T09:00:00",
+          "test_start_time": "2026-03-18T10:00:00",
+          "test_end_time": "2026-03-21T10:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14357142857142857,
+            "binary_logloss": 0.4007213707328687,
+            "row_brier": 0.12035515873015873,
+            "roc_auc": 0.6158372718005746,
+            "average_precision": 0.19718575402240407
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.40247266896036765,
+            "row_brier": 0.12095436507936506,
+            "roc_auc": 0.6020833333333334,
+            "average_precision": 0.17907720057720058
+          }
+        },
+        {
+          "fold_index": 12,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-05T14:00:00",
+          "train_end_time": "2026-03-21T10:00:00",
+          "test_start_time": "2026-03-21T11:00:00",
+          "test_end_time": "2026-03-24T02:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14357142857142857,
+            "binary_logloss": 0.4018544288287044,
+            "row_brier": 0.12069087301587302,
+            "roc_auc": 0.6090599269429887,
+            "average_precision": 0.19075809202467578
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14642857142857144,
+            "binary_logloss": 0.4096098634976394,
+            "row_brier": 0.12334087301587303,
+            "roc_auc": 0.5891247406197911,
+            "average_precision": 0.18130268049475368
+          }
+        },
+        {
+          "fold_index": 13,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-08T10:30:00",
+          "train_end_time": "2026-03-24T02:00:00",
+          "test_start_time": "2026-03-24T02:00:00",
+          "test_end_time": "2026-03-26T15:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.40398368965563175,
+            "row_brier": 0.12139087301587302,
+            "roc_auc": 0.6049604125688028,
+            "average_precision": 0.18839368920866445
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.4067044223999705,
+            "row_brier": 0.12192857142857141,
+            "roc_auc": 0.5831044034988909,
+            "average_precision": 0.18370124576219618
+          }
+        },
+        {
+          "fold_index": 14,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-10T18:05:00",
+          "train_end_time": "2026-03-26T15:00:00",
+          "test_start_time": "2026-03-26T15:00:00",
+          "test_end_time": "2026-03-29T08:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.4049073913119306,
+            "row_brier": 0.12162896825396827,
+            "roc_auc": 0.5982109897133285,
+            "average_precision": 0.18493573817470266
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.39905984020674845,
+            "row_brier": 0.12007936507936509,
+            "roc_auc": 0.6149305555555556,
+            "average_precision": 0.1828456099263391
+          }
+        },
+        {
+          "fold_index": 15,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-14T15:30:00",
+          "train_end_time": "2026-03-29T08:00:00",
+          "test_start_time": "2026-03-29T08:15:00",
+          "test_end_time": "2026-03-31T12:20:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.4024315448455679,
+            "row_brier": 0.12109920634920635,
+            "roc_auc": 0.6065529488844699,
+            "average_precision": 0.18404905787509096
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14642857142857144,
+            "binary_logloss": 0.41171515779040324,
+            "row_brier": 0.12390277777777779,
+            "roc_auc": 0.5806204714766813,
+            "average_precision": 0.17561829693943515
+          }
+        },
+        {
+          "fold_index": 16,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-18T10:00:00",
+          "train_end_time": "2026-03-31T12:20:00",
+          "test_start_time": "2026-03-31T13:00:00",
+          "test_end_time": "2026-04-02T03:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.4034729924041445,
+            "row_brier": 0.12147777777777778,
+            "roc_auc": 0.6048166602550906,
+            "average_precision": 0.18457495895098858
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.4090776120793275,
+            "row_brier": 0.12192103174603175,
+            "roc_auc": 0.5727430555555556,
+            "average_precision": 0.17317113962426461
+          }
+        },
+        {
+          "fold_index": 17,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-21T11:00:00",
+          "train_end_time": "2026-04-02T03:00:00",
+          "test_start_time": "2026-04-02T05:00:00",
+          "test_end_time": "2026-04-03T16:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.4048962474051121,
+            "row_brier": 0.12173611111111111,
+            "roc_auc": 0.6000022467263133,
+            "average_precision": 0.18284139131812113
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14523809523809525,
+            "binary_logloss": 0.4061555804231705,
+            "row_brier": 0.12216071428571428,
+            "roc_auc": 0.6066829535595233,
+            "average_precision": 0.19399633011569486
+          }
+        },
+        {
+          "fold_index": 18,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-24T02:00:00",
+          "train_end_time": "2026-04-03T16:00:00",
+          "test_start_time": "2026-04-03T16:45:00",
+          "test_end_time": "2026-04-05T12:40:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.40481172538565785,
+            "row_brier": 0.12160912698412699,
+            "roc_auc": 0.5991063213166058,
+            "average_precision": 0.18498075722560048
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14523809523809525,
+            "binary_logloss": 0.40623797342105133,
+            "row_brier": 0.12224801587301587,
+            "roc_auc": 0.5996620850267135,
+            "average_precision": 0.18065669379193972
+          }
+        },
+        {
+          "fold_index": 19,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-26T15:00:00",
+          "train_end_time": "2026-04-05T12:40:00",
+          "test_start_time": "2026-04-05T13:00:00",
+          "test_end_time": "2026-04-09T01:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.4041799342769882,
+            "row_brier": 0.12152182539682539,
+            "roc_auc": 0.6054356562802191,
+            "average_precision": 0.18698225128569035
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.39930241200798716,
+            "row_brier": 0.1201686507936508,
+            "roc_auc": 0.6308635731445189,
+            "average_precision": 0.2052924291999705
+          }
+        },
+        {
+          "fold_index": 20,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-29T08:15:00",
+          "train_end_time": "2026-04-09T01:00:00",
+          "test_start_time": "2026-04-09T07:00:00",
+          "test_end_time": "2026-04-14T16:40:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14476190476190476,
+            "binary_logloss": 0.4040139960623216,
+            "row_brier": 0.12146031746031746,
+            "roc_auc": 0.6100993802016177,
+            "average_precision": 0.19389733062533226
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.40938836258510974,
+            "row_brier": 0.1228095238095238,
+            "roc_auc": 0.567242152208646,
+            "average_precision": 0.16608232791084032
+          }
+        },
+        {
+          "fold_index": 21,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-03-31T13:00:00",
+          "train_end_time": "2026-04-14T16:40:00",
+          "test_start_time": "2026-04-14T17:15:00",
+          "test_end_time": "2026-04-22T15:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.40458714908240445,
+            "row_brier": 0.12151468253968255,
+            "roc_auc": 0.6017923161264374,
+            "average_precision": 0.1867858019509216
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14523809523809525,
+            "binary_logloss": 0.4051356586421285,
+            "row_brier": 0.12185634920634922,
+            "roc_auc": 0.6159299511393214,
+            "average_precision": 0.1939858287962796
+          }
+        },
+        {
+          "fold_index": 22,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-02T05:00:00",
+          "train_end_time": "2026-04-22T15:00:00",
+          "test_start_time": "2026-04-22T16:15:00",
+          "test_end_time": "2026-04-25T21:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14476190476190476,
+            "binary_logloss": 0.40362099235315335,
+            "row_brier": 0.12140833333333333,
+            "roc_auc": 0.6130527634509436,
+            "average_precision": 0.19303155855170656
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.409584507259248,
+            "row_brier": 0.12219087301587302,
+            "roc_auc": 0.5684027777777778,
+            "average_precision": 0.1823589599058349
+          }
+        },
+        {
+          "fold_index": 23,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-03T16:45:00",
+          "train_end_time": "2026-04-25T21:00:00",
+          "test_start_time": "2026-04-25T21:00:00",
+          "test_end_time": "2026-04-28T15:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.4041264664162154,
+            "row_brier": 0.1213702380952381,
+            "roc_auc": 0.6051670275541744,
+            "average_precision": 0.19095146271342642
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14642857142857144,
+            "binary_logloss": 0.4055438717298591,
+            "row_brier": 0.12263968253968255,
+            "roc_auc": 0.6180392557063645,
+            "average_precision": 0.18807578656664023
+          }
+        },
+        {
+          "fold_index": 24,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-05T13:00:00",
+          "train_end_time": "2026-04-28T15:00:00",
+          "test_start_time": "2026-04-28T17:00:00",
+          "test_end_time": "2026-05-02T01:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.40379222015236327,
+            "row_brier": 0.12139285714285714,
+            "roc_auc": 0.6088057457503632,
+            "average_precision": 0.19069405036662035
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.402842148412154,
+            "row_brier": 0.12085912698412697,
+            "roc_auc": 0.5989583333333333,
+            "average_precision": 0.17791310348602013
+          }
+        },
+        {
+          "fold_index": 25,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-09T07:00:00",
+          "train_end_time": "2026-05-02T01:00:00",
+          "test_start_time": "2026-05-02T03:25:00",
+          "test_end_time": "2026-05-06T22:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.40384361409689595,
+            "row_brier": 0.12134761904761904,
+            "roc_auc": 0.606613332451776,
+            "average_precision": 0.1891463378022784
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.40206561775902344,
+            "row_brier": 0.12078730158730158,
+            "roc_auc": 0.6151737376291683,
+            "average_precision": 0.1988674342186739
+          }
+        },
+        {
+          "fold_index": 26,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-14T17:15:00",
+          "train_end_time": "2026-05-06T22:00:00",
+          "test_start_time": "2026-05-07T08:00:00",
+          "test_end_time": "2026-05-11T14:05:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.40266754256204373,
+            "row_brier": 0.12103809523809524,
+            "roc_auc": 0.613569370292622,
+            "average_precision": 0.19419301130738836
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.40294138612877956,
+            "row_brier": 0.12072380952380951,
+            "roc_auc": 0.5972222222222222,
+            "average_precision": 0.18475941824379327
+          }
+        },
+        {
+          "fold_index": 27,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-22T16:15:00",
+          "train_end_time": "2026-05-11T14:05:00",
+          "test_start_time": "2026-05-11T14:15:00",
+          "test_end_time": "2026-05-15T11:05:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1438095238095238,
+            "binary_logloss": 0.40227992536850943,
+            "row_brier": 0.12083809523809523,
+            "roc_auc": 0.6102908677043661,
+            "average_precision": 0.1918708668998404
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.39418053853278434,
+            "row_brier": 0.11839801587301588,
+            "roc_auc": 0.6494791666666666,
+            "average_precision": 0.2309998233826359
+          }
+        },
+        {
+          "fold_index": 28,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-25T21:00:00",
+          "train_end_time": "2026-05-15T11:05:00",
+          "test_start_time": "2026-05-15T11:25:00",
+          "test_end_time": "2026-05-20T11:20:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1438095238095238,
+            "binary_logloss": 0.39949029186795937,
+            "row_brier": 0.12010833333333334,
+            "roc_auc": 0.6236196951727084,
+            "average_precision": 0.20246679233661852
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14642857142857144,
+            "binary_logloss": 0.4039023759333026,
+            "row_brier": 0.12214166666666665,
+            "roc_auc": 0.6268836956151989,
+            "average_precision": 0.19948378612504628
+          }
+        },
+        {
+          "fold_index": 29,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-04-28T17:00:00",
+          "train_end_time": "2026-05-20T11:20:00",
+          "test_start_time": "2026-05-20T11:45:00",
+          "test_end_time": "2026-05-23T14:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1438095238095238,
+            "binary_logloss": 0.3995853143154803,
+            "row_brier": 0.12014126984126985,
+            "roc_auc": 0.6241721854304636,
+            "average_precision": 0.20238303197905844
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.4050954737025956,
+            "row_brier": 0.12115436507936508,
+            "roc_auc": 0.5927083333333334,
+            "average_precision": 0.18444619105817023
+          }
+        },
+        {
+          "fold_index": 30,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-02T03:25:00",
+          "train_end_time": "2026-05-23T14:00:00",
+          "test_start_time": "2026-05-23T14:10:00",
+          "test_end_time": "2026-05-26T14:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1438095238095238,
+            "binary_logloss": 0.4007586079799611,
+            "row_brier": 0.12041507936507936,
+            "roc_auc": 0.618785405417351,
+            "average_precision": 0.19900802060797923
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.4068187137867082,
+            "row_brier": 0.12201944444444446,
+            "roc_auc": 0.5900010344946494,
+            "average_precision": 0.18225284835305497
+          }
+        },
+        {
+          "fold_index": 31,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-07T08:00:00",
+          "train_end_time": "2026-05-26T14:00:00",
+          "test_start_time": "2026-05-26T14:15:00",
+          "test_end_time": "2026-05-29T13:40:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1438095238095238,
+            "binary_logloss": 0.4015833303497964,
+            "row_brier": 0.12062896825396825,
+            "roc_auc": 0.6150560961775041,
+            "average_precision": 0.19615580179570247
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14761904761904762,
+            "binary_logloss": 0.4106958497555404,
+            "row_brier": 0.12376587301587302,
+            "roc_auc": 0.609817084159308,
+            "average_precision": 0.19655968518115693
+          }
+        },
+        {
+          "fold_index": 32,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-11T14:15:00",
+          "train_end_time": "2026-05-29T13:40:00",
+          "test_start_time": "2026-05-29T13:45:00",
+          "test_end_time": "2026-06-03T11:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14476190476190476,
+            "binary_logloss": 0.4028422971941326,
+            "row_brier": 0.12117261904761907,
+            "roc_auc": 0.6175171799906224,
+            "average_precision": 0.19795930842960036
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.40825809580463635,
+            "row_brier": 0.12226984126984128,
+            "roc_auc": 0.5843113139231486,
+            "average_precision": 0.17800291507161342
+          }
+        },
+        {
+          "fold_index": 33,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-15T11:25:00",
+          "train_end_time": "2026-06-03T11:00:00",
+          "test_start_time": "2026-06-03T11:15:00",
+          "test_end_time": "2026-06-09T08:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.145,
+            "binary_logloss": 0.40568631965274904,
+            "row_brier": 0.1219654761904762,
+            "roc_auc": 0.6032960068479902,
+            "average_precision": 0.18821088769149116
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.40702051469087497,
+            "row_brier": 0.12164166666666668,
+            "roc_auc": 0.5770833333333333,
+            "average_precision": 0.18060012075116239
+          }
+        },
+        {
+          "fold_index": 34,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-20T11:45:00",
+          "train_end_time": "2026-06-09T08:00:00",
+          "test_start_time": "2026-06-09T08:30:00",
+          "test_end_time": "2026-06-13T19:30:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.4061461258143861,
+            "row_brier": 0.1218468253968254,
+            "roc_auc": 0.5924946417847127,
+            "average_precision": 0.18379789142681055
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14404761904761904,
+            "binary_logloss": 0.4104437167598095,
+            "row_brier": 0.12286944444444445,
+            "roc_auc": 0.5613800158622514,
+            "average_precision": 0.17033227409260465
+          }
+        },
+        {
+          "fold_index": 35,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-23T14:10:00",
+          "train_end_time": "2026-06-13T19:30:00",
+          "test_start_time": "2026-06-13T19:30:00",
+          "test_end_time": "2026-06-21T12:30:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.14452380952380953,
+            "binary_logloss": 0.40711053031702477,
+            "row_brier": 0.1221543650793651,
+            "roc_auc": 0.5883788769211229,
+            "average_precision": 0.18180968798956856
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14285714285714285,
+            "binary_logloss": 0.40720945257574254,
+            "row_brier": 0.12166904761904762,
+            "roc_auc": 0.5597222222222222,
+            "average_precision": 0.17244872083934584
+          }
+        },
+        {
+          "fold_index": 36,
+          "train_match_count": 600,
+          "test_match_count": 120,
+          "train_start_time": "2026-05-26T14:15:00",
+          "train_end_time": "2026-06-21T12:30:00",
+          "test_start_time": "2026-06-21T13:00:00",
+          "test_end_time": "2026-06-30T13:00:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1442857142857143,
+            "binary_logloss": 0.4068704781001738,
+            "row_brier": 0.12201349206349207,
+            "roc_auc": 0.5858140905910291,
+            "average_precision": 0.18188264927683245
+          },
+          "test": {
+            "row_count": 1680.0,
+            "positive_rate": 0.14523809523809525,
+            "binary_logloss": 0.4097807561061531,
+            "row_brier": 0.12300833333333333,
+            "roc_auc": 0.5726060550710078,
+            "average_precision": 0.18051754853752805
+          }
+        },
+        {
+          "fold_index": 37,
+          "train_match_count": 600,
+          "test_match_count": 95,
+          "train_start_time": "2026-05-29T13:45:00",
+          "train_end_time": "2026-06-30T13:00:00",
+          "test_start_time": "2026-06-30T13:45:00",
+          "test_end_time": "2026-07-09T10:30:00",
+          "train": {
+            "row_count": 8400.0,
+            "positive_rate": 0.1438095238095238,
+            "binary_logloss": 0.4063907954782816,
+            "row_brier": 0.12177222222222223,
+            "roc_auc": 0.5832188450743652,
+            "average_precision": 0.179599777261615
+          },
+          "test": {
+            "row_count": 1330.0,
+            "positive_rate": 0.14135338345864662,
+            "binary_logloss": 0.4008958976555865,
+            "row_brier": 0.11989193817878029,
+            "roc_auc": 0.5915946268211797,
+            "average_precision": 0.17419895551754455
+          }
+        }
+      ]
+    }
+  },
+  "baseline_comparison": {
+    "baseline_name": "popularity_global",
+    "primary_metric": "binary_logloss",
+    "model_metric": 0.32421137303671005,
+    "baseline_metric": 0.40528023659081847,
+    "beats_baseline": true,
+    "improvement_margin": 0.08106886355410842,
+    "lower_is_better": true,
+    "require_beat_baseline": false
+  },
+  "baseline_comparisons": {
+    "popularity_global": {
+      "baseline_name": "popularity_global",
+      "primary_metric": "binary_logloss",
+      "model_metric": 0.32421137303671005,
+      "baseline_metric": 0.40528023659081847,
+      "beats_baseline": true,
+      "improvement_margin": 0.08106886355410842,
+      "lower_is_better": true,
+      "require_beat_baseline": false
+    },
+    "popularity_team_role": {
+      "baseline_name": "popularity_team_role",
+      "primary_metric": "binary_logloss",
+      "model_metric": 0.32421137303671005,
+      "baseline_metric": 0.4057799537588807,
+      "beats_baseline": true,
+      "improvement_margin": 0.08156858072217066,
+      "lower_is_better": true,
+      "require_beat_baseline": false
+    }
+  },
+  "temporal_stability": {
+    "time_column": "match_datetime",
+    "min_samples_per_month": 50,
+    "observed_month_count": 6,
+    "eligible_month_count": 6,
+    "skipped_months": [],
+    "months": {
+      "2026-02": {
+        "row_count": 9058.0,
+        "positive_rate": 0.14329874144402738,
+        "binary_logloss": 0.3183276734692918,
+        "row_brier": 0.09716802807441237,
+        "roc_auc": 0.8405275562721395,
+        "average_precision": 0.4699132177156234,
+        "actual_positive_map_share": {
+          "ancient": 0.1448382126348228,
+          "anubis": 0.08859784283513097,
+          "dust": 0.18335901386748846,
+          "inferno": 0.12326656394453005,
+          "mirage": 0.18412942989214176,
+          "nuke": 0.17026194144838214,
+          "overpass": 0.10554699537750385
+        },
+        "predicted_positive_map_share": {
+          "ancient": 0.15361670019020576,
+          "anubis": 0.07922306145069774,
+          "dust": 0.19036275214568543,
+          "inferno": 0.11434717294343019,
+          "mirage": 0.17297308967952194,
+          "nuke": 0.1670986584248312,
+          "overpass": 0.1223785651656278
+        },
+        "map_share_prediction_gap_tvd": 0.03261379562170386
+      },
+      "2026-03": {
+        "row_count": 18270.0,
+        "positive_rate": 0.1444991789819376,
+        "binary_logloss": 0.32174124069180016,
+        "row_brier": 0.09835873766887028,
+        "roc_auc": 0.8413617945287811,
+        "average_precision": 0.4644126214318225,
+        "actual_positive_map_share": {
+          "ancient": 0.1462121212121212,
+          "anubis": 0.06893939393939394,
+          "dust": 0.21212121212121213,
+          "inferno": 0.13068181818181818,
+          "mirage": 0.175,
+          "nuke": 0.16742424242424242,
+          "overpass": 0.09962121212121212
+        },
+        "predicted_positive_map_share": {
+          "ancient": 0.14890532495233713,
+          "anubis": 0.06413241582551005,
+          "dust": 0.21486938114186757,
+          "inferno": 0.12109959574687458,
+          "mirage": 0.18135168952690917,
+          "nuke": 0.17267447753744586,
+          "overpass": 0.09696711526905556
+        },
+        "map_share_prediction_gap_tvd": 0.017043297400984016,
+        "prior_month_map_share_shift_tvd": 0.03755136106831023
+      },
+      "2026-04": {
+        "row_count": 14168.0,
+        "positive_rate": 0.14440993788819875,
+        "binary_logloss": 0.3287216031727273,
+        "row_brier": 0.099841557272848,
+        "roc_auc": 0.830159305774157,
+        "average_precision": 0.454708217151302,
+        "actual_positive_map_share": {
+          "ancient": 0.14516129032258066,
+          "anubis": 0.0747800586510264,
+          "dust": 0.21163245356793745,
+          "inferno": 0.12903225806451613,
+          "mirage": 0.18475073313782991,
+          "nuke": 0.1598240469208211,
+          "overpass": 0.09481915933528837
+        },
+        "predicted_positive_map_share": {
+          "ancient": 0.13868349606378705,
+          "anubis": 0.07151473463190912,
+          "dust": 0.21397556915071958,
+          "inferno": 0.12686232684102783,
+          "mirage": 0.18937307895343955,
+          "nuke": 0.16353307624103486,
+          "overpass": 0.09605771811808192
+        },
+        "map_share_prediction_gap_tvd": 0.011913049501399126,
+        "prior_month_map_share_shift_tvd": 0.015591397849462368
+      },
+      "2026-05": {
+        "row_count": 13636.0,
+        "positive_rate": 0.14432384863596362,
+        "binary_logloss": 0.3180056579513012,
+        "row_brier": 0.09754976282328422,
+        "roc_auc": 0.8386488843783707,
+        "average_precision": 0.46684740274725267,
+        "actual_positive_map_share": {
+          "ancient": 0.1600609756097561,
+          "anubis": 0.08333333333333333,
+          "dust": 0.22713414634146342,
+          "inferno": 0.11890243902439024,
+          "mirage": 0.16158536585365854,
+          "nuke": 0.15802845528455284,
+          "overpass": 0.09095528455284553
+        },
+        "predicted_positive_map_share": {
+          "ancient": 0.15625716792947367,
+          "anubis": 0.08105849185500123,
+          "dust": 0.23135897692812601,
+          "inferno": 0.11924982987102489,
+          "mirage": 0.17418000695490685,
+          "nuke": 0.15236372064639858,
+          "overpass": 0.08553180581506874
+        },
+        "map_share_prediction_gap_tvd": 0.017166862534545566,
+        "prior_month_map_share_shift_tvd": 0.03895465274300836
+      },
+      "2026-06": {
+        "row_count": 7112.0,
+        "positive_rate": 0.1437007874015748,
+        "binary_logloss": 0.334011902426907,
+        "row_brier": 0.10203385895326403,
+        "roc_auc": 0.8200558967091797,
+        "average_precision": 0.41423696077153466,
+        "actual_positive_map_share": {
+          "ancient": 0.14383561643835616,
+          "anubis": 0.10078277886497064,
+          "dust": 0.20743639921722112,
+          "inferno": 0.12035225048923678,
+          "mirage": 0.16536203522504891,
+          "nuke": 0.15949119373776907,
+          "overpass": 0.10273972602739725
+        },
+        "predicted_positive_map_share": {
+          "ancient": 0.1524699587166768,
+          "anubis": 0.09165880743025473,
+          "dust": 0.20655884356262033,
+          "inferno": 0.11519175425756562,
+          "mirage": 0.16200047124375833,
+          "nuke": 0.15863136428399863,
+          "overpass": 0.11348880050512558
+        },
+        "map_share_prediction_gap_tvd": 0.019383416756048932,
+        "prior_month_map_share_shift_tvd": 0.035923106295642215
+      },
+      "2026-07": {
+        "row_count": 1246.0,
+        "positive_rate": 0.14125200642054575,
+        "binary_logloss": 0.35510342767541964,
+        "row_brier": 0.10719254161016471,
+        "roc_auc": 0.787197323704333,
+        "average_precision": 0.3607999040492805,
+        "actual_positive_map_share": {
+          "ancient": 0.17045454545454544,
+          "anubis": 0.125,
+          "dust": 0.1875,
+          "inferno": 0.1590909090909091,
+          "mirage": 0.19318181818181818,
+          "nuke": 0.1590909090909091,
+          "overpass": 0.005681818181818182
+        },
+        "predicted_positive_map_share": {
+          "ancient": 0.13757686486326481,
+          "anubis": 0.09020042294323949,
+          "dust": 0.2308232327293595,
+          "inferno": 0.115582946186743,
+          "mirage": 0.20082388346614682,
+          "nuke": 0.12714582823634482,
+          "overpass": 0.09784682157490136
+        },
+        "map_share_prediction_gap_tvd": 0.1431303014067714,
+        "prior_month_map_share_shift_tvd": 0.1173945917096602
+      }
+    },
+    "month_over_month_map_share_shift": [
+      {
+        "from_month": "2026-02",
+        "to_month": "2026-03",
+        "map_share_shift_tvd": 0.03755136106831023
+      },
+      {
+        "from_month": "2026-03",
+        "to_month": "2026-04",
+        "map_share_shift_tvd": 0.015591397849462368
+      },
+      {
+        "from_month": "2026-04",
+        "to_month": "2026-05",
+        "map_share_shift_tvd": 0.03895465274300836
+      },
+      {
+        "from_month": "2026-05",
+        "to_month": "2026-06",
+        "map_share_shift_tvd": 0.035923106295642215
+      },
+      {
+        "from_month": "2026-06",
+        "to_month": "2026-07",
+        "map_share_shift_tvd": 0.1173945917096602
+      }
+    ],
+    "stability_summary": {
+      "status": "ok",
+      "row_binary_logloss_mean": 0.3293185842312412,
+      "row_binary_logloss_std": 0.012867532326350071,
+      "row_binary_logloss_range": 0.037097769724118435,
+      "row_brier_mean": 0.10035741440047392,
+      "row_brier_std": 0.003460379075587326,
+      "row_brier_range": 0.010024513535752344,
+      "mean_map_share_prediction_gap_tvd": 0.040208453870242154,
+      "max_map_share_prediction_gap_tvd": 0.1431303014067714,
+      "mean_adjacent_map_share_shift_tvd": 0.049083021933216675,
+      "max_adjacent_map_share_shift_tvd": 0.1173945917096602
+    }
+  }
+}

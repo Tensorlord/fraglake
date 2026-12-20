@@ -1,0 +1,38 @@
+name: Map Prediction Feature Parity
+
+on:
+  pull_request:
+    paths:
+      - "ml/**"
+      - ".github/workflows/map_prediction_feature_parity.yml"
+  push:
+    branches:
+      - main
+      - agent-*
+    paths:
+      - "ml/**"
+      - ".github/workflows/map_prediction_feature_parity.yml"
+
+defaults:
+  run:
+    working-directory: ml
+
+jobs:
+  feature-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest pandas numpy
+
+      - name: Run feature parity tests
+        run: pytest -q tests/test_feature_contract.py

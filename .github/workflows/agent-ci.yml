@@ -1,0 +1,222 @@
+name: Agent CI
+
+on:
+  pull_request:
+    paths:
+      - "agent/**"
+      - "common/**"
+      - ".github/workflows/agent-ci.yml"
+  push:
+    branches:
+      - main
+      - agent-*
+    paths:
+      - "agent/**"
+      - "common/**"
+      - ".github/workflows/agent-ci.yml"
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: agent
+
+env:
+  # All five first-party src roots (the shared cs_platform_common lives at the
+  # repo-root common/, one level above the agent/ working directory), so every
+  # first-party package is importable in
+  # steps that do not go through the installed distributions (pytest also
+  # picks these up via its pythonpath ini option, which is what the
+  # test-count floor gate relies on for BOTH sides of the split). NOTE:
+  # `scripts.benchmarks` does NOT resolve via this variable -- it resolves
+  # because `python -m pytest` inserts the invocation cwd (agent/, via
+  # `defaults.run.working-directory`) at sys.path[0]; running the same
+  # commands from the repo root fails collection with
+  # `ModuleNotFoundError: scripts.benchmarks` (verified locally).
+  PYTHONPATH: src:../common/src:packages/cs2-metric-contracts/src:packages/cs2-semantic-registry/src:packages/cs2-metric-compiler/src
+
+jobs:
+  quality-gates:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Full history: release versioning derives PATCH from
+          # `git rev-list --count HEAD -- <src tree>`; the committed-state
+          # parity test recomputes it and a depth-1 clone would disagree.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Editable install with every extra the test suite exercises
+          # (mcp / query-engines are needed for real imports in
+          # test_duckdb_governed_parity.py etc., not just importorskip
+          # paths; planner backs the pydantic-ai-based planner tests).
+          # ALL FIVE first-party distributions (including
+          # cs-platform-common) are installed from their local
+          # paths in the SAME pip invocation so the resolver sees them
+          # satisfying each other's exact == pins -- none is published to any
+          # index yet. `-e ../common` is REQUIRED: without it the resolver
+          # looks for cs-platform-common==X on PyPI and fails.
+          python -m pip install -e ../common -e packages/cs2-metric-contracts -e packages/cs2-semantic-registry -e packages/cs2-metric-compiler -e ".[planner,mcp,query-engines]"
+          # Pinned to the exact ranges declared in pyproject.toml's
+          # [dependency-groups].dev -- single source of truth, so CI can't
+          # silently drift from the local dev-tool pins. pytest-playwright
+          # is intentionally omitted: the one test module that uses it
+          # (test_chat_ui_smoke.py) guards every Playwright import with
+          # pytest.importorskip and self-skips cleanly without it.
+          python -m pip install "httpx>=0.27,<1.0" "import-linter>=2.0,<3.0" "mypy>=1.11,<2.0" "pytest>=8.3,<9.0" "ruff>=0.6,<1.0" "types-PyYAML>=6.0,<7.0"
+
+      - name: Run test suite
+        run: |
+          python -m pytest tests
+
+      - name: Layering gate (import-linter, PRIMARY)
+        # The per-distribution layers contract in pyproject.toml
+        # ([tool.importlinter]): L4 agent -> L3 compiler -> L2 registry ->
+        # L1 contracts, downward only. grimp resolves function-local
+        # imports, which install-and-import smoke tests cannot see.
+        run: |
+          lint-imports
+
+      - name: Lint gate
+        # All five first-party src roots plus scripts/ (release tooling,
+        # benchmarks) in one invocation; the `src` setting in pyproject.toml
+        # classifies every cs2_* package as first-party (known-first-party)
+        # so isort orders imports identically per package.
+        run: |
+          python -m ruff check src tests scripts packages/cs2-metric-contracts/src packages/cs2-semantic-registry/src packages/cs2-metric-compiler/src --no-cache
+
+      - name: Type gate
+        # One invocation per distribution root. Explicit paths OVERRIDE
+        # [tool.mypy] packages, so a single `mypy src tests` would silently
+        # stop type-checking the three extracted distributions; mypy_path in
+        # pyproject.toml lets each root resolve the packages below it.
+        # scripts/ is checked too (release tooling must not rot outside the
+        # gates); its namespace-package layout needs --explicit-package-bases
+        # or mypy maps the same file under two module names and bails out.
+        run: |
+          python -m mypy --cache-dir artifacts/.mypy_cache packages/cs2-metric-contracts/src
+          python -m mypy --cache-dir artifacts/.mypy_cache packages/cs2-semantic-registry/src
+          python -m mypy --cache-dir artifacts/.mypy_cache packages/cs2-metric-compiler/src
+          python -m mypy --cache-dir artifacts/.mypy_cache src tests
+          python -m mypy --cache-dir artifacts/.mypy_cache --explicit-package-bases scripts
+
+      - name: Mocked eval suite
+        run: |
+          python -m pip show cs2-analytics-agent >/dev/null
+          cs2-agent eval run --mode mocked --suite all --output artifacts/evals/latest_eval_report.json
+
+      - name: Checkout merge target for test-count floor
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: agent-merge-target
+
+      - name: Enforce non-decreasing test count vs merge target
+        if: github.event_name == 'pull_request'
+        # The gate logic lives in agent/scripts/test_count_floor_gate.sh so it
+        # can be exercised locally, not only in CI. It re-derives the floor
+        # from the ACTUAL merge target at run time (the fresh base-sha
+        # checkout above), never a hardcoded literal, keeps the
+        # per-PR HEAD-vs-base comparison, and supports a bounded per-PR
+        # waiver via agent/test-count-waiver.txt for deliberate test
+        # deletions. See the script header for the full contract.
+        run: |
+          bash scripts/test_count_floor_gate.sh . ../agent-merge-target/agent
+
+  # ---------------------------------------------------------------------------
+  # Phase 9: independent-versioning release gates.
+  # 1. Lockfile check: the committed pyproject versions + inter-distribution
+  #    == pins + L4's registry expectation must be EXACTLY what the generator
+  #    computes at this HEAD (PATCH = commit count of each shipped src tree).
+  # 2. Changed-but-unbumped: a public API (L1/L3/L4) or schema (L2) surface
+  #    change without a MAJOR.MINOR bump fails. L2's MINOR is derived from
+  #    REGISTRY_VERSION, so a schema change is acknowledged by bumping the
+  #    epoch; the others bump VERSION_BASE in their _version.py.
+  # Both gates are local-runnable mirrors of scripts/release/*.
+  # ---------------------------------------------------------------------------
+  release-gates:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Full history: PATCH is `git rev-list --count HEAD -- <src tree>`
+          # and the surface gate diffs against the base ref.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Lockfile check (generated versions + pins + registry expectation)
+        run: |
+          python -m scripts.release.generate_release --check
+
+      - name: Changed-but-unbumped gate (PR)
+        if: github.event_name == 'pull_request'
+        run: |
+          python -m scripts.release.api_surface_gate --base ${{ github.event.pull_request.base.sha }}
+
+      - name: Changed-but-unbumped gate (push)
+        if: github.event_name == 'push'
+        run: |
+          python -m scripts.release.api_surface_gate --base ${{ github.event.before }}
+
+  # ---------------------------------------------------------------------------
+  # Phase 9: manual release -- build the five wheels and lay out
+  # the static PEP 503 index, uploaded as a workflow artifact for review.
+  # Manual-only (workflow_dispatch): cutting a release is a deliberate act.
+  # Publishing the index to an index host is a separate, operator-run step
+  # (scripts/release/publish_index.sh); see
+  # agent/docs/deployment/release_pipeline.md.
+  # ---------------------------------------------------------------------------
+  publish-index:
+    # Manual releases only -- never publish automatically on push.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify committed release state is current
+        run: |
+          python -m scripts.release.generate_release --check
+
+      - name: Build wheels + PEP 503 index
+        env:
+          CS2_AGENT_BUILD_SHA: ${{ github.sha }}
+        run: |
+          bash scripts/release/build_wheels.sh
+
+      - name: Upload wheels + index as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-index-${{ github.sha }}
+          path: agent/release-index/
+          if-no-files-found: error

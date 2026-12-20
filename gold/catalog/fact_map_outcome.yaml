@@ -1,0 +1,135 @@
+version: 1
+kind: catalog_target
+target:
+  name: fact_map_outcome
+  relation: warehouse/gold_v2/fact_map_outcome
+  kind: fact
+  build_layer: L4  # refs fact_team_round + dim_team_identity only (bounded L4 fan-in)
+  spec_card: gold/models/marts/gold_v2/specs/fact_map_outcome.md
+  description: >-
+    One row per team per map: volume atoms, half/pistol splits by round-num
+    arithmetic, and opponent-relative outcomes under the flicker NULL policy.
+    Absorbs v_team_map_outcome in full.
+grain:
+  statement: One row per team per map; every in-scope map keeps its rows regardless of identity flicker (C8 keep_all).
+  key_columns: [match_id, map_partition, team_identity_key]
+  partition_key: match_date
+defaults:
+  identity_policy: keep_all  # C8 V3 binding for map-outcome measures: every map kept, flicker flagged, never filtered
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: map, column: map_name, type: categorical, filter_key_allowed: true}
+  - {name: event, column: event_key, type: categorical, filter_key_allowed: true}
+  - {name: team, column: team_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver, note: "nullable and EXPECTED to be null on unresolved maps (keep_all)"}
+  - {name: team_identity_key, column: team_identity_key, type: identity, filter_key_allowed: true, note: "grain key; DD7 formula owned by dim_team_identity"}
+  - {name: team_canonical_name, column: team_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: team_identity_status, column: team_identity_status, type: identity_status, filter_key_allowed: false, note: "DD7 passthrough, never re-derived here"}
+  - {name: team_flicker_flag, column: team_flicker_flag, type: categorical, filter_key_allowed: true, values: [0, 1], note: "1 when team_counts <> 2 (n>2 flicker OR the rare n=1)"}
+  - {name: opponent_team, column: opponent_hltv_id, type: identity, filter_key_allowed: true, note: "NULL on flicker rows"}
+  - {name: team_clan_name, column: team_clan_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: team_name, column: team_name, type: identity_display, filter_key_allowed: false, note: "display fallback COALESCE(team_canonical_name, team_clan_name, synthetic label) — canonical first (DD17)"}
+
+measures:
+  # Volume atoms: populated on EVERY row regardless of flicker (C8 V3).
+  - {name: maps_played, column: map_key, agg: count_distinct, additivity: non_additive_distinct_count, sparse: false, description: "N1 concat key: count(distinct cast(match_id as varchar) || '-' || cast(map_partition as varchar)) — NEVER count(distinct map_partition).", note: "map_key = the N1 string-concat key from policies.yaml maps_played_key_n1"}
+  - {name: rounds_played, column: rounds_played, agg: sum, additivity: additive, sparse: false}
+  - {name: rounds_for, column: rounds_for, agg: sum, additivity: additive, sparse: false, note: "= SUM rounds_won (view naming kept)"}
+  - {name: kills, column: kills, agg: sum, additivity: additive, sparse: false}
+  - {name: deaths, column: deaths, agg: sum, additivity: additive, sparse: false}
+  - {name: trade_kills, column: trade_kills, agg: sum, additivity: distinct_count_at_source, sparse: false, note: "distinct-count class upstream (fact_trade); additive here only as the pre-distincted per-map rollup — never re-SUM across grains expecting distinct semantics"}
+  - {name: damage_dealt, column: damage_dealt, agg: sum, additivity: additive, sparse: false}
+  - {name: team_damage, column: team_damage, agg: sum, additivity: additive, sparse: false}
+  - {name: plants, column: plants, agg: sum, additivity: additive, sparse: false, note: "silver-direct derivation (08-18 resolution); can exceed old-gold on previously-gated rounds — parity triage: definition change"}
+  - {name: defuse_attempts, column: defuse_attempts, agg: sum, additivity: additive, sparse: false}
+  - {name: successful_defuses, column: successful_defuses, agg: sum, additivity: additive, sparse: false}
+  - {name: opening_kills, column: opening_kills, agg: sum, additivity: additive, sparse: true, note: "round-flag sum; the event-side recount (opening_kills_from_events) lives on fact_match_team (DD15) — deliberately NOT on this fact"}
+  - {name: rounds_won_after_opening_kill, column: rounds_won_after_opening_kill, agg: sum, additivity: additive, sparse: true}
+  - {name: eco_rounds, column: eco_rounds, agg: sum, additivity: additive, sparse: false, note: "own_buy_type axis (C3 equipment-state), CASE sums"}
+  - {name: eco_round_wins, column: eco_round_wins, agg: sum, additivity: additive, sparse: false}
+  - {name: force_rounds, column: force_rounds, agg: sum, additivity: additive, sparse: false}
+  - {name: force_round_wins, column: force_round_wins, agg: sum, additivity: additive, sparse: false}
+  - {name: full_rounds, column: full_rounds, agg: sum, additivity: additive, sparse: false}
+  - {name: full_round_wins, column: full_round_wins, agg: sum, additivity: additive, sparse: false}
+  - {name: first_half_rounds_for, column: first_half_rounds_for, agg: sum, additivity: additive, sparse: false, note: "round-num arithmetic halves [1,12]/[13,24], NOT stint boundaries (regulation_half_length_rounds = 12)"}
+  - {name: first_half_rounds_played, column: first_half_rounds_played, agg: sum, additivity: additive, sparse: false}
+  - {name: second_half_rounds_for, column: second_half_rounds_for, agg: sum, additivity: additive, sparse: false}
+  - {name: second_half_rounds_played, column: second_half_rounds_played, agg: sum, additivity: additive, sparse: false}
+  - {name: pistols_played, column: pistols_played, agg: sum, additivity: additive, sparse: false, note: "round_num IN pistol_round_nums (1, 13); DQ: pistols_played <= 2 per map"}
+  - {name: pistols_won, column: pistols_won, agg: sum, additivity: additive, sparse: false}
+  - {name: overtime_maps, column: overtime_played, agg: sum, additivity: additive, sparse: true, note: "0/1: any round_num > 24 (MAX over deduped round rows)"}
+  - {name: maps_decided, column: map_decided, agg: sum, additivity: additive, sparse: false, note: "1 when map_won IS NOT NULL"}
+  # Outcome measures: NULL-gated on team_flicker_flag = 1 (flicker NULL policy).
+  - {name: maps_won, column: map_won, agg: sum, additivity: additive, sparse: false, note: "1/0, NULL on tie AND on flicker; sum skips NULLs"}
+  - {name: first_half_wins, column: won_first_half, agg: sum, additivity: additive, sparse: false, note: "NULL on tie and flicker"}
+  - {name: second_half_wins, column: won_second_half, agg: sum, additivity: additive, sparse: false}
+  - {name: rounds_against, column: rounds_against, agg: sum, additivity: non_additive, sparse: false, note: "opponent rounds_for; NULL on flicker — opponent-relative, never summed across flicker-flagged maps"}
+  - {name: round_diff, column: round_diff, agg: sum, additivity: non_additive, sparse: false, note: "stored difference of two stored atoms (rounds_for - rounds_against), kept per the absorbed view contract; additive-safe on decided maps only"}
+  - {name: overtime_rounds_won, column: overtime_rounds_won, agg: sum, additivity: additive, sparse: true, note: "NULL on flicker"}
+
+metrics:
+  - name: map_win_rate
+    family: ratio
+    expression: sum(maps_won) / nullif(sum(maps_decided), 0)
+    measures: [maps_won, maps_decided]
+    filter_scope: team_basic
+    status: canonical
+    note: "N2 identical population; ties and flicker maps excluded via the NULL gate on map_won."
+  - name: pistol_win_rate
+    family: ratio
+    expression: sum(pistols_won) / nullif(sum(pistols_played), 0)
+    measures: [pistols_won, pistols_played]
+    filter_scope: team_basic
+    status: canonical
+  - name: first_half_win_rate
+    family: ratio
+    expression: sum(first_half_wins) / nullif(sum(first_half_rounds_played) / regulation_half_length_rounds, 0)
+    measures: [first_half_wins, first_half_rounds_played]
+    filter_scope: team_basic
+    status: canonical
+    note: "won_first_half is 1/0/NULL per map; denominator is decided first halves (maps with first_half_rounds_played = 12 and a non-tied half)."
+    derive_at_build: true  # exact decided-half denominator re-derived at first build against the v2 atoms
+  - name: second_half_win_rate
+    family: ratio
+    expression: sum(second_half_wins) / nullif(sum(second_half_rounds_played) / regulation_half_length_rounds, 0)
+    measures: [second_half_wins, second_half_rounds_played]
+    filter_scope: team_basic
+    status: canonical
+    note: "won_second_half is 1/0/NULL per map; denominator mirrors first_half_win_rate (round-num halves [13,24], OT excluded). Prose 'decided second halves' replaced with the SQL form declared by its measures, matching the first-half sibling."
+    derive_at_build: true
+  - name: eco_round_win_rate
+    family: ratio
+    expression: sum(eco_round_wins) / nullif(sum(eco_rounds), 0)
+    measures: [eco_round_wins, eco_rounds]
+    filter_scope: team_basic
+    status: canonical
+    ledger_ref: [C3]
+  - name: force_round_win_rate
+    family: ratio
+    expression: sum(force_round_wins) / nullif(sum(force_rounds), 0)
+    measures: [force_round_wins, force_rounds]
+    filter_scope: team_basic
+    status: canonical
+    ledger_ref: [C3]
+  - name: full_round_win_rate
+    family: ratio
+    expression: sum(full_round_wins) / nullif(sum(full_rounds), 0)
+    measures: [full_round_wins, full_rounds]
+    filter_scope: team_basic
+    status: canonical
+    ledger_ref: [C3]
+  - name: head_to_head_record
+    family: derived
+    expression: maps_won / maps_decided / round_diff split by team vs opponent over ALL TIME
+    measures: [maps_won, maps_decided, round_diff]
+    filter_scope: rivalry  # C10 V5: team_a + team_b only, ALL-TIME (no date) — user-confirmed intended (rivalry view)
+    identity_policy: keep_all
+    status: canonical
+    ledger_ref: [C10]
+    note: "Opponent columns are NULL on flicker maps; those maps simply do not attribute a head-to-head outcome (flicker NULL policy), while volume atoms stay populated."
+
+caveats:
+  - "C8 V3 keep_all is BINDING: no identity filter at any point; coverage is REPORTED (identity_canonical_coverage), the flicker flag carries the per-map consequence."
+  - "Flicker NULL policy (DQ-enforced): team_flicker_flag = 1 => map_won / rounds_against / opponent_team_identity_key IS NULL."
+  - "Halves are round-num arithmetic, NOT stints: the round-28 OT side swap breaks any stint=half assumption."
+  - "identity_canonical_coverage floor re-derived from the first full-history v2 build (keep_all means unmapped identities are EXPECTED — report, not gate)."

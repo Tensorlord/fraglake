@@ -1,0 +1,17 @@
+numpy==2.4.4
+pandas>=2.3,<3
+scipy==1.17.1
+scikit-learn==1.5.2
+pyarrow
+psycopg[binary]
+PyYAML
+duckdb>=1.1,<2.0
+boto3>=1.35,<2.0
+torch
+# numpy, scipy and scikit-learn are the versions of the parity reference and of the run image: the model fits
+# reproduce the reference only with them. Change them here, in the image that runs the jobs and in
+# Full check job 10 (TESTING.md) together, and rerun `parity`.
+# The jobs import the sibling packages prematch_features, team_rating, player_duel_rating (duel runs; it needs
+# torch) and map_round_projection (Gold V2 sources) from ml/ on the path; boto3 serves the artifact store.
+# cs-platform-common (platform_pg, lake_access, artifact_store) is installed editable from the repository, not from
+# here: python -m pip install -e "<repo>/common" (see common/README.md).

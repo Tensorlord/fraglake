@@ -1,0 +1,1780 @@
+{
+  "tracker_calls": [
+    {
+      "method": "__init__",
+      "run_tags_keys": [
+        "evaluation_protocol",
+        "models",
+        "sample_weighting_regime",
+        "scoring_function_name",
+        "targets",
+        "train_view"
+      ]
+    },
+    {
+      "keys": [
+        "backtest_min_test_matches",
+        "backtest_min_train_matches",
+        "backtest_stride_matches",
+        "backtest_test_window_matches",
+        "backtest_train_window_matches",
+        "calibration_bins",
+        "data_quality_config",
+        "min_test_matches",
+        "model_hyperparams_json",
+        "models",
+        "ordered_active_map_lookback_days",
+        "ordered_baseline_laplace_alpha",
+        "ordered_require_beat_baseline",
+        "random_state",
+        "reports_dir",
+        "require_beat_popularity_baseline",
+        "sample_weighting_regime",
+        "scoring_function_name",
+        "scoring_sql_path",
+        "slice_min_samples",
+        "targets",
+        "test_fraction",
+        "train_view",
+        "training_frame_parquet"
+      ],
+      "method": "log_params"
+    },
+    {
+      "keys": [
+        "active_map_pool",
+        "feature_contract_hash",
+        "feature_profile_base",
+        "feature_profile_hash",
+        "sample_weighting_regime",
+        "trained_at_utc"
+      ],
+      "method": "set_tags"
+    },
+    {
+      "keys": [
+        "feature_contract_hash",
+        "feature_profile_base",
+        "feature_profile_exclude_features",
+        "feature_profile_feature_count",
+        "feature_profile_hash",
+        "feature_profile_include_features",
+        "feature_profile_requested",
+        "sample_weighting_regime",
+        "temporal_policy_approved_feature_count",
+        "temporal_policy_version"
+      ],
+      "method": "log_params"
+    },
+    {
+      "keys": [
+        "average_precision",
+        "binary_logloss",
+        "positive_rate",
+        "roc_auc",
+        "row_brier",
+        "row_count"
+      ],
+      "method": "log_metrics",
+      "prefix": "occurrence.logit.full_train"
+    },
+    {
+      "keys": [
+        "aggregate_test",
+        "fold_count",
+        "fold_metrics",
+        "primary_metric",
+        "primary_metric_mean",
+        "primary_metric_std"
+      ],
+      "method": "log_metrics",
+      "prefix": "occurrence.logit.backtest"
+    },
+    {
+      "artifact_path": "candidate_models/occurrence",
+      "filename": "map_model_occurrence_logit.joblib",
+      "method": "log_artifact"
+    },
+    {
+      "artifact_path": "candidate_models/occurrence",
+      "filename": "map_model_occurrence_logit.metadata.json",
+      "method": "log_artifact"
+    },
+    {
+      "artifact_path": "best_models/occurrence",
+      "filename": "map_model_occurrence_best.joblib",
+      "method": "log_artifact"
+    },
+    {
+      "artifact_path": "best_models/occurrence",
+      "filename": "map_model_occurrence_best.metadata.json",
+      "method": "log_artifact"
+    },
+    {
+      "artifact_path": "reports",
+      "filename": "training_report.json",
+      "method": "log_artifact"
+    },
+    {
+      "artifact_path": "reports",
+      "filename": "backtest_summary.json",
+      "method": "log_artifact"
+    },
+    {
+      "artifact_path": "reports",
+      "filename": "reliability_plot.json",
+      "method": "log_artifact"
+    },
+    {
+      "artifact_path": "reports",
+      "filename": "reliability_plot.svg",
+      "method": "log_artifact"
+    },
+    {
+      "artifact_path": "sql",
+      "filename": "05_map_prediction_scoring_function_alias.sql",
+      "method": "log_artifact"
+    },
+    {
+      "artifact_path": "config",
+      "filename": "data_quality_thresholds.yaml",
+      "method": "log_artifact"
+    },
+    {
+      "artifact_path": "config",
+      "filename": "mlflow.yaml",
+      "method": "log_artifact"
+    },
+    {
+      "method": "close",
+      "status": "FINISHED"
+    }
+  ],
+  "training_report_shape": {
+    "active_map_pool": {
+      "active_maps": [
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str"
+      ],
+      "source": "str"
+    },
+    "data_quality": {
+      "config_path": "str",
+      "global_metrics": {
+        "freshness": {
+          "latest_match_datetime_utc": "str",
+          "max_data_staleness_hours": "float",
+          "observed_data_staleness_hours": "float"
+        },
+        "null_rates": {
+          "checked_columns": {
+            "best_of": {
+              "max_null_rate": "float",
+              "null_rate": "float",
+              "present": "bool"
+            },
+            "candidate_map": {
+              "max_null_rate": "float",
+              "null_rate": "float",
+              "present": "bool"
+            },
+            "match_datetime": {
+              "max_null_rate": "float",
+              "null_rate": "float",
+              "present": "bool"
+            },
+            "match_format": {
+              "max_null_rate": "float",
+              "null_rate": "float",
+              "present": "bool"
+            },
+            "match_key": {
+              "max_null_rate": "float",
+              "null_rate": "float",
+              "present": "bool"
+            },
+            "team_x_hltv_id": {
+              "max_null_rate": "float",
+              "null_rate": "float",
+              "present": "bool"
+            },
+            "team_y_hltv_id": {
+              "max_null_rate": "float",
+              "null_rate": "float",
+              "present": "bool"
+            }
+          }
+        },
+        "veto_action_vocabulary": {
+          "allowed_action_types": [
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str"
+          ],
+          "max_unknown_action_type_rate": "float",
+          "observed_action_types": [
+            "str",
+            "str",
+            "str"
+          ],
+          "required_action_types": [
+            "str",
+            "str",
+            "str"
+          ],
+          "total_rows": "int",
+          "unknown_action_type_rate": "float",
+          "unknown_action_type_rows": "int"
+        },
+        "veto_format_eligibility": {
+          "best_of": {
+            "1": {
+              "expected_action_template": "str",
+              "expected_veto_steps": "int",
+              "joined_match_count": "int",
+              "malformed_match_count": "int",
+              "malformed_reason_counts": {},
+              "observed_templates": [],
+              "trainable_match_count": "int"
+            },
+            "3": {
+              "expected_action_template": "str",
+              "expected_veto_steps": "int",
+              "joined_match_count": "int",
+              "malformed_match_count": "int",
+              "malformed_reason_counts": {},
+              "observed_templates": [],
+              "trainable_match_count": "int"
+            },
+            "5": {
+              "expected_action_template": "str",
+              "expected_veto_steps": "int",
+              "joined_match_count": "int",
+              "malformed_match_count": "int",
+              "malformed_reason_counts": {},
+              "observed_templates": [],
+              "trainable_match_count": "int"
+            }
+          },
+          "excluded_reason_counts": {},
+          "expected_action_templates": {
+            "1": "str",
+            "3": "str",
+            "5": "str"
+          },
+          "expected_veto_steps": "int",
+          "malformed_match_count": "int",
+          "supported_best_of_values": [
+            "int",
+            "int",
+            "int"
+          ],
+          "supported_joined_match_count": "int",
+          "total_joined_match_count": "int",
+          "trainable_match_count": "int"
+        }
+      },
+      "target_metrics": {
+        "occurrence": {
+          "category_drift": {
+            "columns": {},
+            "max_new_category_rate": "float",
+            "max_total_variation_distance": "float",
+            "min_rows_per_split": "int",
+            "skip_reason": "str",
+            "skipped": "bool",
+            "test_rows": "int",
+            "train_rows": "int"
+          }
+        }
+      }
+    },
+    "evaluation": {
+      "backtest_artifacts": {
+        "backtest_summary_json": "str",
+        "reliability_plot_json": "str",
+        "reliability_plot_svg": "str"
+      },
+      "backtest_config": {
+        "calibration_bins": "int",
+        "min_test_matches": "int",
+        "min_train_matches": "int",
+        "ordered_active_map_lookback_days": "int",
+        "ordered_baseline_laplace_alpha": "float",
+        "ordered_require_beat_baseline": "bool",
+        "reports_dir": "str",
+        "require_beat_popularity_baseline": "bool",
+        "sample_weighting_regime": "str",
+        "slice_min_samples": "int",
+        "stride_matches": "int",
+        "temporal_min_samples_per_month": "int",
+        "test_window_matches": "int",
+        "train_window_matches": "int"
+      },
+      "protocol": "str",
+      "reports_dir": "str"
+    },
+    "feature_contract": {
+      "excluded_non_feature_columns": [
+        "str",
+        "str",
+        "str"
+      ],
+      "feature_columns": [
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str"
+      ],
+      "feature_contract_hash": "str",
+      "function_name": "str",
+      "scoring_schema": [
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        },
+        {
+          "name": "str",
+          "sql_type": "str"
+        }
+      ],
+      "scoring_sql_path": "str",
+      "source": "str"
+    },
+    "feature_profile": {
+      "base_profile": "str",
+      "exclude_features": [],
+      "feature_profile_hash": "str",
+      "include_features": [],
+      "requested_profile": "null",
+      "resolved_feature_columns": [
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str",
+        "str"
+      ]
+    },
+    "mlflow": {
+      "config_path": "str",
+      "enabled": "bool",
+      "experiment_name": "null",
+      "registered_models": {},
+      "registry_uri": "null",
+      "run_id": "str",
+      "run_name": "str",
+      "tracking_uri": "null"
+    },
+    "package_versions": {
+      "mlflow": "str",
+      "numpy": "str",
+      "pandas": "str",
+      "python": "str",
+      "scikit-learn": "str"
+    },
+    "reproducibility": {
+      "active_map_pool": {
+        "active_maps": [
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str"
+        ],
+        "source": "str"
+      },
+      "feature_schema": {
+        "feature_columns": [
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str",
+          "str"
+        ],
+        "feature_contract_hash": "str",
+        "feature_profile_hash": "str",
+        "function_name": "str",
+        "scoring_schema": [
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          },
+          {
+            "name": "str",
+            "sql_type": "str"
+          }
+        ],
+        "scoring_sql_path": "str",
+        "source": "str"
+      },
+      "metadata_version": "int",
+      "mlflow": {
+        "enabled": "bool",
+        "experiment_name": "null",
+        "registered_models": {},
+        "registry_uri": "null",
+        "run_id": "str",
+        "run_name": "str",
+        "tracking_uri": "null"
+      },
+      "package_versions": {
+        "mlflow": "str",
+        "numpy": "str",
+        "pandas": "str",
+        "python": "str",
+        "scikit-learn": "str"
+      },
+      "training_data": {
+        "match_count": "int",
+        "row_count": "int",
+        "time_column": "str",
+        "train_view": "str",
+        "window_end_utc": "str",
+        "window_start_utc": "str"
+      }
+    },
+    "sample_weighting": {
+      "regime": "str"
+    },
+    "targets": {
+      "occurrence": {
+        "baseline_comparison": "null",
+        "baseline_comparisons": {},
+        "best_model": "str",
+        "best_model_test_primary_metric": "float",
+        "calibration": {
+          "bin_count": "int",
+          "binary_logloss": "float",
+          "bins": [
+            {
+              "abs_gap": "float",
+              "bin_index": "int",
+              "count": "int",
+              "lower": "float",
+              "mean_pred": "float",
+              "observed_rate": "float",
+              "upper": "float"
+            },
+            {
+              "abs_gap": "float",
+              "bin_index": "int",
+              "count": "int",
+              "lower": "float",
+              "mean_pred": "float",
+              "observed_rate": "float",
+              "upper": "float"
+            },
+            {
+              "abs_gap": "float",
+              "bin_index": "int",
+              "count": "int",
+              "lower": "float",
+              "mean_pred": "float",
+              "observed_rate": "float",
+              "upper": "float"
+            },
+            {
+              "abs_gap": "float",
+              "bin_index": "int",
+              "count": "int",
+              "lower": "float",
+              "mean_pred": "float",
+              "observed_rate": "float",
+              "upper": "float"
+            },
+            {
+              "abs_gap": "float",
+              "bin_index": "int",
+              "count": "int",
+              "lower": "float",
+              "mean_pred": "float",
+              "observed_rate": "float",
+              "upper": "float"
+            }
+          ],
+          "expected_calibration_error": "float",
+          "max_calibration_error": "float",
+          "row_brier": "float",
+          "row_count": "int"
+        },
+        "experiment_contract": {},
+        "feature_info": {
+          "logit": {
+            "base_model": "str",
+            "categorical_columns": [
+              "str",
+              "str",
+              "str"
+            ],
+            "feature_columns": [
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str"
+            ],
+            "feature_variant": "str",
+            "numeric_columns": [
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str",
+              "str"
+            ],
+            "preprocessing_contract": {
+              "categorical_columns": [
+                "str",
+                "str",
+                "str"
+              ],
+              "compatibility": {
+                "requires_exact_contract_hash_match": "bool"
+              },
+              "contract_kind": "str",
+              "contract_version": "str",
+              "encoding": {
+                "categorical_encoder": "str",
+                "handle_unknown": "str"
+              },
+              "feature_columns": [
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str"
+              ],
+              "forced_categorical_columns": [
+                "str",
+                "str",
+                "str"
+              ],
+              "imputation": {
+                "categorical_strategy": "str",
+                "numeric_add_indicator": "bool",
+                "numeric_strategy": "str"
+              },
+              "numeric_columns": [
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str",
+                "str"
+              ],
+              "scaling": {
+                "numeric_scaler": "str",
+                "with_mean": "bool"
+              }
+            },
+            "preprocessing_contract_hash": "str",
+            "preprocessing_contract_version": "str",
+            "requested_model_hyperparameters": {},
+            "resolved_model_hyperparameters": {
+              "C": "float",
+              "class_weight": "str",
+              "max_iter": "int",
+              "random_state": "int",
+              "solver": "str",
+              "tol": "float"
+            }
+          }
+        },
+        "feature_profile": {
+          "base_profile": "str",
+          "exclude_features": [],
+          "feature_profile_hash": "str",
+          "include_features": [],
+          "requested_profile": "null",
+          "resolved_feature_columns": [
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str",
+            "str"
+          ]
+        },
+        "mlflow_registration": "null",
+        "models": [
+          {
+            "backtest": {
+              "aggregate_test": {
+                "average_precision": "float",
+                "binary_logloss": "float",
+                "positive_rate": "float",
+                "roc_auc": "float",
+                "row_brier": "float",
+                "row_count": "float"
+              },
+              "fold_count": "int",
+              "fold_metrics": [
+                {
+                  "fold_index": "int",
+                  "test": {
+                    "average_precision": "float",
+                    "binary_logloss": "float",
+                    "positive_rate": "float",
+                    "roc_auc": "float",
+                    "row_brier": "float",
+                    "row_count": "float"
+                  },
+                  "test_end_time": "str",
+                  "test_match_count": "int",
+                  "test_start_time": "str",
+                  "train": "null",
+                  "train_end_time": "str",
+                  "train_match_count": "int",
+                  "train_start_time": "str"
+                },
+                {
+                  "fold_index": "int",
+                  "test": {
+                    "average_precision": "float",
+                    "binary_logloss": "float",
+                    "positive_rate": "float",
+                    "roc_auc": "float",
+                    "row_brier": "float",
+                    "row_count": "float"
+                  },
+                  "test_end_time": "str",
+                  "test_match_count": "int",
+                  "test_start_time": "str",
+                  "train": "null",
+                  "train_end_time": "str",
+                  "train_match_count": "int",
+                  "train_start_time": "str"
+                },
+                {
+                  "fold_index": "int",
+                  "test": {
+                    "average_precision": "float",
+                    "binary_logloss": "float",
+                    "positive_rate": "float",
+                    "roc_auc": "float",
+                    "row_brier": "float",
+                    "row_count": "float"
+                  },
+                  "test_end_time": "str",
+                  "test_match_count": "int",
+                  "test_start_time": "str",
+                  "train": "null",
+                  "train_end_time": "str",
+                  "train_match_count": "int",
+                  "train_start_time": "str"
+                }
+              ],
+              "primary_metric": "str",
+              "primary_metric_mean": "float",
+              "primary_metric_std": "float"
+            },
+            "base_model": "str",
+            "feature_variant": "str",
+            "mode": "str",
+            "model": "str",
+            "target": "str",
+            "test": {
+              "average_precision": "float",
+              "binary_logloss": "float",
+              "positive_rate": "float",
+              "roc_auc": "float",
+              "row_brier": "float",
+              "row_count": "float"
+            },
+            "train": {
+              "average_precision": "float",
+              "binary_logloss": "float",
+              "positive_rate": "float",
+              "roc_auc": "float",
+              "row_brier": "float",
+              "row_count": "float"
+            }
+          }
+        ],
+        "rolling_backtest_fold_count": "int",
+        "rolling_backtest_windows": [
+          {
+            "fold_index": "int",
+            "test_end_time": "str",
+            "test_match_count": "int",
+            "test_start_time": "str",
+            "train_end_time": "str",
+            "train_match_count": "int",
+            "train_start_time": "str"
+          },
+          {
+            "fold_index": "int",
+            "test_end_time": "str",
+            "test_match_count": "int",
+            "test_start_time": "str",
+            "train_end_time": "str",
+            "train_match_count": "int",
+            "train_start_time": "str"
+          },
+          {
+            "fold_index": "int",
+            "test_end_time": "str",
+            "test_match_count": "int",
+            "test_start_time": "str",
+            "train_end_time": "str",
+            "train_match_count": "int",
+            "train_start_time": "str"
+          }
+        ],
+        "row_count": "int",
+        "slice_metrics": {
+          "best_of": {
+            "metrics": {
+              "Bo1": {
+                "average_precision": "float",
+                "binary_logloss": "float",
+                "positive_count": "int",
+                "positive_rate": "float",
+                "roc_auc": "float",
+                "row_brier": "float",
+                "row_count": "int"
+              },
+              "Bo3": {
+                "average_precision": "float",
+                "binary_logloss": "float",
+                "positive_count": "int",
+                "positive_rate": "float",
+                "roc_auc": "float",
+                "row_brier": "float",
+                "row_count": "int"
+              },
+              "Bo5": {
+                "average_precision": "float",
+                "binary_logloss": "float",
+                "positive_count": "int",
+                "positive_rate": "float",
+                "roc_auc": "float",
+                "row_brier": "float",
+                "row_count": "int"
+              }
+            },
+            "min_samples_per_slice": "int",
+            "slice_count": "int"
+          },
+          "candidate_map": {
+            "metrics": {
+              "Inferno": {
+                "average_precision": "float",
+                "binary_logloss": "float",
+                "positive_count": "int",
+                "positive_rate": "float",
+                "roc_auc": "float",
+                "row_brier": "float",
+                "row_count": "int"
+              },
+              "Mirage": {
+                "average_precision": "float",
+                "binary_logloss": "float",
+                "positive_count": "int",
+                "positive_rate": "float",
+                "roc_auc": "float",
+                "row_brier": "float",
+                "row_count": "int"
+              },
+              "Nuke": {
+                "average_precision": "float",
+                "binary_logloss": "float",
+                "positive_count": "int",
+                "positive_rate": "float",
+                "roc_auc": "float",
+                "row_brier": "float",
+                "row_count": "int"
+              }
+            },
+            "min_samples_per_slice": "int",
+            "slice_count": "int"
+          },
+          "match_format": {
+            "metrics": {
+              "LAN": {
+                "average_precision": "float",
+                "binary_logloss": "float",
+                "positive_count": "int",
+                "positive_rate": "float",
+                "roc_auc": "float",
+                "row_brier": "float",
+                "row_count": "int"
+              },
+              "Online": {
+                "average_precision": "float",
+                "binary_logloss": "float",
+                "positive_count": "int",
+                "positive_rate": "float",
+                "roc_auc": "float",
+                "row_brier": "float",
+                "row_count": "int"
+              }
+            },
+            "min_samples_per_slice": "int",
+            "slice_count": "int"
+          },
+          "team_tier": {
+            "metrics": {
+              "tier_a_11_20": {
+                "average_precision": "float",
+                "binary_logloss": "float",
+                "positive_count": "int",
+                "positive_rate": "float",
+                "roc_auc": "float",
+                "row_brier": "float",
+                "row_count": "int"
+              },
+              "tier_b_21_35": {
+                "average_precision": "float",
+                "binary_logloss": "float",
+                "positive_count": "int",
+                "positive_rate": "float",
+                "roc_auc": "float",
+                "row_brier": "float",
+                "row_count": "int"
+              },
+              "tier_s_top10": {
+                "average_precision": "float",
+                "binary_logloss": "float",
+                "positive_count": "int",
+                "positive_rate": "float",
+                "roc_auc": "float",
+                "row_brier": "float",
+                "row_count": "int"
+              }
+            },
+            "min_samples_per_slice": "int",
+            "slice_count": "int"
+          }
+        },
+        "target_spec": {
+          "label_col": "str",
+          "mode": "str",
+          "primary_metric": "str"
+        },
+        "temporal_feature_policy": {
+          "allowed_transform_rules": [
+            {
+              "description": "str",
+              "pattern": "str"
+            },
+            {
+              "description": "str",
+              "pattern": "str"
+            },
+            {
+              "description": "str",
+              "pattern": "str"
+            }
+          ],
+          "approved_feature_columns": [
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            },
+            {
+              "column": "str",
+              "rule": "str"
+            }
+          ],
+          "disallow_raw_datetime_in_model_matrix": "bool",
+          "version": "str",
+          "violations": []
+        },
+        "temporal_stability": {
+          "eligible_month_count": "int",
+          "min_samples_per_month": "int",
+          "month_over_month_map_share_shift": "<BLINDED:month_over_month_map_share_shift>",
+          "months": "<BLINDED:months>",
+          "observed_month_count": "int",
+          "skipped_months": "<BLINDED:skipped_months>",
+          "stability_summary": "<BLINDED:stability_summary>",
+          "time_column": "str"
+        },
+        "test_match_count": "int",
+        "test_row_count": "int",
+        "train_match_count": "int",
+        "train_row_count": "int"
+      }
+    },
+    "temporal_feature_policy": {
+      "allowed_transform_rules": [
+        {
+          "description": "str",
+          "pattern": "str"
+        },
+        {
+          "description": "str",
+          "pattern": "str"
+        },
+        {
+          "description": "str",
+          "pattern": "str"
+        }
+      ],
+      "approved_feature_columns": [
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        },
+        {
+          "column": "str",
+          "rule": "str"
+        }
+      ],
+      "disallow_raw_datetime_in_model_matrix": "bool",
+      "version": "str",
+      "violations": []
+    },
+    "total_row_count": "int",
+    "train_view": "str",
+    "trained_at_utc": "str"
+  }
+}

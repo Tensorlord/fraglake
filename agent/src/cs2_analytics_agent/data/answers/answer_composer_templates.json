@@ -1,0 +1,6 @@
+{
+  "clarification_line": "Clarification needed: {question} Reason: {reason}.{options}",
+  "clarification_options_suffix": " Options: {options_joined}.",
+  "refusal_line": "I cannot answer that request safely: {reason}",
+  "error_line": "I could not complete the governed metric request: {message}"
+}

@@ -1,0 +1,599 @@
+{
+  "executed_at": "2026-07-24T15:32:11.737697+00:00",
+  "order": [
+    "dq_rejected_maps",
+    "event_state_availability",
+    "match_metadata",
+    "round_events",
+    "bomb_defuses",
+    "freeze_events",
+    "bomb_plant_events",
+    "bomb_pickup_drop_events",
+    "event_index",
+    "flash_events",
+    "kill_events",
+    "team_event_states",
+    "damage_events",
+    "grenade_events",
+    "economy_events",
+    "weapon_fire_events",
+    "team_states",
+    "player_event_states",
+    "player_states"
+  ],
+  "skipped": [
+    "dq_rejected_maps",
+    "event_state_availability",
+    "match_metadata",
+    "round_events",
+    "bomb_defuses",
+    "freeze_events",
+    "bomb_plant_events",
+    "bomb_pickup_drop_events",
+    "event_index",
+    "flash_events",
+    "kill_events",
+    "team_event_states",
+    "damage_events",
+    "grenade_events",
+    "economy_events",
+    "weapon_fire_events",
+    "team_states"
+  ],
+  "window_tables": [
+    "player_event_states",
+    "player_states"
+  ],
+  "window_chunk_days": 7,
+  "target_file_size": 134217728,
+  "row_group_size": 1000000,
+  "minio_used_start_bytes": 248894504960,
+  "minio_peak_used_bytes": 272749699072,
+  "minio_peak_transient_delta_bytes": 23855194112,
+  "process_peak_rss_bytes": 8317444096,
+  "process_min_available_bytes": 323633152,
+  "tables": {
+    "dq_rejected_maps": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 5
+    },
+    "event_state_availability": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 249
+    },
+    "match_metadata": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 124
+    },
+    "round_events": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 55
+    },
+    "bomb_defuses": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 243
+    },
+    "freeze_events": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 55
+    },
+    "bomb_plant_events": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 243
+    },
+    "bomb_pickup_drop_events": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 243
+    },
+    "event_index": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 144
+    },
+    "flash_events": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 64
+    },
+    "kill_events": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 335
+    },
+    "team_event_states": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 146
+    },
+    "damage_events": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 334
+    },
+    "grenade_events": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 64
+    },
+    "economy_events": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 383
+    },
+    "weapon_fire_events": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 371
+    },
+    "team_states": {
+      "skipped": true,
+      "reason": "already ZSTD",
+      "codecs": [
+        "ZSTD"
+      ],
+      "version": 243
+    },
+    "player_event_states": {
+      "mode": "windowed",
+      "chunk_days": 7,
+      "n_chunks": 15,
+      "version_before": 456,
+      "version_after": 471,
+      "rows_before": 71830872,
+      "rows_after": 71830872,
+      "active_files_before": 285,
+      "active_files_after": 105,
+      "seconds": 182.3,
+      "row_parity": "OK",
+      "peak_rss_bytes": 6756851712,
+      "min_available_bytes": 698949632,
+      "chunks": [
+        {
+          "chunk": 0,
+          "first": "2026-02-26",
+          "last": "2026-03-22",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 23.84,
+          "peak_rss_bytes": 2525040640,
+          "min_available_bytes": 7124262912
+        },
+        {
+          "chunk": 1,
+          "first": "2026-03-23",
+          "last": "2026-03-29",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 16.67,
+          "peak_rss_bytes": 3539337216,
+          "min_available_bytes": 5887479808
+        },
+        {
+          "chunk": 2,
+          "first": "2026-03-30",
+          "last": "2026-04-05",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 19.07,
+          "peak_rss_bytes": 4294557696,
+          "min_available_bytes": 4282880000
+        },
+        {
+          "chunk": 3,
+          "first": "2026-04-06",
+          "last": "2026-04-12",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 7.95,
+          "peak_rss_bytes": 4117356544,
+          "min_available_bytes": 4232286208
+        },
+        {
+          "chunk": 4,
+          "first": "2026-04-13",
+          "last": "2026-04-19",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 5.69,
+          "peak_rss_bytes": 3908399104,
+          "min_available_bytes": 4020445184
+        },
+        {
+          "chunk": 5,
+          "first": "2026-04-20",
+          "last": "2026-04-26",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 9.86,
+          "peak_rss_bytes": 4500602880,
+          "min_available_bytes": 3300970496
+        },
+        {
+          "chunk": 6,
+          "first": "2026-04-27",
+          "last": "2026-05-03",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 10.31,
+          "peak_rss_bytes": 5084868608,
+          "min_available_bytes": 3157901312
+        },
+        {
+          "chunk": 7,
+          "first": "2026-05-04",
+          "last": "2026-05-10",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 6.54,
+          "peak_rss_bytes": 5021274112,
+          "min_available_bytes": 3382136832
+        },
+        {
+          "chunk": 8,
+          "first": "2026-05-11",
+          "last": "2026-05-17",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 9.41,
+          "peak_rss_bytes": 5673836544,
+          "min_available_bytes": 2689138688
+        },
+        {
+          "chunk": 9,
+          "first": "2026-05-18",
+          "last": "2026-05-24",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 17.67,
+          "peak_rss_bytes": 5743595520,
+          "min_available_bytes": 2431995904
+        },
+        {
+          "chunk": 10,
+          "first": "2026-05-25",
+          "last": "2026-05-31",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 16.61,
+          "peak_rss_bytes": 6250438656,
+          "min_available_bytes": 1366011904
+        },
+        {
+          "chunk": 11,
+          "first": "2026-06-01",
+          "last": "2026-06-07",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 10.37,
+          "peak_rss_bytes": 6426951680,
+          "min_available_bytes": 1280200704
+        },
+        {
+          "chunk": 12,
+          "first": "2026-06-08",
+          "last": "2026-06-14",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 13.53,
+          "peak_rss_bytes": 6756851712,
+          "min_available_bytes": 873795584
+        },
+        {
+          "chunk": 13,
+          "first": "2026-06-15",
+          "last": "2026-06-21",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 7.48,
+          "peak_rss_bytes": 6485295104,
+          "min_available_bytes": 957259776
+        },
+        {
+          "chunk": 14,
+          "first": "2026-06-22",
+          "last": "2026-06-30",
+          "n_dates": 7,
+          "total_rows_after": 71830872,
+          "seconds": 5.38,
+          "peak_rss_bytes": 6692864000,
+          "min_available_bytes": 698949632
+        }
+      ],
+      "minio_used_bytes_after": 252518166528
+    },
+    "player_states": {
+      "mode": "windowed",
+      "chunk_days": 7,
+      "n_chunks": 22,
+      "version_before": 11614,
+      "version_after": 11636,
+      "rows_before": 560120078,
+      "rows_after": 560120078,
+      "active_files_before": 5244,
+      "active_files_after": 241,
+      "seconds": 737.13,
+      "row_parity": "OK",
+      "peak_rss_bytes": 8317444096,
+      "min_available_bytes": 323633152,
+      "chunks": [
+        {
+          "chunk": 0,
+          "first": "2026-01-24",
+          "last": "2026-01-30",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 63.14,
+          "peak_rss_bytes": 7062847488,
+          "min_available_bytes": 348622848
+        },
+        {
+          "chunk": 1,
+          "first": "2026-01-31",
+          "last": "2026-02-06",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 42.68,
+          "peak_rss_bytes": 7250915328,
+          "min_available_bytes": 1757167616
+        },
+        {
+          "chunk": 2,
+          "first": "2026-02-07",
+          "last": "2026-02-13",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 37.65,
+          "peak_rss_bytes": 7353753600,
+          "min_available_bytes": 1405210624
+        },
+        {
+          "chunk": 3,
+          "first": "2026-02-14",
+          "last": "2026-02-20",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 52.82,
+          "peak_rss_bytes": 7754682368,
+          "min_available_bytes": 916377600
+        },
+        {
+          "chunk": 4,
+          "first": "2026-02-21",
+          "last": "2026-03-01",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 62.29,
+          "peak_rss_bytes": 8034684928,
+          "min_available_bytes": 792170496
+        },
+        {
+          "chunk": 5,
+          "first": "2026-03-02",
+          "last": "2026-03-08",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 47.5,
+          "peak_rss_bytes": 7943249920,
+          "min_available_bytes": 759963648
+        },
+        {
+          "chunk": 6,
+          "first": "2026-03-09",
+          "last": "2026-03-15",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 45.94,
+          "peak_rss_bytes": 7938949120,
+          "min_available_bytes": 777539584
+        },
+        {
+          "chunk": 7,
+          "first": "2026-03-16",
+          "last": "2026-03-22",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 27.18,
+          "peak_rss_bytes": 7525576704,
+          "min_available_bytes": 1262350336
+        },
+        {
+          "chunk": 8,
+          "first": "2026-03-23",
+          "last": "2026-03-29",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 17.11,
+          "peak_rss_bytes": 7200444416,
+          "min_available_bytes": 1633431552
+        },
+        {
+          "chunk": 9,
+          "first": "2026-03-30",
+          "last": "2026-04-05",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 57.6,
+          "peak_rss_bytes": 8317444096,
+          "min_available_bytes": 471748608
+        },
+        {
+          "chunk": 10,
+          "first": "2026-04-06",
+          "last": "2026-04-12",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 30.88,
+          "peak_rss_bytes": 7537319936,
+          "min_available_bytes": 990318592
+        },
+        {
+          "chunk": 11,
+          "first": "2026-04-13",
+          "last": "2026-04-19",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 17.31,
+          "peak_rss_bytes": 7799525376,
+          "min_available_bytes": 920104960
+        },
+        {
+          "chunk": 12,
+          "first": "2026-04-20",
+          "last": "2026-04-26",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 34.82,
+          "peak_rss_bytes": 8301973504,
+          "min_available_bytes": 323633152
+        },
+        {
+          "chunk": 13,
+          "first": "2026-04-27",
+          "last": "2026-05-03",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 35.32,
+          "peak_rss_bytes": 6300700672,
+          "min_available_bytes": 3108126720
+        },
+        {
+          "chunk": 14,
+          "first": "2026-05-04",
+          "last": "2026-05-10",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 21.68,
+          "peak_rss_bytes": 5725175808,
+          "min_available_bytes": 3689484288
+        },
+        {
+          "chunk": 15,
+          "first": "2026-05-11",
+          "last": "2026-05-17",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 32.09,
+          "peak_rss_bytes": 5752532992,
+          "min_available_bytes": 3529629696
+        },
+        {
+          "chunk": 16,
+          "first": "2026-05-18",
+          "last": "2026-05-24",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 37.16,
+          "peak_rss_bytes": 5734035456,
+          "min_available_bytes": 3409063936
+        },
+        {
+          "chunk": 17,
+          "first": "2026-05-25",
+          "last": "2026-05-31",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 42.52,
+          "peak_rss_bytes": 5859483648,
+          "min_available_bytes": 3184836608
+        },
+        {
+          "chunk": 18,
+          "first": "2026-06-01",
+          "last": "2026-06-07",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 9.4,
+          "peak_rss_bytes": 5295656960,
+          "min_available_bytes": 3598729216
+        },
+        {
+          "chunk": 19,
+          "first": "2026-06-08",
+          "last": "2026-06-14",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 8.79,
+          "peak_rss_bytes": 5221576704,
+          "min_available_bytes": 3657535488
+        },
+        {
+          "chunk": 20,
+          "first": "2026-06-15",
+          "last": "2026-06-21",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 5.6,
+          "peak_rss_bytes": 4949745664,
+          "min_available_bytes": 4063301632
+        },
+        {
+          "chunk": 21,
+          "first": "2026-06-22",
+          "last": "2026-06-30",
+          "n_dates": 7,
+          "total_rows_after": 560120078,
+          "seconds": 4.61,
+          "peak_rss_bytes": 4966748160,
+          "min_available_bytes": 4066942976
+        }
+      ],
+      "minio_used_bytes_after": 272749699072
+    }
+  }
+}

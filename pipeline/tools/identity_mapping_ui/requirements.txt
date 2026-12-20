@@ -1,0 +1,6 @@
+streamlit>=1.35
+psycopg2-binary>=2.9.9
+pandas>=2.1.0
+# Lake read of the deferred matches; cs_platform_common comes from the checkout (README).
+deltalake>=1.5.1,<2.0
+pyarrow>=16

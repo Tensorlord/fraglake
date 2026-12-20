@@ -1,0 +1,324 @@
+{
+  "generated_at_utc": "2026-11-20T17:54:50.633374+00:00",
+  "generator": "gold/scripts/build_parity_snapshot_manifest.py",
+  "layers": {
+    "gold": {
+      "frozen": true,
+      "prefix": "warehouse/gold",
+      "tables": {
+        "agent_team_rank_asof": {
+          "delta_version": 44,
+          "max_match_date": null,
+          "row_count": 6949
+        },
+        "dim_players": {
+          "delta_version": 133,
+          "max_match_date": null,
+          "row_count": 3266
+        },
+        "dim_team": {
+          "delta_version": 145,
+          "max_match_date": null,
+          "row_count": 749
+        },
+        "gold_clutch_events": {
+          "delta_version": 32,
+          "max_match_date": "2026-05-27",
+          "row_count": 223276
+        },
+        "gold_clutch_events_base_rounds": {
+          "delta_version": 22,
+          "max_match_date": "2026-06-26",
+          "row_count": 3365
+        },
+        "gold_clutch_events_roster": {
+          "delta_version": 21,
+          "max_match_date": null,
+          "row_count": 33652
+        },
+        "gold_damage_sources": {
+          "delta_version": 98,
+          "max_match_date": "2026-06-29",
+          "row_count": 2186265
+        },
+        "gold_economy_round": {
+          "delta_version": 32,
+          "max_match_date": "2026-05-27",
+          "row_count": 424898
+        },
+        "gold_economy_round_base_rounds": {
+          "delta_version": 22,
+          "max_match_date": "2026-06-26",
+          "row_count": 3365
+        },
+        "gold_economy_round_run_scope": {
+          "delta_version": 22,
+          "max_match_date": "2026-06-26",
+          "row_count": 3365
+        },
+        "gold_economy_round_team_event_states_scoped": {
+          "delta_version": 20,
+          "max_match_date": "2026-06-26",
+          "row_count": 303338
+        },
+        "gold_economy_round_team_round_keys": {
+          "delta_version": 20,
+          "max_match_date": "2026-06-26",
+          "row_count": 6730
+        },
+        "gold_economy_round_team_states_scoped": {
+          "delta_version": 20,
+          "max_match_date": "2026-06-26",
+          "row_count": 433287
+        },
+        "gold_economy_round_unavailable_team_rounds": {
+          "delta_version": 20,
+          "max_match_date": null,
+          "row_count": 0
+        },
+        "gold_match_player_summary": {
+          "delta_version": 32,
+          "max_match_date": "2026-05-27",
+          "row_count": 99370
+        },
+        "gold_match_team_summary": {
+          "delta_version": 91,
+          "max_match_date": "2026-06-29",
+          "row_count": 52592
+        },
+        "gold_objective_events": {
+          "delta_version": 50,
+          "max_match_date": "2026-05-27",
+          "row_count": 212553
+        },
+        "gold_opening_duels": {
+          "delta_version": 50,
+          "max_match_date": "2026-05-27",
+          "row_count": 212165
+        },
+        "gold_player_position_coverage": {
+          "delta_version": 19,
+          "max_match_date": null,
+          "row_count": 113863
+        },
+        "gold_player_position_density": {
+          "delta_version": 38,
+          "max_match_date": "2026-06-29",
+          "row_count": 22246923
+        },
+        "gold_player_position_density_total": {
+          "delta_version": 30,
+          "max_match_date": null,
+          "row_count": 18976032
+        },
+        "gold_player_position_samples": {
+          "delta_version": 86,
+          "max_match_date": "2026-06-29",
+          "row_count": 4786921
+        },
+        "gold_player_round_stats": {
+          "delta_version": 56,
+          "max_match_date": "2026-05-27",
+          "row_count": 2125533
+        },
+        "gold_player_round_stats_base_rounds": {
+          "delta_version": 22,
+          "max_match_date": "2026-06-26",
+          "row_count": 3365
+        },
+        "gold_player_round_stats_damage_events_scoped": {
+          "delta_version": 19,
+          "max_match_date": "2026-06-26",
+          "row_count": 92864
+        },
+        "gold_player_round_stats_economy_events_scoped": {
+          "delta_version": 19,
+          "max_match_date": "2026-06-26",
+          "row_count": 313218
+        },
+        "gold_player_round_stats_flash_events_scoped": {
+          "delta_version": 19,
+          "max_match_date": "2026-06-26",
+          "row_count": 41217
+        },
+        "gold_player_round_stats_kill_events_scoped": {
+          "delta_version": 19,
+          "max_match_date": "2026-06-26",
+          "row_count": 23514
+        },
+        "gold_player_round_stats_kills_clean": {
+          "delta_version": 19,
+          "max_match_date": null,
+          "row_count": 22661
+        },
+        "gold_player_round_stats_player_event_states_scoped": {
+          "delta_version": 19,
+          "max_match_date": "2026-06-26",
+          "row_count": 1515801
+        },
+        "gold_player_round_stats_players_in_round": {
+          "delta_version": 19,
+          "max_match_date": null,
+          "row_count": 33652
+        },
+        "gold_player_round_stats_round_capture_status": {
+          "delta_version": 22,
+          "max_match_date": "2026-06-26",
+          "row_count": 3365
+        },
+        "gold_player_round_stats_run_scope": {
+          "delta_version": 22,
+          "max_match_date": "2026-06-26",
+          "row_count": 3365
+        },
+        "gold_rejected_maps_keys": {
+          "delta_version": 7,
+          "max_match_date": null,
+          "row_count": 397
+        },
+        "gold_round_timeline_summary": {
+          "delta_version": 94,
+          "max_match_date": "2026-06-29",
+          "row_count": 246140
+        },
+        "gold_team_round_stats": {
+          "delta_version": 124,
+          "max_match_date": "2026-06-29",
+          "row_count": 492072
+        },
+        "gold_team_round_stats_base_rounds": {
+          "delta_version": 22,
+          "max_match_date": "2026-06-26",
+          "row_count": 3365
+        },
+        "gold_team_round_stats_exact_team_round_base": {
+          "delta_version": 20,
+          "max_match_date": null,
+          "row_count": 6707
+        },
+        "gold_team_round_stats_kills_clean": {
+          "delta_version": 20,
+          "max_match_date": null,
+          "row_count": 22661
+        },
+        "gold_team_round_stats_round_capture_status": {
+          "delta_version": 22,
+          "max_match_date": "2026-06-26",
+          "row_count": 3365
+        },
+        "gold_team_round_stats_run_scope": {
+          "delta_version": 22,
+          "max_match_date": "2026-06-26",
+          "row_count": 3365
+        },
+        "gold_team_round_stats_team_states_scoped": {
+          "delta_version": 20,
+          "max_match_date": "2026-06-26",
+          "row_count": 433287
+        },
+        "gold_trades": {
+          "delta_version": 32,
+          "max_match_date": "2026-05-27",
+          "row_count": 316658
+        },
+        "gold_utility_impact": {
+          "delta_version": 50,
+          "max_match_date": "2026-05-27",
+          "row_count": 1654124
+        },
+        "gold_weapon_usage": {
+          "delta_version": 32,
+          "max_match_date": "2026-05-27",
+          "row_count": 2073678
+        },
+        "map_radar_calibration": {
+          "delta_version": 31,
+          "max_match_date": null,
+          "row_count": 7
+        }
+      }
+    },
+    "gold_v2": {
+      "frozen": false,
+      "prefix": "warehouse/gold_v2",
+      "tables": {
+        "dim_player_identity": {
+          "delta_version": 215,
+          "max_match_date": "2026-09-27",
+          "row_count": 173721
+        },
+        "dim_team_identity": {
+          "delta_version": 239,
+          "max_match_date": "2026-09-27",
+          "row_count": 34704
+        },
+        "fact_clutch": {
+          "delta_version": 244,
+          "max_match_date": "2026-09-27",
+          "row_count": 388478
+        },
+        "fact_economy_round": {
+          "delta_version": 254,
+          "max_match_date": "2026-09-27",
+          "row_count": 744549
+        },
+        "fact_map_outcome": {
+          "delta_version": 229,
+          "max_match_date": "2026-09-27",
+          "row_count": 34704
+        },
+        "fact_match_player": {
+          "delta_version": 233,
+          "max_match_date": "2026-09-27",
+          "row_count": 173721
+        },
+        "fact_match_team": {
+          "delta_version": 246,
+          "max_match_date": "2026-09-27",
+          "row_count": 75006
+        },
+        "fact_opening_duel": {
+          "delta_version": 244,
+          "max_match_date": "2026-09-27",
+          "row_count": 371789
+        },
+        "fact_pistol_followup": {
+          "delta_version": 230,
+          "max_match_date": "2026-09-27",
+          "row_count": 173463
+        },
+        "fact_player_round": {
+          "delta_version": 272,
+          "max_match_date": "2026-09-27",
+          "row_count": 3724285
+        },
+        "fact_position_sample": {
+          "delta_version": 272,
+          "max_match_date": "2026-09-27",
+          "row_count": 10944487
+        },
+        "fact_team_round": {
+          "delta_version": 283,
+          "max_match_date": "2026-09-27",
+          "row_count": 744549
+        },
+        "fact_trade": {
+          "delta_version": 258,
+          "max_match_date": "2026-09-27",
+          "row_count": 548607
+        },
+        "fact_weapon_usage": {
+          "delta_version": 241,
+          "max_match_date": "2026-09-27",
+          "row_count": 3626000
+        },
+        "smoke_window_terminal": {
+          "delta_version": 281,
+          "max_match_date": "2026-09-27",
+          "row_count": 18040
+        }
+      }
+    }
+  },
+  "manifest_schema_version": 2
+}

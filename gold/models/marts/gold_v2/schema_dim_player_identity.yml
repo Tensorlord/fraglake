@@ -1,0 +1,117 @@
+version: 2
+
+# ============================================================================
+# dim_player_identity — windowed DQ suite (specs/dim_player_identity.md
+# §6, specs/_crosscutting.md DQ conventions).
+#
+# The terminal dim is a PYTHON model, so its schema contract uses the
+# schema_contract macro (DESCRIBEs the on-disk Delta table — delta_path
+# override to the v2 parallel prefix, DD18).
+#
+# identity_canonical_coverage_windowed thresholds: rates-only, re-derived from
+# measured v2 window builds with a 5pp margin (card §6: the legacy references
+# 92.82/5.09 player and 85.68/5.0 player-team are documented but NOT copied as
+# gates). Measured values are recorded next to each instantiation.
+# ============================================================================
+
+models:
+  - name: dim_player_identity
+    description: >
+      gold_v2 player-side identity dimension: one row per distinct player
+      observed on a map (match_id, map_partition, player_steam_id). SSOT owner
+      of player_identity_key (DD19) and the G2.1 4-class identity_status
+      (mapped / unmapped / ambiguous-name / needs_review); build source for
+      player-grain identity gates and the DD13 player identity-coverage report.
+      Spec card: specs/dim_player_identity.md.
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            # v2 parallel prefix (DD18) — the macro default would resolve the
+            # FROZEN legacy warehouse/gold/ prefix.
+            delta_path: "{{ gold_v2_delta_path('dim_player_identity') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: player_steam_id, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_key, data_type: BIGINT}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: player_identity_key, data_type: VARCHAR}
+              - {name: player_hltv_id, data_type: INTEGER}
+              - {name: player_canonical_name, data_type: VARCHAR}
+              - {name: identity_status, data_type: VARCHAR}
+              - {name: player_team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: player_raw_name, data_type: VARCHAR}
+              - {name: player_clan_name, data_type: VARCHAR}
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, player_steam_id]
+          config:
+            tags: ['gold_v2', 'dq']
+      # Key-formula invariant (card §6): the stored key must equal the SSOT
+      # COALESCE formula recomputed from its own columns.
+      - no_rows_where_windowed:
+          description: "player_identity_key must equal COALESCE('hltv:' || player_hltv_id, 'steam:' || player_steam_id)."
+          arguments:
+            predicate: "player_identity_key <> COALESCE(CONCAT('hltv:', CAST(player_hltv_id AS varchar)), CONCAT('steam:', CAST(player_steam_id AS varchar)))"
+          config:
+            tags: ['gold_v2', 'dq']
+      # Class-definition invariant (card §6): 'mapped' implies player_hltv_id
+      # non-null. The reverse (hltv non-null => mapped) also requires the id to
+      # join dim_players; that half is enforced by identity_canonical_coverage's
+      # dangling ceiling. needs_review rows are passthrough-exempt.
+      - no_rows_where_windowed:
+          description: "'mapped' rows must have player_hltv_id non-null; 'needs_review' rows exempt from the equivalence."
+          arguments:
+            predicate: "identity_status = 'mapped' AND player_hltv_id IS NULL"
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, tests: [not_null_windowed]}
+      - {name: map_partition, tests: [not_null_windowed]}
+      - {name: player_steam_id, tests: [not_null_windowed]}
+      - {name: match_date, tests: [not_null_windowed]}
+      - {name: player_identity_key, tests: [not_null_windowed]}
+      - name: player_hltv_id
+        description: >
+          Canonical HLTV player id (DD3: nullable, rows kept; FK to dim_players).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references 92.82/5.09 documented, not copied). Measured: window 2026-03-17 nonnull 97.68% / dangling 0.46%; window 2026-03-10 nonnull 99.39% / dangling 0.00%. Floor = worst nonnull (97.68) - 5pp = 92.5; ceiling = worst dangling (0.46) + 5pp = 5.5."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 92.5
+                dangling_ceiling: 5.5
+                dim_ref: platform_pg_dim_players
+                dim_key: hltv_player_id
+      - name: identity_status
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['mapped', 'unmapped', 'ambiguous-name', 'needs_review']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - name: player_team_hltv_id
+        description: >
+          Canonical HLTV team id of the player's team on this map (nullable;
+          FK to dim_team; MAX pick — mid-map roster moves not modeled).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references 85.68/5.0 documented, not copied). Measured: window 2026-03-17 nonnull 92.80% / dangling 0.00%; window 2026-03-10 nonnull 96.63% / dangling 0.00%. Floor = worst nonnull (92.80) - 5pp = 87.5; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 87.5
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id

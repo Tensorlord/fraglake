@@ -1,0 +1,16 @@
+# gitleaks configuration of the public tree guard: the default ruleset plus the triaged false-positive classes.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Schema identifiers of the demo pipeline (dem_file_key, map_group_key): object keys and slugs, not credentials"
+regexTarget = "match"
+regexes = ['''(dem_file_key|map_group_key)["']?\s*[:=]''']
+
+[[allowlists]]
+description = "Triaged one-off false positives"
+regexTarget = "match"
+regexes = [
+  '''test-secret-key-padded-to-32-plus-characters''',
+  '''KeyError: 'cs2_silver_delta_maintenance'''',
+]

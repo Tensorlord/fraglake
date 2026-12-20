@@ -1,0 +1,140 @@
+version: 1
+stack: prometheus-grafana
+metrics_source:
+  endpoint: /metrics/prometheus
+  format: prometheus_text
+  note: >
+    Prometheus scrapes /metrics/prometheus directly. Rule fields include both
+    metric_path (source JSON lineage) and prometheus_metric (stack-native series).
+calibration:
+  baseline_file: monitoring/first_week_baseline.json
+  generated_by: scripts/calibrate_monitoring_thresholds.py
+  calibrated_at_utc: "2026-03-13T00:00:00Z"
+
+routing:
+  default_channel: "slack://cs-ml-alerts"
+  pager_channel: "pagerduty://cs-ml-primary"
+  escalation_policy:
+    - severity: page
+      ack_timeout_minutes: 10
+      escalate_to: "pagerduty://ml-platform-secondary"
+    - severity: ticket
+      ack_timeout_minutes: 180
+      escalate_to: "jira://MLPLAT"
+
+rules:
+  - id: service-high-p95-latency
+    severity: page
+    metric_path: service.latency.p95_seconds
+    prometheus_metric: cs_map_prediction_service_latency_p95_seconds
+    condition: ">"
+    threshold: 1.0
+    duration: 10m
+    description: Predict latency p95 above SLO.
+    runbook: docs/runbooks/incident.md
+
+  - id: service-high-error-rate
+    severity: page
+    metric_path: service.error_rate
+    prometheus_metric: cs_map_prediction_service_error_rate
+    condition: ">"
+    threshold: 0.05
+    duration: 5m
+    description: Predict error rate above 5 percent in rolling window.
+    runbook: docs/runbooks/incident.md
+
+  - id: data-missing-feature-rate
+    severity: ticket
+    metric_path: data_quality.missing_feature_rate
+    prometheus_metric: cs_map_prediction_data_missing_feature_rate
+    condition: ">"
+    threshold: 0.018
+    duration: 15m
+    description: Missing feature cells exceed calibrated first-week baseline envelope.
+    runbook: monitoring/dashboard_spec.md#data-quality-panel
+
+  - id: model-p-occurrence-drift
+    severity: ticket
+    metric_path: model_behavior.prediction_distribution_drift.p_occurrence.last
+    prometheus_metric: cs_map_prediction_model_prediction_distribution_drift_last{metric="p_occurrence"}
+    condition: ">"
+    threshold: 0.156
+    duration: 30m
+    description: TV-distance drift in occurrence distribution exceeds baseline tolerance.
+    runbook: monitoring/dashboard_spec.md#distribution-drift-panel
+
+  - id: model-p-decider-drift
+    severity: ticket
+    metric_path: model_behavior.prediction_distribution_drift.p_decider.last
+    prometheus_metric: cs_map_prediction_model_prediction_distribution_drift_last{metric="p_decider"}
+    condition: ">"
+    threshold: 0.158
+    duration: 30m
+    description: TV-distance drift in decider distribution exceeds baseline tolerance.
+    runbook: monitoring/dashboard_spec.md#distribution-drift-panel
+
+  - id: delayed-label-accuracy-drop
+    severity: page
+    metric_path: model_behavior.delayed_label_performance.top1_accuracy
+    prometheus_metric: cs_map_prediction_model_delayed_label_top1_accuracy
+    condition: "<"
+    threshold: 0.55
+    duration: 1d
+    min_samples_metric_path: model_behavior.delayed_label_performance.processed_total
+    min_samples_prometheus_metric: cs_map_prediction_model_delayed_labels_processed_total
+    min_samples_threshold: 100
+    description: Delayed-label top1 accuracy has regressed after label arrival.
+    runbook: monitoring/dashboard_spec.md#delayed-label-performance-panel
+
+  - id: delayed-label-lag-growth
+    severity: ticket
+    metric_path: model_behavior.delayed_label_performance.average_label_lag_seconds
+    prometheus_metric: cs_map_prediction_model_delayed_label_average_lag_seconds
+    condition: ">"
+    threshold: 259200
+    duration: 1d
+    description: Average label arrival lag exceeds 72 hours, model quality signals are stale.
+    runbook: monitoring/dashboard_spec.md#delayed-label-performance-panel
+
+  - id: mlflow-registry-unavailable
+    severity: page
+    metric_path: dependencies.mlflow_registry.last_probe_success
+    prometheus_metric: cs_map_prediction_dependency_up{dependency="mlflow_registry"}
+    condition: "<"
+    threshold: 1
+    duration: 8m
+    description: MLflow registry dependency probe is down for sustained checks.
+    runbook: docs/runbooks/incident.md#mlflow-registry-dependency-failures
+
+  - id: mlflow-registry-consecutive-failures
+    severity: page
+    metric_path: dependencies.mlflow_registry.consecutive_failures
+    prometheus_metric: cs_map_prediction_dependency_consecutive_failures{dependency="mlflow_registry"}
+    condition: ">"
+    threshold: 2
+    duration: 5m
+    description: MLflow registry dependency has 3+ consecutive failed probes.
+    runbook: docs/runbooks/incident.md#mlflow-registry-dependency-failures
+
+  - id: mlflow-registry-latency-degraded
+    severity: ticket
+    metric_path: dependencies.mlflow_registry.latency.p95_seconds
+    prometheus_metric: cs_map_prediction_dependency_latency_p95_seconds{dependency="mlflow_registry"}
+    condition: ">"
+    threshold: 1.5
+    duration: 20m
+    description: MLflow registry dependency p95 probe latency is above degraded threshold.
+    runbook: monitoring/dashboard_spec.md#mlflow-registry-dependency-panel
+
+  - id: mlflow-registry-error-rate-degraded
+    severity: ticket
+    metric_path: dependencies.mlflow_registry.error_rate
+    prometheus_metric: cs_map_prediction_dependency_error_rate{dependency="mlflow_registry"}
+    condition: ">"
+    threshold: 0.2
+    duration: 20m
+    min_samples_metric_path: dependencies.mlflow_registry.checks_total
+    min_samples_prometheus_metric: cs_map_prediction_dependency_checks_total{dependency="mlflow_registry"}
+    min_samples_threshold: 5
+    description: MLflow registry dependency probe error rate exceeds degraded threshold.
+    runbook: monitoring/dashboard_spec.md#mlflow-registry-dependency-panel

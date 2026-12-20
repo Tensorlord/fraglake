@@ -1,0 +1,2237 @@
+- id: player.combat_rating
+  name: Player combat rating
+  version: '1'
+  family: player_combat
+  description: Composite player combat contribution from kills, damage, deaths, and round context.
+  formula_template:
+    template_id: player_combat_rating
+    version: '1'
+    description: Weighted combat aggregate over approved player combat view.
+  acceptance:
+    status: staged
+    summary: Staged pending accepted live/eval coverage for the player combat view and semantic contract.
+    evidence:
+    - 'Review concern: production planning must not advertise player.combat_rating
+      until live/eval evidence is accepted.'
+  source_view: main.gold_powerbi.v_match_player_summary
+  allowed_dimensions:
+  - player
+  - team
+  - map
+  - match
+  - date
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - min_rounds
+  default_filters:
+  - min_rounds >= 100
+  grain: player_match
+  caveats:
+  - Composite rating is directional and should be compared within similar map pools.
+  - Small samples can overstate impact; use the default minimum-rounds filter for rankings.
+  examples:
+  - question: Who had the best player combat rating since 2026-03-01?
+    dimensions:
+    - player
+    - team
+    filters:
+    - date >= 2026-03-01
+    - min_rounds >= 100
+  synonyms:
+  - combat rating
+  - player impact
+  - fragging impact
+- id: player.opening_success_rate
+  name: Opening success rate
+  version: '1'
+  family: opening
+  description: Share of opening duel opportunities where the player recorded the first kill.
+  formula_template:
+    template_id: player_opening_success_rate
+    version: '1'
+    description: Opening kills divided by opening duel opportunities.
+  acceptance:
+    status: accepted
+    summary: Accepted for production planning under the Trino live-golden profile.
+    evidence:
+    - Covered by the accepted Trino live-golden profile documented in docs/local_setup.md.
+  source_view: main.evidence_views.v_player_opening_metrics
+  allowed_dimensions:
+  - player
+  - team
+  - map
+  - side
+  - match
+  - date
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - team_tier
+  - team_world_rank
+  - min_rounds
+  - min_opening_duels
+  default_filters:
+  - min_rounds >= 100
+  - min_opening_duels >= 20
+  grain: player_match
+  caveats:
+  - Opening opportunities depend on role and spawn paths, not only mechanical skill.
+  - Rate comparisons should include opportunity counts and map context.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Who had the best opening success rate since 2026-03-01?
+    dimensions:
+    - player
+    - team
+    filters:
+    - date >= 2026-03-01
+    - min_rounds >= 100
+  - question: Which players had the best opening success rate inside the top 20 teams since 2026-03-01?
+    dimensions:
+    - player
+    - team
+    filters:
+    - date >= 2026-03-01
+    - team_world_rank <= 20
+    - min_rounds >= 100
+  synonyms:
+  - opening rate
+  - opener success
+  - first kill success
+  - opening kills rate
+- id: player.entry_success_rate
+  name: Entry success rate
+  version: '1'
+  family: entrying
+  description: Share of first-contact site entry attempts that resulted in an entry kill.
+  formula_template:
+    template_id: player_entry_success_rate
+    version: '1'
+    description: Entry kills divided by approved entry attempts.
+  acceptance:
+    status: staged
+    summary: Staged pending accepted live/eval coverage for entry-attempt evidence and planner exposure.
+    evidence:
+    - 'Review concern: production planning must not advertise player.entry_success_rate
+      until live/eval evidence is accepted.'
+    known_broken: true
+    known_broken_reason: 'main.evidence_views.v_player_entry_attempts does not exist on Trino
+      or DuckDB (absent from evidence_views and gold). The metric has never run live; the execute gate
+      in test_sql_compiler.py carves it out by omission rather than skipping it generically.'
+  source_view: main.evidence_views.v_player_entry_attempts
+  allowed_dimensions:
+  - player
+  - team
+  - map
+  - side
+  - site
+  - match
+  - date
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - site
+  - min_entry_attempts
+  default_filters:
+  - min_entry_attempts >= 15
+  grain: player_round
+  caveats:
+  - Entrying metrics reflect team protocols and spacing as well as individual performance.
+  - Site labels are available only for rounds with resolved objective context.
+  examples:
+  - question: Compare entry success rate by player on Mirage.
+    dimensions:
+    - player
+    - team
+    filters:
+    - map = Mirage
+    - min_entry_attempts >= 15
+  synonyms:
+  - entry rate
+  - entrying success
+  - site entry success
+  - entry kill rate
+- id: player.trade_success_rate
+  name: Trade success rate
+  version: '1'
+  family: trading
+  description: Share of trade opportunities where the player converted a teammate death into a trade kill.
+  formula_template:
+    template_id: player_trade_success_rate
+    version: '1'
+    description: Trade kills divided by approved trade opportunities.
+  acceptance:
+    status: accepted
+    summary: Accepted for production planning under the Trino live-golden profile.
+    evidence:
+    - Covered by the accepted Trino live-golden profile documented in docs/local_setup.md.
+  source_view: main.evidence_views.v_player_trading_metrics
+  allowed_dimensions:
+  - player
+  - team
+  - map
+  - side
+  - match
+  - date
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - team_tier
+  - team_world_rank
+  - min_trade_opportunities
+  default_filters:
+  - min_trade_opportunities >= 20
+  grain: player_round
+  caveats:
+  - Trade windows use the approved time/distance evidence rules and can miss delayed refrags.
+  - High trade rates should be interpreted with opportunity volume.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Which players converted the most trade opportunities since March?
+    dimensions:
+    - player
+    - team
+    filters:
+    - date >= 2026-03-01
+    - min_trade_opportunities >= 20
+  synonyms:
+  - trade rate
+  - refrag rate
+  - trade kill rate
+  - trading impact
+- id: player.clutch_win_rate
+  name: Clutch win rate
+  version: '1'
+  family: clutching
+  description: Share of clutch situations won by the player after becoming the last alive.
+  formula_template:
+    template_id: player_clutch_win_rate
+    version: '1'
+    description: Won clutch situations divided by approved clutch opportunities.
+  acceptance:
+    status: accepted
+    summary: Accepted for production planning under the Trino live-golden profile.
+    evidence:
+    - Covered by the accepted Trino live-golden profile documented in docs/local_setup.md.
+  source_view: main.evidence_views.v_player_clutching_metrics
+  allowed_dimensions:
+  - player
+  - team
+  - map
+  - side
+  - clutch_type
+  - match
+  - date
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - clutch_type
+  - team_tier
+  - team_world_rank
+  - min_clutches
+  default_filters:
+  - min_clutches >= 5
+  grain: player_round
+  caveats:
+  - Clutch samples are sparse; rankings should display opportunity counts.
+  - Clutch type groups such as 1v1 and 1v2 are not interchangeable.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Explain clutch win rate for players with at least five clutches.
+    dimensions:
+    - player
+    - team
+    - clutch_type
+    filters:
+    - min_clutches >= 5
+  synonyms:
+  - clutch rate
+  - clutch conversion
+  - clutches won
+  - 1vx win rate
+- id: player.sniper_opening_pick_rate
+  name: Sniper opening pick rate
+  version: '1'
+  family: sniping
+  description: AWP or scoped-rifle opening picks per sniper round opportunity.
+  formula_template:
+    template_id: player_sniper_opening_pick_rate
+    version: '1'
+    description: Scoped opening kills divided by sniper round opportunities.
+  acceptance:
+    status: accepted
+    summary: Accepted for production planning under the Trino live-golden profile.
+    evidence:
+    - Covered by the accepted Trino live-golden profile documented in docs/local_setup.md.
+  source_view: main.evidence_views.v_player_sniping_metrics
+  allowed_dimensions:
+  - player
+  - team
+  - map
+  - side
+  - weapon_class
+  - match
+  - date
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - weapon_class
+  - team_tier
+  - team_world_rank
+  - min_sniper_rounds
+  default_filters:
+  - weapon_class in (awp, scoped_rifle)
+  - min_sniper_rounds >= 20
+  grain: player_match
+  caveats:
+  - Sniper opportunity is role-dependent and should not be compared to rifle-only roles.
+  - Weapon class filters must stay within approved scoped weapon classes.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Which AWPers produced the most opening picks on CT side?
+    dimensions:
+    - player
+    - team
+    - map
+    filters:
+    - side = CT
+    - min_sniper_rounds >= 20
+  synonyms:
+  - awp impact
+  - sniper picks
+  - awp opening rate
+  - scoped opening picks
+- id: player.utility_flash_impact
+  name: Utility flash impact
+  version: '1'
+  family: utility
+  description: Player flash effectiveness from enemies flashed and flash-assisted kills.
+  formula_template:
+    template_id: player_utility_flash_impact
+    version: '1'
+    description: Approved flash impact aggregate over utility evidence.
+  acceptance:
+    status: accepted
+    summary: Accepted for production planning under the Trino live-golden profile.
+    evidence:
+    - Covered by the accepted Trino live-golden profile documented in docs/local_setup.md.
+  source_view: main.evidence_views.v_player_utility_metrics
+  allowed_dimensions:
+  - player
+  - team
+  - map
+  - side
+  - site
+  - match
+  - date
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - site
+  - team_tier
+  - team_world_rank
+  - min_rounds
+  default_filters:
+  - min_rounds >= 100
+  grain: player_round
+  caveats:
+  - Flash impact excludes utility that creates space without a recorded blind or assist.
+  - Team protocols can concentrate flash assists in support roles.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Explain utility flash impact by player and map.
+    dimensions:
+    - player
+    - team
+    - map
+    filters:
+    - min_rounds >= 100
+  synonyms:
+  - flash impact
+  - flash assists
+  - utility impact
+  - blind assist impact
+- id: team.pistol_follow_up_conversion_rate
+  name: Pistol follow-up conversion rate
+  version: '1'
+  family: pistol_follow_up
+  description: Share of second rounds won after winning the pistol round.
+  formula_template:
+    template_id: team_pistol_follow_up_conversion_rate
+    version: '1'
+    description: Second-round wins after pistol wins divided by pistol-win opportunities.
+  acceptance:
+    status: accepted
+    summary: Accepted for production planning under the Trino live-golden profile.
+    evidence:
+    - Covered by the accepted Trino live-golden profile documented in docs/local_setup.md.
+  source_view: main.evidence_views.v_pistol_followup
+  allowed_dimensions:
+  - team
+  - opponent
+  - map
+  - side
+  - match
+  - date
+  allowed_filters:
+  - date
+  - map
+  - team
+  - opponent
+  - side
+  - min_pistol_wins
+  default_filters:
+  - min_pistol_wins >= 5
+  grain: team_match
+  caveats:
+  - This metric conditions on pistol-round wins and does not evaluate pistol performance itself.
+  - Force-buy behavior can change the interpretation of follow-up conversion.
+  examples:
+  - question: Which teams converted pistol follow-up rounds most often?
+    dimensions:
+    - team
+    - map
+    filters:
+    - min_pistol_wins >= 5
+  synonyms:
+  - anti-eco conversion
+  - pistol conversion
+  - second round conversion
+- id: team.combat_round_win_rate
+  name: Team combat round win rate
+  version: '1'
+  family: team_combat
+  description: Round win rate attributed to team combat events at the approved team-round grain.
+  formula_template:
+    template_id: team_combat_round_win_rate
+    version: '1'
+    description: Rounds won divided by approved team combat rounds.
+  acceptance:
+    status: accepted
+    summary: Accepted for production planning under the Trino live-golden profile.
+    evidence:
+    - Covered by the accepted Trino live-golden profile documented in docs/local_setup.md.
+  source_view: main.agent.agent_team_round
+  allowed_dimensions:
+  - team
+  - opponent
+  - map
+  - side
+  - match
+  - date
+  - opponent_tier
+  allowed_filters:
+  - date
+  - map
+  - team
+  - opponent
+  - side
+  - min_rounds
+  - opponent_tier
+  default_filters:
+  - min_rounds >= 100
+  grain: team_round
+  caveats:
+  - Round win rate includes objective and economy context; use with related families for diagnosis.
+  - Opponent strength is not adjusted in the v1 metric.
+  examples:
+  - question: Show team combat round win rate by map.
+    dimensions:
+    - team
+    - map
+    filters:
+    - min_rounds >= 100
+  synonyms:
+  - team combat
+  - team round win rate
+  - combat win rate
+- id: team.economy_buy_conversion_rate
+  name: Economy buy conversion rate
+  version: '1'
+  family: economy
+  description: Round win rate by approved team buy-state bucket.
+  formula_template:
+    template_id: team_economy_buy_conversion_rate
+    version: '1'
+    description: Rounds won divided by rounds played within buy-state buckets.
+  acceptance:
+    status: accepted
+    summary: Accepted for production planning under the Trino live-golden profile.
+    evidence:
+    - Covered by the accepted Trino live-golden profile documented in docs/local_setup.md.
+  source_view: main.agent.agent_team_round
+  allowed_dimensions:
+  - team
+  - opponent
+  - map
+  - side
+  - buy_type
+  - match
+  - date
+  - opponent_tier
+  allowed_filters:
+  - date
+  - map
+  - team
+  - opponent
+  - side
+  - buy_type
+  - min_rounds
+  - opponent_tier
+  default_filters:
+  - min_rounds >= 20
+  grain: team_round
+  caveats:
+  - Buy-state labels are approved buckets and may hide detailed equipment differences.
+  - Use side and map context when comparing economy conversion.
+  examples:
+  - question: Compare economy buy conversion rate by team and buy type.
+    dimensions:
+    - team
+    - buy_type
+    - map
+    filters:
+    - min_rounds >= 20
+  synonyms:
+  - buy conversion
+  - economy conversion
+  - force buy success
+  - buy round win rate
+- id: team.objective_conversion_rate
+  name: Objective conversion rate
+  version: '1'
+  family: objective
+  description: 'Share of approved objective opportunities converted: T-side plant attempts, CT defuse
+    attempts, and CT retake opportunities after a successful plant.'
+  formula_template:
+    template_id: team_objective_conversion_rate
+    version: '1'
+    description: Objective successes divided by approved objective opportunities.
+  acceptance:
+    status: accepted
+    summary: Accepted for production planning under the Trino live-golden profile.
+    evidence:
+    - Covered by the accepted Trino live-golden profile documented in docs/local_setup.md.
+  source_view: main.gold_powerbi.v_objective_events
+  allowed_dimensions:
+  - team
+  - opponent
+  - map
+  - side
+  - site
+  - objective_type
+  - match
+  - date
+  allowed_filters:
+  - date
+  - map
+  - team
+  - opponent
+  - side
+  - site
+  - objective_type
+  - min_objective_opportunities
+  default_filters:
+  - min_objective_opportunities >= 10
+  grain: team_round
+  caveats:
+  - Objective opportunities are scenario-specific and should not be blended without objective_type.
+  - Retake rows treat each successful plant as one CT retake opportunity, even if the defense never starts
+    a defuse attempt.
+  - Team, opponent, and side are derived from approved round-team context joined by match, map partition,
+    and round number.
+  examples:
+  - question: Which teams converted retake opportunities best on Inferno B?
+    dimensions:
+    - team
+    - map
+    - site
+    - objective_type
+    filters:
+    - map = Inferno
+    - site = B
+    - objective_type = retake
+    - min_objective_opportunities >= 10
+  - question: Compare plant conversion for teams on T side against Spirit.
+    dimensions:
+    - team
+    - opponent
+    - side
+    filters:
+    - objective_type = plant
+    - side = T
+    - opponent = Spirit
+    - min_objective_opportunities >= 10
+  synonyms:
+  - plant conversion
+  - defuse conversion
+  - objective rounds
+  - retake conversion
+  - post-plant retake conversion
+- id: player.kd_ratio
+  name: K/D ratio
+  version: '1'
+  family: player_round_combat
+  description: Kills divided by deaths at player-round grain, summed then divided.
+  formula_template:
+    template_id: player_kd_ratio
+    version: '1'
+    description: K/D ratio composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: K/D ratio is a
+      stable player_round_combat composed metric with passing mocked eval/golden coverage and
+      dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via golden case(s) golden.player_kd_kast
+      (expected_status=answered) in evals/data/semantic_layer_eval.jsonl; dual-dialect
+      compiled-SQL parity workload W09 (test_sql_compiler.py / test_duckdb_governed_parity.py)
+      is structurally byte-identical across Trino and DuckDB (main. prefix drop aside); source
+      view main.agent.agent_player_round (governed source; a thin alias over
+      main.evidence_views.v_player_round_combat) stable since Phase-1a (flash columns
+      added in Phase-1b).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  - min_rounds
+  grain: player_round
+  caveats:
+  - A death count of zero yields NULL via NULLIF rather than an infinite ratio.
+  - Round-grain rates are noisy on small samples; apply a min_rounds guard when ranking.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Which players had the best K/D ratio in April 2026?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - k/d
+  - kd
+  - kd ratio
+  - kill death ratio
+  - kills per death
+  composition:
+    metric_type: ratio
+    semantic_model: player_round
+    numerator: kills
+    denominator: deaths
+- id: player.kda_ratio
+  name: KDA ratio
+  version: '1'
+  family: player_round_combat
+  description: Kills plus assists divided by deaths at player-round grain.
+  formula_template:
+    template_id: player_kda_ratio
+    version: '1'
+    description: KDA ratio composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: KDA ratio is a
+      stable player_round_combat composed metric with passing mocked eval/golden coverage and
+      dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via golden case(s) golden.player_kda (expected_status=answered) in
+      evals/data/semantic_layer_eval.jsonl; dual-dialect compiled-SQL parity workload W10
+      (test_sql_compiler.py / test_duckdb_governed_parity.py) is structurally byte-identical
+      across Trino and DuckDB (main. prefix drop aside); source view
+      main.agent.agent_player_round (governed source; a thin alias over
+      main.evidence_views.v_player_round_combat) stable since Phase-1a (flash columns
+      added in Phase-1b).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  - min_rounds
+  grain: player_round
+  caveats:
+  - Combined kills and assists over deaths; deaths=0 yields NULL via NULLIF.
+  - Ratio is computed in double precision; all operands cast to DOUBLE before division.
+  - Round-grain rates are noisy on small samples; apply a min_rounds guard when ranking.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Compare KDA ratio by player since March 2026.
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - k/d/a
+  - kda
+  - kda ratio
+  - kills deaths assists ratio
+  composition:
+    metric_type: derived
+    semantic_model: player_round
+    expression: (kills + assists) / NULLIF(deaths, 0)
+- id: player.kast
+  name: KAST
+  version: '1'
+  family: player_round_combat
+  description: Share of rounds with a kill, assist, survival, or trade (KAST rounds over rounds played).
+  formula_template:
+    template_id: player_kast
+    version: '1'
+    description: KAST composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: KAST is a stable
+      player_round_combat composed metric with passing mocked eval/golden coverage and
+      dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via golden case(s) golden.player_kd_kast
+      (expected_status=answered) in evals/data/semantic_layer_eval.jsonl; dual-dialect
+      compiled-SQL parity workload W11 (test_sql_compiler.py / test_duckdb_governed_parity.py)
+      is structurally byte-identical across Trino and DuckDB (main. prefix drop aside); source
+      view main.agent.agent_player_round (governed source; a thin alias over
+      main.evidence_views.v_player_round_combat) stable since Phase-1a (flash columns
+      added in Phase-1b).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  - min_rounds
+  grain: player_round
+  caveats:
+  - A round counts toward KAST if the player got a kill or assist, survived, or was traded.
+  - Round-grain rates are noisy on small samples; apply a min_rounds guard when ranking.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Who had the highest KAST in April 2026?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - kast percentage
+  - kast rate
+  - kill assist survive trade
+  composition:
+    metric_type: ratio
+    semantic_model: player_round
+    numerator: kast_rounds
+    denominator: rounds
+- id: player.adr
+  name: ADR
+  version: '1'
+  family: player_round_combat
+  description: Damage dealt per round played, summed then divided by round count.
+  formula_template:
+    template_id: player_adr
+    version: '1'
+    description: ADR composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: ADR is a stable
+      player_round_combat composed metric with passing mocked eval/golden coverage and
+      dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via golden case(s) golden.player_adr (expected_status=answered) in
+      evals/data/semantic_layer_eval.jsonl; dual-dialect compiled-SQL parity workload W12
+      (test_sql_compiler.py / test_duckdb_governed_parity.py) is structurally byte-identical
+      across Trino and DuckDB (main. prefix drop aside); source view
+      main.agent.agent_player_round (governed source; a thin alias over
+      main.evidence_views.v_player_round_combat) stable since Phase-1a (flash columns
+      added in Phase-1b).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  - min_rounds
+  grain: player_round
+  caveats:
+  - Damage and kill measures aggregate every weapon and source; weapon-attributed or weapon-sliced values
+    (for example damage by incendiary grenade or molotov) are out of Phase-1 scope and such questions
+    must refuse rather than resolve to this metric.
+  - Round-grain rates are noisy on small samples; apply a min_rounds guard when ranking.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Which players had the highest ADR in April 2026?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - damage per round
+  - dmg per round
+  composition:
+    metric_type: ratio
+    semantic_model: player_round
+    numerator: damage_dealt
+    denominator: rounds
+- id: player.damage_per_kill
+  name: Damage per kill
+  version: '1'
+  family: player_round_combat
+  description: Damage dealt divided by kills at player-round grain.
+  formula_template:
+    template_id: player_damage_per_kill
+    version: '1'
+    description: Damage per kill composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: Damage per kill
+      is a stable player_round_combat composed metric with passing mocked eval/golden coverage
+      and dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via the shared player_round_combat direct-registry-drive coverage
+      exercised by the mocked eval suite (all 14 player.* metrics resolve with the correct
+      composition type); dual-dialect compiled-SQL parity workload W13 (test_sql_compiler.py /
+      test_duckdb_governed_parity.py) is structurally byte-identical across Trino and DuckDB
+      (main. prefix drop aside); source view main.agent.agent_player_round (governed source; a thin alias over
+      main.evidence_views.v_player_round_combat) stable
+      since Phase-1a (flash columns added in Phase-1b).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - min_rounds
+  grain: player_round
+  caveats:
+  - Damage and kill measures aggregate every weapon and source; weapon-attributed or weapon-sliced values
+    (for example damage by incendiary grenade or molotov) are out of Phase-1 scope and such questions
+    must refuse rather than resolve to this metric.
+  - Low kill counts inflate this ratio; guard with min_rounds.
+  examples:
+  - question: Compare damage per kill by player since March 2026.
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - dpk
+  composition:
+    metric_type: ratio
+    semantic_model: player_round
+    numerator: damage_dealt
+    denominator: kills
+- id: player.opening_kill_share
+  name: Opening kill share
+  version: '1'
+  family: player_round_combat
+  description: Opening kills as a share of total kills at player-round grain.
+  formula_template:
+    template_id: player_opening_kill_share
+    version: '1'
+    description: Opening kill share composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: Opening kill
+      share is a stable player_round_combat composed metric with passing mocked eval/golden
+      coverage and dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via golden case(s) golden.player_opening_kill_share
+      (expected_status=answered) in evals/data/semantic_layer_eval.jsonl; dual-dialect
+      compiled-SQL parity workload W14 (test_sql_compiler.py / test_duckdb_governed_parity.py)
+      is structurally byte-identical across Trino and DuckDB (main. prefix drop aside); source
+      view main.agent.agent_player_round (governed source; a thin alias over
+      main.evidence_views.v_player_round_combat) stable since Phase-1a (flash columns
+      added in Phase-1b).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  - min_rounds
+  grain: player_round
+  caveats:
+  - The share of a player's kills that were opening kills; role- and protocol-dependent, not purely mechanical.
+  - Round-grain rates are noisy on small samples; apply a min_rounds guard when ranking.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Which players had the highest opening kill share in April 2026?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - entry kill share
+  - share of opening kills
+  composition:
+    metric_type: ratio
+    semantic_model: player_round
+    numerator: opening_kills
+    denominator: kills
+- id: player.multikill_rate
+  name: Multikill rate
+  version: '1'
+  family: player_round_combat
+  description: Share of rounds with a multikill (two or more kills) at player-round grain.
+  formula_template:
+    template_id: player_multikill_rate
+    version: '1'
+    description: Multikill rate composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: Multikill rate
+      is a stable player_round_combat composed metric with passing mocked eval/golden coverage
+      and dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via the shared player_round_combat direct-registry-drive coverage
+      exercised by the mocked eval suite (all 14 player.* metrics resolve with the correct
+      composition type); dual-dialect compiled-SQL parity workload W15 (test_sql_compiler.py /
+      test_duckdb_governed_parity.py) is structurally byte-identical across Trino and DuckDB
+      (main. prefix drop aside); source view main.agent.agent_player_round (governed source; a thin alias over
+      main.evidence_views.v_player_round_combat) stable
+      since Phase-1a (flash columns added in Phase-1b).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - min_rounds
+  grain: player_round
+  caveats:
+  - A round counts as a multikill when the player recorded two or more kills.
+  - Round-grain rates are noisy on small samples; apply a min_rounds guard when ranking.
+  examples:
+  - question: Who had the highest multikill rate since March 2026?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - multi kill rate
+  - multikill round rate
+  composition:
+    metric_type: ratio
+    semantic_model: player_round
+    numerator: multikill_rounds
+    denominator: rounds
+- id: player.survival_rate
+  name: Survival rate
+  version: '1'
+  family: player_round_combat
+  description: Share of rounds the player survived at player-round grain.
+  formula_template:
+    template_id: player_survival_rate
+    version: '1'
+    description: Survival rate composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: Survival rate is
+      a stable player_round_combat composed metric with passing mocked eval/golden coverage
+      and dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via the shared player_round_combat direct-registry-drive coverage
+      exercised by the mocked eval suite (all 14 player.* metrics resolve with the correct
+      composition type); dual-dialect compiled-SQL parity workload W16 (test_sql_compiler.py /
+      test_duckdb_governed_parity.py) is structurally byte-identical across Trino and DuckDB
+      (main. prefix drop aside); source view main.agent.agent_player_round (governed source; a thin alias over
+      main.evidence_views.v_player_round_combat) stable
+      since Phase-1a (flash columns added in Phase-1b).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - min_rounds
+  grain: player_round
+  caveats:
+  - High survival rate can reflect passive positioning as well as skill.
+  - Round-grain rates are noisy on small samples; apply a min_rounds guard when ranking.
+  examples:
+  - question: Compare survival rate by player in April 2026.
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - rounds survived rate
+  - survived round rate
+  composition:
+    metric_type: ratio
+    semantic_model: player_round
+    numerator: survived_rounds
+    denominator: rounds
+- id: player.kills
+  name: Kills
+  version: '1'
+  family: player_round_combat
+  description: Total kills summed at player-round grain.
+  formula_template:
+    template_id: player_kills
+    version: '1'
+    description: Kills composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: Kills is a
+      stable player_round_combat composed metric with passing mocked eval/golden coverage and
+      dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via the shared player_round_combat direct-registry-drive coverage
+      exercised by the mocked eval suite (all 14 player.* metrics resolve with the correct
+      composition type); dual-dialect compiled-SQL parity workload W17 (test_sql_compiler.py /
+      test_duckdb_governed_parity.py) is structurally byte-identical across Trino and DuckDB
+      (main. prefix drop aside); source view main.agent.agent_player_round (governed source; a thin alias over
+      main.evidence_views.v_player_round_combat) stable
+      since Phase-1a (flash columns added in Phase-1b).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  - min_rounds
+  grain: player_round
+  caveats:
+  - A raw volume total; normalize by rounds for a rate comparison.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Which players had the most kills in April 2026?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - total kills
+  - frags
+  - kill count
+  composition:
+    metric_type: simple
+    semantic_model: player_round
+    measure: kills
+- id: player.deaths
+  name: Deaths
+  version: '1'
+  family: player_round_combat
+  description: Total deaths summed at player-round grain.
+  formula_template:
+    template_id: player_deaths
+    version: '1'
+    description: Deaths composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: Deaths is a
+      stable player_round_combat composed metric with passing mocked eval/golden coverage and
+      dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via the shared player_round_combat direct-registry-drive coverage
+      exercised by the mocked eval suite (all 14 player.* metrics resolve with the correct
+      composition type); dual-dialect compiled-SQL parity workload W18 (test_sql_compiler.py /
+      test_duckdb_governed_parity.py) is structurally byte-identical across Trino and DuckDB
+      (main. prefix drop aside); source view main.agent.agent_player_round (governed source; a thin alias over
+      main.evidence_views.v_player_round_combat) stable
+      since Phase-1a (flash columns added in Phase-1b).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - min_rounds
+  grain: player_round
+  caveats:
+  - A raw volume total; normalize by rounds for a rate comparison.
+  examples:
+  - question: Which players had the most deaths in April 2026?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - total deaths
+  - death count
+  composition:
+    metric_type: simple
+    semantic_model: player_round
+    measure: deaths
+- id: player.assists
+  name: Assists
+  version: '1'
+  family: player_round_combat
+  description: Total assists summed at player-round grain.
+  formula_template:
+    template_id: player_assists
+    version: '1'
+    description: Assists composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: Assists is a
+      stable player_round_combat composed metric with passing mocked eval/golden coverage and
+      dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via the shared player_round_combat direct-registry-drive coverage
+      exercised by the mocked eval suite (all 14 player.* metrics resolve with the correct
+      composition type); dual-dialect compiled-SQL parity workload W19 (test_sql_compiler.py /
+      test_duckdb_governed_parity.py) is structurally byte-identical across Trino and DuckDB
+      (main. prefix drop aside); source view main.agent.agent_player_round (governed source; a thin alias over
+      main.evidence_views.v_player_round_combat) stable
+      since Phase-1a (flash columns added in Phase-1b).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - min_rounds
+  grain: player_round
+  caveats:
+  - A raw volume total; normalize by rounds for a rate comparison.
+  examples:
+  - question: Which players had the most assists in April 2026?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - total assists
+  - assist count
+  composition:
+    metric_type: simple
+    semantic_model: player_round
+    measure: assists
+- id: player.kd_diff
+  name: K/D differential
+  version: '1'
+  family: player_round_combat
+  description: Kills minus deaths at player-round grain (the K-D differential).
+  formula_template:
+    template_id: player_kd_diff
+    version: '1'
+    description: K/D differential composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: K/D differential
+      is a stable player_round_combat composed metric with passing mocked eval/golden coverage
+      and dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via golden case(s) golden.player_kd_diff
+      (expected_status=answered) in evals/data/semantic_layer_eval.jsonl; dual-dialect
+      compiled-SQL parity workload W20 (test_sql_compiler.py / test_duckdb_governed_parity.py)
+      is structurally byte-identical across Trino and DuckDB (main. prefix drop aside); source
+      view main.agent.agent_player_round (governed source; a thin alias over
+      main.evidence_views.v_player_round_combat) stable since Phase-1a (flash columns
+      added in Phase-1b).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  - min_rounds
+  grain: player_round
+  caveats:
+  - A signed volume difference (kills minus deaths), not normalized by rounds.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Which players had the best K-D differential in April 2026?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - k-d diff
+  - kd diff
+  - kill death differential
+  - k minus d
+  - kd differential
+  composition:
+    metric_type: derived
+    semantic_model: player_round
+    expression: kills - deaths
+- id: player.damage_taken_per_round
+  name: Damage taken per round
+  version: '1'
+  family: player_round_combat
+  description: Damage taken divided by round count at player-round grain.
+  formula_template:
+    template_id: player_damage_taken_per_round
+    version: '1'
+    description: Damage taken per round composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: Damage taken per
+      round is a stable player_round_combat composed metric with passing mocked eval/golden
+      coverage and dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via golden case(s) golden.player_damage_taken_per_round
+      (expected_status=answered) in evals/data/semantic_layer_eval.jsonl; dual-dialect
+      compiled-SQL parity workload W21 (test_sql_compiler.py / test_duckdb_governed_parity.py)
+      is structurally byte-identical across Trino and DuckDB (main. prefix drop aside); source
+      view main.agent.agent_player_round (governed source; a thin alias over
+      main.evidence_views.v_player_round_combat) stable since Phase-1a (flash columns
+      added in Phase-1b).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  - min_rounds
+  grain: player_round
+  caveats:
+  - Damage taken aggregates all incoming damage regardless of the source weapon.
+  - Round-grain rates are noisy on small samples; apply a min_rounds guard when ranking.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Which players took the most damage per round in April 2026?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - incoming damage per round
+  - dmg taken per round
+  composition:
+    metric_type: ratio
+    semantic_model: player_round
+    numerator: damage_taken
+    denominator: rounds
+- id: player.avg_flash_duration
+  name: Average flash duration
+  version: '1'
+  family: player_round_combat
+  description: 'Average enemy blind time per flash: total enemy flash-blind seconds divided by the number
+    of enemies flashed, summed at player-round grain then divided.'
+  formula_template:
+    template_id: player_avg_flash_duration
+    version: '1'
+    description: Average flash duration composed from player_round semantic-model measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted under the R1 graduation gate for production planning: Average flash
+      duration is a stable player_round_combat composed metric with passing mocked eval/golden
+      coverage and dual-dialect (Trino/DuckDB) compiled-SQL parity.
+    evidence:
+    - >-
+      R1 gate: mocked eval suite (cs2-agent eval run --mode mocked --suite all)
+      exercises this metric via golden case(s) eval-008, eval-034 (expected_status=answered)
+      in evals/data/semantic_layer_eval.jsonl; dual-dialect compiled-SQL parity workload W23
+      (test_duckdb_governed_parity.py) registers this float-division shape on the
+      tolerance-parity path (MetricTolerance(column='player_avg_flash_duration',
+      tolerance=0.05)), not the byte-identical W09-W22 path, because Phase-1b added the flash
+      source columns (main.agent.agent_player_round governed source, backed by
+      main.evidence_views.v_player_round_combat).
+  source_view: main.agent.agent_player_round
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - is_pistol_round
+  - team_tier
+  - team_world_rank
+  - min_rounds
+  grain: player_round
+  caveats:
+  - Measures enemy blindness only (enemies flashed and their blind seconds); team flashes and self-flashes
+    are excluded.
+  - The denominator is the count of enemies flashed; a total of zero yields NULL via NULLIF rather than
+    a divide-by-zero.
+  - Round-grain rates are noisy on small samples; apply a min_rounds guard when ranking.
+  - team_tier is the player's OWN team HLTV rank band, resolved as-of each row's match_date via
+    the agent_team_rank_asof interval bridge -- a team's current rank never leaks into historical windows.
+  - team_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    team identity" -- the two cases are not distinguishable from team_tier alone; use
+    team_world_rank IS NULL AND team IS NOT NULL to isolate the former.
+  - team_tier is an EXCLUSIVE graduated band -- 'top10' means world ranks 1-10, 'top20' means
+    ranks 11-20; a team_tier = 'top20' filter deliberately excludes the top 10. For a
+    CUMULATIVE top-N question ('teams ranked 1-N'), filter team_world_rank <= N instead.
+  examples:
+  - question: Which players had the longest average flash duration in April 2026?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - flash duration
+  - enemy flash duration
+  - avg flash duration
+  - average enemy flash duration
+  - flash blind duration
+  composition:
+    metric_type: ratio
+    semantic_model: player_round
+    numerator: enemy_flash_duration_seconds
+    denominator: enemy_flashes
+- id: team.maps_played
+  name: Maps played
+  version: '1'
+  family: team_map_outcome
+  description: Count of team-map rows at the team_map grain, one per (match, map, team_identity_key).
+  formula_template:
+    template_id: team_maps_played
+    version: '1'
+    description: Count of team_map rows composed from the team_map semantic-model maps_played measure.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted for production planning: a plain row count over the agent_team_map mart, verified
+      against a live DuckDB+MinIO bootstrap replay (dual-dialect compiled-SQL structural parity, DQ guards,
+      and a hand-checked Bo3 negative control).
+    evidence:
+    - >-
+      Dual-dialect (Trino/DuckDB) compiled-SQL structural parity confirmed via MetricSqlCompiler;
+      live DuckDB+MinIO bootstrap replay of main.agent.agent_team_map returns non-vacuous rows for every
+      map (no map dropped on the ~8.65% identity-flicker slice).
+  source_view: main.agent.agent_team_map
+  allowed_dimensions:
+  - team
+  - opponent
+  - map
+  - date
+  - event
+  - opponent_tier
+  allowed_filters:
+  - date
+  - map
+  - team
+  - opponent
+  - event
+  - opponent_tier
+  grain: team_map
+  caveats:
+  - Counts every team-map row, including the ~8.65% of maps flagged team_flicker_flag=1 (ambiguous team
+    identity resolution) -- those rows have a NULL map_won/opponent context but are still counted here.
+  - Use team.map_win_rate for a decided-only win percentage; this metric is raw volume.
+  examples:
+  - question: How many maps has each team played?
+    dimensions:
+    - team
+    filters: []
+  synonyms:
+  - maps played
+  - map count
+  - number of maps
+  composition:
+    metric_type: simple
+    semantic_model: team_map
+    measure: maps_played
+- id: team.map_win_rate
+  name: Map win rate
+  version: '1'
+  family: team_map_outcome
+  description: Maps won divided by decided maps at the team_map grain (maps_won / maps_decided).
+  formula_template:
+    template_id: team_map_win_rate
+    version: '1'
+    description: Ratio of the team_map semantic-model maps_won and maps_decided measures.
+  acceptance:
+    status: accepted
+    summary: >-
+      Accepted for production planning: a ratio composition over accepted maps_won/maps_decided
+      measures, verified against a live DuckDB+MinIO bootstrap replay (dual-dialect compiled-SQL structural
+      parity, DQ guards, and a hand-checked Bo3 negative control -- maps_won sums to the real series score).
+    evidence:
+    - >-
+      Dual-dialect (Trino/DuckDB) compiled-SQL structural parity confirmed via MetricSqlCompiler;
+      a hand-checked known Bo3 series (match_id 2391063) sums maps_won to the real 2-1 series score; the
+      internal-consistency bridge DQ guard is a hard 0-violation gate on team_flicker_flag=0 rows.
+  source_view: main.agent.agent_team_map
+  allowed_dimensions:
+  - team
+  - opponent
+  - map
+  - date
+  - event
+  - opponent_tier
+  allowed_filters:
+  - date
+  - map
+  - team
+  - opponent
+  - event
+  - opponent_tier
+  - min_maps_decided
+  default_filters:
+  - min_maps_decided >= 3
+  grain: team_map
+  caveats:
+  - map_won (and this rate) is NULL and excluded from both maps_won and maps_decided for the ~8.65% of
+    maps with team-identity flicker (COUNT(DISTINCT team_identity_key) <> 2 on that map) -- use
+    team.maps_played for total map volume, not this rate.
+  - Apply a min_maps_decided guard when ranking small samples.
+  examples:
+  - question: Which teams have the best map win rate this year?
+    dimensions:
+    - team
+    filters:
+    - min_maps_decided >= 3
+  synonyms:
+  - map win rate
+  - map win percentage
+  - maps won percentage
+  composition:
+    metric_type: ratio
+    semantic_model: team_map
+    numerator: maps_won
+    denominator: maps_decided
+- id: team.map_win_rate_vs_tier
+  name: Map win rate vs opponent tier
+  version: '1'
+  family: team_map_outcome
+  description: >-
+    Maps won divided by decided maps at the team_map grain (maps_won / maps_decided),
+    intended for grouping by opponent_tier to compare performance against graduated
+    HLTV world-rank bands. Identical composition to team.map_win_rate; distinguished
+    only by advertising opponent_tier as a first-class dimension.
+  formula_template:
+    template_id: team_map_win_rate_vs_tier
+    version: '1'
+    description: Ratio of the team_map semantic-model maps_won and maps_decided measures,
+      grouped by opponent_tier.
+  acceptance:
+    status: staged
+    summary: >-
+      Staged: identical accepted maps_won/maps_decided composition to
+      team.map_win_rate; staged pending a dedicated eval/golden slice exercising
+      opponent_tier as the primary grouping dimension.
+    evidence:
+    - >-
+      opponent_tier / opponent_world_rank are populated via a LEFT JOIN onto
+      gold.agent_team_rank_asof (as-of interval, valid_from <= match_date < valid_to)
+      that never drops a row (COALESCE(rank_tier, 'unranked') fallback); resolution
+      verified live against DuckDB+MinIO+neondb (~83.4% overall / ~87.65% of rows with
+      a resolvable opponent_hltv_id). No accepted eval/golden coverage exists yet.
+  source_view: main.agent.agent_team_map
+  allowed_dimensions:
+  - team
+  - opponent
+  - map
+  - date
+  - event
+  - opponent_tier
+  allowed_filters:
+  - date
+  - map
+  - team
+  - opponent
+  - event
+  - opponent_tier
+  - min_maps_decided
+  default_filters:
+  - min_maps_decided >= 3
+  grain: team_map
+  caveats:
+  - map_won (and this rate) is NULL and excluded from both maps_won and maps_decided for the ~8.65% of
+    maps with team-identity flicker -- those rows also carry opponent_tier = 'unranked' (no resolvable
+    opponent_hltv_id), so filtering opponent_tier != 'unranked' also excludes the flicker slice.
+  - opponent_tier = 'unranked' covers BOTH "no ranking snapshot as of match_date" and "no resolvable
+    opponent identity" -- the two cases are not distinguishable from opponent_tier alone; use
+    opponent_world_rank IS NULL AND opponent IS NOT NULL to isolate the former.
+  - Apply a min_maps_decided guard when ranking small samples within a tier.
+  examples:
+  - question: Compare map win rate by opponent tier for each team.
+    dimensions:
+    - team
+    - opponent_tier
+    filters:
+    - min_maps_decided >= 3
+  synonyms:
+  - map win rate by opponent tier
+  - map win rate vs ranked opponents
+  - performance vs top10
+  composition:
+    metric_type: ratio
+    semantic_model: team_map
+    numerator: maps_won
+    denominator: maps_decided
+- id: team.round_win_rate_per_map
+  name: Round win rate per map
+  version: '1'
+  family: team_map_outcome
+  description: Rounds won divided by total rounds played, restricted to decided maps (rounds_for_decided
+    / (rounds_for_decided + rounds_against_decided)).
+  formula_template:
+    template_id: team_round_win_rate_per_map
+    version: '1'
+    description: Derived expression over the team_map semantic-model rounds_for_decided and
+      rounds_against_decided measures.
+  acceptance:
+    status: staged
+    summary: Staged pending accepted live/eval coverage for the map-grain outcome view and semantic contract.
+    evidence:
+    - >-
+      Dual-dialect compiled-SQL structural parity confirmed via MetricSqlCompiler; DQ guards
+      verified live against DuckDB+MinIO, but no accepted eval/golden coverage exists yet for this
+      derived metric.
+  source_view: main.agent.agent_team_map
+  allowed_dimensions:
+  - team
+  - opponent
+  - map
+  - date
+  - event
+  - opponent_tier
+  allowed_filters:
+  - date
+  - map
+  - team
+  - opponent
+  - event
+  - opponent_tier
+  - min_maps_decided
+  default_filters:
+  - min_maps_decided >= 3
+  grain: team_map
+  caveats:
+  - Restricted to maps with a resolved map_won (excludes the ~8.65% identity-flicker slice) -- both the
+    numerator and denominator are the *_decided columns.
+  - A team with zero decided rounds yields NULL via NULLIF rather than a divide-by-zero.
+  examples:
+  - question: Compare round win rate per map by team on Mirage.
+    dimensions:
+    - team
+    - map
+    filters:
+    - min_maps_decided >= 3
+  synonyms:
+  - round win rate per map
+  - map round win percentage
+  composition:
+    metric_type: derived
+    semantic_model: team_map
+    expression: rounds_for_decided / NULLIF(rounds_for_decided + rounds_against_decided, 0)
+- id: team.first_half_win_rate
+  name: First half win rate
+  version: '1'
+  family: team_map_outcome
+  description: Share of decided maps in which a team won the first half (round_num 1-12), by round count.
+  formula_template:
+    template_id: team_first_half_win_rate
+    version: '1'
+    description: Ratio of the team_map semantic-model first_half_wins and maps_decided measures.
+  acceptance:
+    status: staged
+    summary: Staged pending accepted live/eval coverage for the map-grain outcome view and semantic contract.
+    evidence:
+    - >-
+      Dual-dialect compiled-SQL structural parity confirmed via MetricSqlCompiler; the
+      round-grain bridge that derives the first-half round split is verified by the internal-consistency
+      bridge DQ guard (hard 0-violation gate on team_flicker_flag=0 rows), but no accepted eval/golden
+      coverage exists yet for this metric.
+  source_view: main.agent.agent_team_map
+  allowed_dimensions:
+  - team
+  - opponent
+  - map
+  - date
+  - event
+  - opponent_tier
+  allowed_filters:
+  - date
+  - map
+  - team
+  - opponent
+  - event
+  - opponent_tier
+  - min_maps_decided
+  default_filters:
+  - min_maps_decided >= 3
+  grain: team_map
+  caveats:
+  - First half is resolved by ROUND_NUM ARITHMETIC (rounds 1-12) via the round-grain bridge, not by
+    gold_match_team_summary's own side-stint boundaries (which reset on every side swap).
+  - won_first_half (and this rate's numerator) is NULL for the ~8.65% team-identity-flicker slice and for a tied
+    first half (6-6); only the flicker slice is excluded from the denominator via maps_decided, while tied-half maps
+    remain in the denominator but contribute zero to the numerator.
+  examples:
+  - question: Which teams win the first half most often?
+    dimensions:
+    - team
+    filters:
+    - min_maps_decided >= 3
+  synonyms:
+  - first half win rate
+  - first half win percentage
+  composition:
+    metric_type: ratio
+    semantic_model: team_map
+    numerator: first_half_wins
+    denominator: maps_decided
+- id: team.second_half_win_rate
+  name: Second half win rate
+  version: '1'
+  family: team_map_outcome
+  description: Share of decided maps in which a team won the second half (round_num 13-24), by round count.
+  formula_template:
+    template_id: team_second_half_win_rate
+    version: '1'
+    description: Ratio of the team_map semantic-model second_half_wins and maps_decided measures.
+  acceptance:
+    status: staged
+    summary: Staged pending accepted live/eval coverage for the map-grain outcome view and semantic contract.
+    evidence:
+    - >-
+      Dual-dialect compiled-SQL structural parity confirmed via MetricSqlCompiler; the
+      round-grain bridge that derives the second-half round split is verified by the internal-consistency
+      bridge DQ guard (hard 0-violation gate on team_flicker_flag=0 rows), but no accepted eval/golden
+      coverage exists yet for this metric.
+  source_view: main.agent.agent_team_map
+  allowed_dimensions:
+  - team
+  - opponent
+  - map
+  - date
+  - event
+  - opponent_tier
+  allowed_filters:
+  - date
+  - map
+  - team
+  - opponent
+  - event
+  - opponent_tier
+  - min_maps_decided
+  default_filters:
+  - min_maps_decided >= 3
+  grain: team_map
+  caveats:
+  - Second half is resolved by ROUND_NUM ARITHMETIC (rounds 13-24) via the round-grain bridge, not by
+    gold_match_team_summary's own side-stint boundaries (which reset on every side swap, including the
+    round-28 overtime side-swap).
+  - won_second_half (and this rate's numerator) is NULL for the ~8.65% team-identity-flicker slice and for a tied
+    second half; only the flicker slice is excluded from the denominator via maps_decided, while tied-half maps
+    remain in the denominator but contribute zero to the numerator.
+  examples:
+  - question: Which teams win the second half most often?
+    dimensions:
+    - team
+    filters:
+    - min_maps_decided >= 3
+  synonyms:
+  - second half win rate
+  - second half win percentage
+  composition:
+    metric_type: ratio
+    semantic_model: team_map
+    numerator: second_half_wins
+    denominator: maps_decided
+- id: team.pistol_round_win_rate
+  name: Pistol round win rate
+  version: '1'
+  family: team_map_outcome
+  description: Pistol rounds won divided by pistol rounds played (round_num 1 and 13), at the team_map
+    grain.
+  formula_template:
+    template_id: team_pistol_round_win_rate
+    version: '1'
+    description: Ratio of the team_map semantic-model pistols_won and pistols_played measures.
+  acceptance:
+    status: staged
+    summary: Staged pending accepted live/eval coverage for the map-grain outcome view and semantic contract.
+    evidence:
+    - >-
+      Dual-dialect compiled-SQL structural parity confirmed via MetricSqlCompiler; the
+      round-grain bridge that derives pistol outcomes is verified by the internal-consistency bridge DQ
+      guard (hard 0-violation gate on team_flicker_flag=0 rows), but no accepted eval/golden coverage
+      exists yet for this metric.
+  source_view: main.agent.agent_team_map
+  allowed_dimensions:
+  - team
+  - opponent
+  - map
+  - date
+  - event
+  - opponent_tier
+  allowed_filters:
+  - date
+  - map
+  - team
+  - opponent
+  - event
+  - opponent_tier
+  - min_pistols_played
+  default_filters:
+  - min_pistols_played >= 6
+  grain: team_map
+  caveats:
+  - Pistol rounds are round_num 1 and 13 (resolved via the round-grain bridge), independent of the
+    team_flicker_flag -- pistols_played/pistols_won are per-identity volume and stay populated on every
+    map, including the ~8.65% identity-flicker slice.
+  - A team with zero pistol rounds played yields NULL via NULLIF rather than a divide-by-zero.
+  examples:
+  - question: Which teams have the best pistol round win rate?
+    dimensions:
+    - team
+    filters:
+    - min_pistols_played >= 6
+  synonyms:
+  - pistol win rate
+  - pistol round win percentage
+  composition:
+    metric_type: ratio
+    semantic_model: team_map
+    numerator: pistols_won
+    denominator: pistols_played
+
+- id: player.form_last_5
+  name: Player recent form (last 5 maps)
+  version: '1'
+  family: player_round_combat
+  description: Kill/death ratio at player-round grain, restricted to each player's most recent
+    maps via the recent_n_periods ordered-window (last-N) filter (default last 5).
+  formula_template:
+    template_id: player_form_last_n
+    version: '1'
+    description: KD ratio composed from player_round semantic-model measures, restricted to a
+      per-player ordered last-N-maps window.
+  acceptance:
+    status: staged
+    summary: Staged pending accepted live/eval coverage for the ordered-window / last-N
+      (recent_n_periods) primitive.
+    evidence:
+    - 'Introduces the ordered-window / last-N primitive (WindowSpec + DENSE_RANK
+      compiler wrap); staged pending R1-style graduation evidence once dual-dialect parity and
+      mocked eval coverage accumulate for this specific metric.'
+  source_view: main.evidence_views.v_player_round_combat
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - map
+  - date
+  allowed_filters:
+  - date
+  - map
+  - team
+  - player
+  - side
+  - min_rounds
+  - recent_n_periods
+  grain: player_round
+  caveats:
+  - recent_n_periods ranks periods by match_date only (day granularity); multiple maps played
+    by the same player on the same calendar date rank as a single tied period -- a known Phase-1
+    limitation of the ordered-window primitive, acceptable while this metric is staged.
+  - recent_n_periods is computed as-of the query's time_window.end (rows dated after that bound
+    never occupy a rank slot); combined with an OUTER date filter narrower than the true last-N
+    span, fewer than N qualifying rows may surface for a player.
+  - A death count of zero yields NULL via NULLIF rather than an infinite ratio.
+  - Round-grain rates are noisy on small samples; apply a min_rounds guard when ranking.
+  examples:
+  - question: What is a player's recent form (KD ratio) over their last 5 maps?
+    dimensions:
+    - player
+    - team
+    filters:
+    - recent_n_periods <= 5
+  synonyms:
+  - recent form
+  - last 5 maps
+  - form last 5
+  - recent kd
+  composition:
+    metric_type: ratio
+    semantic_model: player_round
+    numerator: kills
+    denominator: deaths
+  window:
+    order_by:
+    - date
+    partition_by:
+    - player
+    period_grain: map
+    direction: desc
+    window_scope: entity
+
+- id: player.adr_consistency
+  name: Damage consistency across maps
+  version: '1'
+  family: player_round_combat
+  description: Sample standard deviation of a player's total damage dealt PER MAP, across the
+    maps in scope -- a dispersion (variance/consistency) metric, not a rate.
+  formula_template:
+    template_id: player_adr_consistency
+    version: '1'
+    description: Dispersion (stddev_samp) of per-map summed damage_dealt, composed from the
+      player_round semantic model.
+  acceptance:
+    status: staged
+    summary: Staged pending accepted live/eval coverage for the dispersion (metric_type
+      dispersion) primitive.
+    evidence:
+    - 'Introduces the dispersion primitive (two-level per-period aggregate + outer
+      spread function); staged pending R1-style graduation evidence once dual-dialect parity
+      and mocked eval coverage accumulate for this specific metric.'
+  source_view: main.evidence_views.v_player_round_combat
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - date
+  allowed_filters:
+  - date
+  - team
+  - player
+  - side
+  - min_periods
+  default_filters:
+  - min_periods >= 3
+  grain: player_round
+  caveats:
+  - Dispersion operates on the raw per-map SUM(damage_dealt) total, not a round-normalized
+    rate (e.g. ADR); maps with different round counts are not adjusted for.
+  - A player with fewer than the min_periods (default 3) maps in scope yields no row -- the
+    single/two-map case makes stddev_samp undefined or unstable.
+  - Periods are keyed by map only (day-granularity ties across two maps on the same calendar
+    date are not distinguished by this primitive -- the ordered-window primitive has the analogous limitation).
+  examples:
+  - question: Which players had the most consistent damage output across their recent maps?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - damage consistency
+  - damage dealt consistency
+  - adr consistency
+  composition:
+    metric_type: dispersion
+    semantic_model: player_round
+    dispersion:
+      measure: damage_dealt
+      period_grain: map
+      dispersion_fn: stddev_samp
+- id: player.kd_volatility
+  name: Kill-count volatility across maps
+  version: '1'
+  family: player_round_combat
+  description: Population standard deviation of a player's total kills PER MAP, across the
+    maps in scope -- a dispersion (volatility) metric, not a rate.
+  formula_template:
+    template_id: player_kd_volatility
+    version: '1'
+    description: Dispersion (stddev_pop) of per-map summed kills, composed from the
+      player_round semantic model.
+  acceptance:
+    status: staged
+    summary: Staged pending accepted live/eval coverage for the dispersion (metric_type
+      dispersion) primitive.
+    evidence:
+    - 'Introduces the dispersion primitive (two-level per-period aggregate + outer
+      spread function); staged pending R1-style graduation evidence once dual-dialect parity
+      and mocked eval coverage accumulate for this specific metric.'
+  source_view: main.evidence_views.v_player_round_combat
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - date
+  allowed_filters:
+  - date
+  - team
+  - player
+  - side
+  - min_periods
+  default_filters:
+  - min_periods >= 3
+  grain: player_round
+  caveats:
+  - Dispersion operates on the raw per-map SUM(kills) total (a frag-count volatility proxy),
+    not a round-normalized K/D ratio -- the primitive composes ONE measure per period, not a
+    ratio composition.
+  - A player with fewer than the min_periods (default 3) maps in scope yields no row.
+  - Periods are keyed by map only (day-granularity ties across two maps on the same calendar
+    date are not distinguished by this primitive -- the ordered-window primitive has the analogous limitation).
+  examples:
+  - question: Which players have the most volatile kill counts across their recent maps?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - kill volatility
+  - kills volatility
+  - kd volatility
+  composition:
+    metric_type: dispersion
+    semantic_model: player_round
+    dispersion:
+      measure: kills
+      period_grain: map
+      dispersion_fn: stddev_pop
+- id: player.adr_cv
+  name: Damage coefficient of variation across maps
+  version: '1'
+  family: player_round_combat
+  description: Coefficient of variation (stddev / mean) of a player's total damage dealt PER
+    MAP, across the maps in scope -- a scale-normalized dispersion metric.
+  formula_template:
+    template_id: player_adr_cv
+    version: '1'
+    description: Dispersion (coefficient_of_variation) of per-map summed damage_dealt, composed
+      from the player_round semantic model.
+  acceptance:
+    status: staged
+    summary: Staged pending accepted live/eval coverage for the dispersion (metric_type
+      dispersion) primitive.
+    evidence:
+    - 'Introduces the dispersion primitive (two-level per-period aggregate + outer
+      spread function); staged pending R1-style graduation evidence once dual-dialect parity
+      and mocked eval coverage accumulate for this specific metric.'
+  source_view: main.evidence_views.v_player_round_combat
+  allowed_dimensions:
+  - player
+  - team
+  - side
+  - date
+  allowed_filters:
+  - date
+  - team
+  - player
+  - side
+  - min_periods
+  default_filters:
+  - min_periods >= 3
+  grain: player_round
+  caveats:
+  - Dispersion operates on the raw per-map SUM(damage_dealt) total, not a round-normalized
+    rate (e.g. ADR); maps with different round counts are not adjusted for.
+  - A player with fewer than the min_periods (default 3) maps in scope yields no row.
+  - Coefficient of variation is undefined (NULL, via NULLIF) when the mean per-map damage is
+    zero.
+  examples:
+  - question: Which players have the most scale-normalized variable damage output across
+      their recent maps?
+    dimensions:
+    - player
+    - team
+    filters: []
+  synonyms:
+  - damage cv
+  - adr cv
+  - damage coefficient of variation
+  composition:
+    metric_type: dispersion
+    semantic_model: player_round
+    dispersion:
+      measure: damage_dealt
+      period_grain: map
+      dispersion_fn: coefficient_of_variation

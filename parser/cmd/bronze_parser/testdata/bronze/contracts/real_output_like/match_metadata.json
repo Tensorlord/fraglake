@@ -1,0 +1,18 @@
+{
+  "match_id": "fixture-match",
+  "map_name": "de_mirage",
+  "date": "2026-01-01T00:00:00Z",
+  "tick_rate": 64.0,
+  "duration": 4096,
+  "team_ct": {
+    "name": "CT_FIX",
+    "players": ["Fixture CT"]
+  },
+  "team_t": {
+    "name": "T_FIX",
+    "players": ["Fixture T"]
+  },
+  "score_ct": 13,
+  "score_t": 11,
+  "server_name": "fixture-server"
+}

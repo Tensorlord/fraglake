@@ -1,0 +1,192 @@
+version: 2
+
+# ============================================================================
+# fact_map_outcome — windowed DQ suite (specs/fact_map_outcome.md
+# §6, specs/_crosscutting.md DQ conventions).
+#
+# The terminal fact is a PYTHON model, so its schema contract uses the
+# schema_contract macro (DESCRIBEs the on-disk Delta table — delta_path
+# override to the v2 parallel prefix, DD18).
+#
+# identity_canonical_coverage_windowed thresholds: rates-only, re-derived from
+# measured v2 window builds with a 5pp margin (card §6: derive_at_build;
+# legacy references documented, not copied). Measured values are recorded next
+# to each instantiation.
+# ============================================================================
+
+models:
+  - name: fact_map_outcome
+    description: >
+      gold_v2 L4 fact: one row per team per map
+      (match_id, map_partition, team_identity_key). Volume atoms, half/pistol
+      splits by round-num arithmetic, and opponent-relative outcomes under the
+      flicker NULL policy. Absorbs v_team_map_outcome in full. Spec card:
+      specs/fact_map_outcome.md.
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            # v2 parallel prefix (DD18) — the macro default would resolve the
+            # FROZEN legacy warehouse/gold/ prefix.
+            delta_path: "{{ gold_v2_delta_path('fact_map_outcome') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: team_identity_key, data_type: VARCHAR}
+              - {name: match_date, data_type: DATE}
+              - {name: match_key, data_type: BIGINT}
+              # On-disk the write path casts NTZ -> UTC
+              # (delta_writer._cast_ntz_timestamps_to_utc), so DESCRIBE on the
+              # Delta reports TIMESTAMPTZ. The v2 "plain TIMESTAMP"
+              # standardization (_crosscutting.md) holds at the int/logical
+              # level; the physical type follows the shared writer.
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: team_identity_status, data_type: VARCHAR}
+              - {name: team_clan_name, data_type: VARCHAR}
+              - {name: team_id, data_type: INTEGER}
+              - {name: team_name, data_type: VARCHAR}
+              - {name: team_counts, data_type: BIGINT}
+              - {name: team_flicker_flag, data_type: INTEGER}
+              - {name: rounds_played, data_type: BIGINT}
+              - {name: rounds_for, data_type: BIGINT}
+              - {name: kills, data_type: BIGINT}
+              - {name: deaths, data_type: BIGINT}
+              - {name: trade_kills, data_type: BIGINT}
+              - {name: damage_dealt, data_type: BIGINT}
+              - {name: team_damage, data_type: BIGINT}
+              - {name: plants, data_type: BIGINT}
+              - {name: defuse_attempts, data_type: BIGINT}
+              - {name: successful_defuses, data_type: BIGINT}
+              - {name: opening_kills, data_type: BIGINT}
+              - {name: rounds_won_after_opening_kill, data_type: BIGINT}
+              - {name: eco_rounds, data_type: BIGINT}
+              - {name: eco_round_wins, data_type: BIGINT}
+              - {name: force_rounds, data_type: BIGINT}
+              - {name: force_round_wins, data_type: BIGINT}
+              - {name: full_rounds, data_type: BIGINT}
+              - {name: full_round_wins, data_type: BIGINT}
+              - {name: overtime_played, data_type: INTEGER}
+              - {name: first_half_rounds_for, data_type: BIGINT}
+              - {name: first_half_rounds_played, data_type: BIGINT}
+              - {name: second_half_rounds_for, data_type: BIGINT}
+              - {name: second_half_rounds_played, data_type: BIGINT}
+              - {name: pistols_played, data_type: BIGINT}
+              - {name: pistols_won, data_type: BIGINT}
+              - {name: opponent_team_identity_key, data_type: VARCHAR}
+              - {name: opponent_hltv_id, data_type: INTEGER}
+              - {name: opponent_name, data_type: VARCHAR}
+              - {name: rounds_against, data_type: BIGINT}
+              - {name: round_diff, data_type: BIGINT}
+              - {name: map_won, data_type: INTEGER}
+              - {name: won_first_half, data_type: INTEGER}
+              - {name: won_second_half, data_type: INTEGER}
+              - {name: overtime_rounds_won, data_type: BIGINT}
+              - {name: map_decided, data_type: INTEGER}
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, team_identity_key]
+          config:
+            tags: ['gold_v2', 'dq']
+      # Cross-column consistency (card §6; windowed).
+      - no_rows_where_windowed:
+          description: "Flicker NULL policy: flagged rows have no opponent-relative outcomes."
+          arguments:
+            predicate: "team_flicker_flag = 1 AND (map_won IS NOT NULL OR rounds_against IS NOT NULL OR opponent_team_identity_key IS NOT NULL)"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Non-flicker two-team maps must have an opponent row."
+          arguments:
+            predicate: "team_flicker_flag = 0 AND team_counts = 2 AND opponent_team_identity_key IS NULL"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "map_decided = 1 iff map_won IS NOT NULL."
+          arguments:
+            predicate: "(map_decided = 1 AND map_won IS NULL) OR (map_decided = 0 AND map_won IS NOT NULL)"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Round-for reconciliation on non-flicker rows."
+          arguments:
+            predicate: "team_flicker_flag = 0 AND rounds_for <> first_half_rounds_for + second_half_rounds_for + overtime_rounds_won"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "At most two pistol rounds played per map."
+          arguments:
+            predicate: "pistols_played > 2"
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, tests: [not_null_windowed]}
+      - {name: map_partition, tests: [not_null_windowed]}
+      - {name: team_identity_key, tests: [not_null_windowed]}
+      - {name: match_date, tests: [not_null_windowed]}
+      - {name: team_counts, tests: [not_null_windowed]}
+      - {name: team_flicker_flag, tests: [not_null_windowed]}
+      - {name: map_decided, tests: [not_null_windowed]}
+      - name: team_hltv_id
+        description: >
+          Canonical HLTV team id (DD3: nullable, rows kept under C8 keep_all).
+          FK to dim_team.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; keep_all means unmapped identities are EXPECTED). Measured: window 2026-03-17 nonnull 88.02% / dangling 0.00%; window 2026-03-10 nonnull 100.00% / dangling 0.00%. Floor = worst nonnull (88.02) - 5pp = 83.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 83.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team_flicker_flag
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: [0, 1]
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: map_won
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: [0, 1]
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: won_first_half
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: [0, 1]
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: won_second_half
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: [0, 1]
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: map_decided
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: [0, 1]
+              config:
+                tags: ['gold_v2', 'dq']

@@ -1,0 +1,110 @@
+name: gold_layer
+version: "1.0.0"
+config-version: 2
+
+require-dbt-version: ">=1.10.0"
+
+profile: gold_layer
+
+model-paths:
+  - models
+analysis-paths:
+  - analyses
+test-paths:
+  - tests/dbt
+  - tests/gold
+seed-paths:
+  - seeds
+macro-paths:
+  - macros
+snapshot-paths:
+  - snapshots
+
+clean-targets:
+  - target
+  - dbt_packages
+
+on-run-start:
+  # DuckDB-only: this PERSISTENT SECRET DDL is DuckDB syntax. Guard it so a run on any
+  # non-DuckDB target isn't aborted by DuckDB-only DDL.
+  # (The schema_contract test also requires the DuckDB target — see
+  # macros/test_schema_contract.sql and docs/schema_evolution_policy.md.)
+  # OVH_S3_* is the required shared object-storage contract. DuckDB's S3
+  # secret takes a bare endpoint and a separate SSL flag, so the endpoint goes
+  # through lake_s3_endpoint_host (macros/lake_s3_contract.sql), which applies
+  # the cs_platform_common.lake_access endpoint rule. The bucket is checked here
+  # too, so a blank OVH_S3_BUCKET fails the run naming it before any source read
+  # (source properties cannot call macros).
+  # SCOPE: pin the secret to the configured bucket's key prefix.
+  # Without it the secret sits at the generic s3:// scope, where DuckDB's
+  # longest-prefix resolution can lose a tie to ANY stale ambient persistent
+  # secret on the host and silently route delta_scan traffic to the wrong
+  # endpoint. The bucket-prefixed scope is strictly longer than s3://, so this
+  # secret wins deterministically.
+  - >-
+    {% if target.type == 'duckdb' %}
+    {% do lake_s3_bucket() %}
+    CREATE OR REPLACE PERSISTENT SECRET _minio_gold (
+      TYPE S3,
+      KEY_ID '{{ env_var("OVH_S3_ACCESS_KEY_ID") | replace("'", "''") }}',
+      SECRET '{{ env_var("OVH_S3_SECRET_ACCESS_KEY") | replace("'", "''") }}',
+      ENDPOINT '{{ lake_s3_endpoint_host(env_var("OVH_S3_ENDPOINT_URL")) }}',
+      REGION '{{ env_var("OVH_S3_REGION") }}',
+      URL_STYLE 'path',
+      USE_SSL true,
+      SCOPE 's3://{{ lake_s3_bucket() }}/'
+    )
+    {% else %}
+    SELECT 1
+    {% endif %}
+
+dispatch:
+  - macro_namespace: dbt
+    search_order:
+      - gold_layer
+      - dbt
+
+seeds:
+  gold_layer:
+    map_radar_calibration:
+      +schema: gold
+      +column_types:
+        map_name: varchar
+        world_min_x: integer
+        world_max_x: integer
+        world_min_y: integer
+        world_max_y: integer
+        pos_x: integer
+        pos_y: integer
+        scale: double
+        img_size: integer
+        radar_image: varchar
+      # No +properties.location here: dbt-duckdb never
+      # writes a seed to Delta/S3, only into the local .duckdb file. The
+      # seed reaches Delta through the explicit map_radar_calibration_delta.py
+      # publish model (B5) instead (no current consumer).
+
+models:
+  gold_layer:
+    +materialized: table
+    staging:
+      +schema: gold_stage
+      +materialized: table
+      +on_table_exists: replace
+    marts:
+      +materialized: table
+      +on_table_exists: replace
+      # P0.2, DD18: schema/tag moved from the marts/ level down to the
+      # per-layer subdirectories so gold_v2 is fully isolated. dbt MERGES `tags`
+      # hierarchically, so leaving +tags:[gold] on marts/ would tag every gold_v2
+      # model as `gold` too — the legacy driver (`+tag:gold`) would then select and
+      # build v2 models. gold_v2 models carry ONLY the `gold_v2` tag and write only
+      # to the parallel warehouse/gold_v2/ prefix; legacy gold/ is FROZEN.
+      gold:
+        +schema: gold
+        +tags:
+          - gold
+      gold_v2:
+        +schema: gold_v2
+        +tags:
+          - gold_v2

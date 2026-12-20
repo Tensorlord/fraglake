@@ -1,0 +1,128 @@
+rating_version: player_strength_v1
+# gold_schema_version tags the canonical gold-layer input schema.  Set to
+# "canonical_identity_2026_06" for the gold that introduced dim_players /
+# dim_team, unifying player_canonical_name
+# resolution to one-per-hltv_player_id.  This field enters the config_hash so
+# ratings derived from this canonical gold get a distinct, principled hash that
+# will NOT collide with the pre-canonical-gold 19daeebc ratings.
+# Key narrowing to player_steam_id stops per-map identity splits.
+gold_schema_version: canonical_identity_2026_06
+initial_mu: 25.0
+initial_sigma: 8.333
+max_sigma: 9.5
+inactivity_drift_per_day: 0.15
+z_clip: 3.0
+dashboard_scale:
+  mu_multiplier: 20.0
+  mu_offset: 50.0
+  conservative_sigma_multiplier: 1.0
+provisional_thresholds:
+  min_matches: 15
+  min_observations: 200
+  max_days_since_update: 45
+# Render-time covariance constants: the cross-component Pearson rho
+# matrix (measured, n=1089) + the missing-component prior fills.
+# Used ONLY by the Trino/template render of the overall-sigma pooling in
+# views.py; these are intentionally NOT part of config_hash (see config.py
+# to_dict()), so they stay 550312aa. Only (a<b) pairs are stored; the render
+# lookup is symmetric. combat-utility rho = -0.000 (~zero) is documented but its
+# cross-term is skipped by the rho==0 render guard.
+component_correlations:
+  - {a: combat,  b: opening, rho: 0.632}
+  - {a: combat,  b: trading, rho: 0.442}
+  - {a: combat,  b: clutch,  rho: 0.408}
+  - {a: opening, b: trading, rho: 0.419}
+  - {a: opening, b: clutch,  rho: 0.141}
+  - {a: trading, b: clutch,  rho: 0.101}
+  - {a: combat,  b: utility, rho: -0.000}
+  - {a: opening, b: utility, rho: -0.037}
+  - {a: trading, b: utility, rho: -0.052}
+  - {a: clutch,  b: utility, rho: -0.053}
+# Missing-component prior fills (2x initial_sigma widening heuristic):
+# kalman_sigma = 2 * 8.333; dashboard_uncertainty = 2 * 20.0.
+missing_component_fill:
+  kalman_sigma: 16.666
+  dashboard_uncertainty: 40.0
+components:
+  combat:
+    enabled: true
+    include_in_overall: true
+    overall_weight: 0.50
+    metrics:
+      kills_per_round:
+        enabled: true
+        weight: 0.45
+        min_opportunities: 12
+      damage_per_round:
+        enabled: true
+        weight: 0.35
+        min_opportunities: 12
+      survival_rate:
+        enabled: true
+        weight: 0.20
+        min_opportunities: 12
+  opening:
+    enabled: true
+    include_in_overall: true
+    overall_weight: 0.20
+    metrics:
+      opening_kill_rate:
+        enabled: true
+        weight: 0.60
+        min_opportunities: 8
+      opening_death_rate:
+        enabled: true
+        weight: 0.40
+        min_opportunities: 8
+  trading:
+    enabled: true
+    include_in_overall: true
+    overall_weight: 0.15
+    metrics:
+      trade_kill_conversion_rate:
+        enabled: true
+        weight: 0.55
+        min_opportunities: 8
+      traded_death_rate:
+        enabled: true
+        weight: 0.45
+        min_opportunities: 8
+  utility:
+    enabled: true
+    include_in_overall: true
+    overall_weight: 0.05
+    metrics:
+      flash_assists_per_round:
+        enabled: true
+        weight: 0.40
+        min_opportunities: 10
+      utility_damage_per_round:
+        enabled: true
+        weight: 0.60
+        min_opportunities: 10
+  clutch:
+    enabled: true
+    include_in_overall: true
+    overall_weight: 0.10
+    metrics:
+      clutch_win_rate:
+        enabled: true
+        weight: 0.70
+        min_opportunities: 3
+      multikill_conversion_rate:
+        enabled: true
+        weight: 0.30
+        min_opportunities: 5
+  sniping:
+    enabled: true
+    include_in_overall: false
+    overall_weight: 0.0
+    metrics:
+      awp_kill_share:
+        enabled: true
+        weight: 1.0
+        min_opportunities: 5
+      sniper_duel_win_rate:
+        enabled: false
+        weight: 0.0
+        min_opportunities: 5

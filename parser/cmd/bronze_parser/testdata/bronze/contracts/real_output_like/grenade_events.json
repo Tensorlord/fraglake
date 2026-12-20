@@ -1,0 +1,31 @@
+[
+  {
+    "event_id": "fixture:1:116:grenade_event:1",
+    "tick": 110,
+    "match_id": "fixture-match",
+    "round_num": 1,
+    "round_start_count": 0,
+    "game_time": 12.0,
+    "round_start_tick": 64,
+    "round_time_from_freeze_start": 6.0,
+    "round_time_from_freeze_end": 2.0,
+    "round_time_from_freeze_end_source": "freeze_end",
+    "is_bomb_planted": false,
+    "bomb_plant_tick": null,
+    "bomb_time_remaining": null,
+    "bomb_time_since_plant": null,
+    "projectile_id": 101,
+    "entity_id": null,
+    "thrower_steam_id": 76561198000000001,
+    "thrower_name": "Fixture T",
+    "thrower_team": 2,
+    "thrower_clan_name": "T_FIX",
+    "thrower_last_place_name": "A Main",
+    "throw_position": {
+      "x": 1.0,
+      "y": 1.5,
+      "z": 2.0
+    },
+    "grenade_type": 44
+  }
+]

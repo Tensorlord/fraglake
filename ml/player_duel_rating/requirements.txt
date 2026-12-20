@@ -1,0 +1,9 @@
+# Install a CUDA-enabled PyTorch build on the development GPU machine; CI uses the CPU wheel.
+torch
+duckdb>=1.1,<2.0
+numpy
+pyarrow
+PyYAML
+psycopg[binary]
+# cs-platform-common (lake_access, weapon_prices) is installed editable from the repository, not from here:
+# python -m pip install -e "<repo>/common" (see common/README.md; a relative -e path in this file would break).

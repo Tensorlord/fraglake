@@ -1,0 +1,202 @@
+{
+  "applied_at": "2026-07-24T13:13:29.010604+00:00",
+  "properties_manifest": "silver\\pipeline\\delta_table_properties.yaml",
+  "properties": {
+    "delta.targetFileSize": "134217728",
+    "delta.deletedFileRetentionDuration": "interval 168 hours",
+    "delta.logRetentionDuration": "interval 720 hours",
+    "delta.checkpointInterval": "10"
+  },
+  "tables": {
+    "bomb_defuses": {
+      "version_before": 241,
+      "version_after": 242,
+      "configuration": {
+        "delta.targetFileSize": "134217728",
+        "delta.checkpointInterval": "10",
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.logRetentionDuration": "interval 720 hours"
+      }
+    },
+    "bomb_pickup_drop_events": {
+      "version_before": 241,
+      "version_after": 242,
+      "configuration": {
+        "delta.targetFileSize": "134217728",
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.logRetentionDuration": "interval 720 hours",
+        "delta.checkpointInterval": "10"
+      }
+    },
+    "bomb_plant_events": {
+      "version_before": 241,
+      "version_after": 242,
+      "configuration": {
+        "delta.logRetentionDuration": "interval 720 hours",
+        "delta.checkpointInterval": "10",
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.targetFileSize": "134217728"
+      }
+    },
+    "damage_events": {
+      "version_before": 332,
+      "version_after": 333,
+      "configuration": {
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.targetFileSize": "134217728",
+        "delta.logRetentionDuration": "interval 720 hours",
+        "delta.checkpointInterval": "10"
+      }
+    },
+    "dq_rejected_maps": {
+      "version_before": 3,
+      "version_after": 4,
+      "configuration": {
+        "delta.targetFileSize": "134217728",
+        "delta.checkpointInterval": "10",
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.logRetentionDuration": "interval 720 hours"
+      }
+    },
+    "economy_events": {
+      "version_before": 381,
+      "version_after": 382,
+      "configuration": {
+        "delta.targetFileSize": "134217728",
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.checkpointInterval": "10",
+        "delta.logRetentionDuration": "interval 720 hours"
+      }
+    },
+    "event_index": {
+      "version_before": 142,
+      "version_after": 143,
+      "configuration": {
+        "delta.checkpointInterval": "10",
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.logRetentionDuration": "interval 720 hours",
+        "delta.targetFileSize": "134217728"
+      }
+    },
+    "event_state_availability": {
+      "version_before": 247,
+      "version_after": 248,
+      "configuration": {
+        "delta.checkpointInterval": "10",
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.targetFileSize": "134217728",
+        "delta.logRetentionDuration": "interval 720 hours"
+      }
+    },
+    "flash_events": {
+      "version_before": 62,
+      "version_after": 63,
+      "configuration": {
+        "delta.checkpointInterval": "10",
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.logRetentionDuration": "interval 720 hours",
+        "delta.targetFileSize": "134217728"
+      }
+    },
+    "freeze_events": {
+      "version_before": 53,
+      "version_after": 54,
+      "configuration": {
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.targetFileSize": "134217728",
+        "delta.logRetentionDuration": "interval 720 hours",
+        "delta.checkpointInterval": "10"
+      }
+    },
+    "grenade_events": {
+      "version_before": 62,
+      "version_after": 63,
+      "configuration": {
+        "delta.targetFileSize": "134217728",
+        "delta.checkpointInterval": "10",
+        "delta.logRetentionDuration": "interval 720 hours",
+        "delta.deletedFileRetentionDuration": "interval 168 hours"
+      }
+    },
+    "kill_events": {
+      "version_before": 333,
+      "version_after": 334,
+      "configuration": {
+        "delta.targetFileSize": "134217728",
+        "delta.checkpointInterval": "10",
+        "delta.logRetentionDuration": "interval 720 hours",
+        "delta.deletedFileRetentionDuration": "interval 168 hours"
+      }
+    },
+    "match_metadata": {
+      "version_before": 122,
+      "version_after": 123,
+      "configuration": {
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.logRetentionDuration": "interval 720 hours",
+        "delta.targetFileSize": "134217728",
+        "delta.checkpointInterval": "10"
+      }
+    },
+    "player_event_states": {
+      "version_before": 453,
+      "version_after": 454,
+      "configuration": {
+        "delta.targetFileSize": "134217728",
+        "delta.logRetentionDuration": "interval 720 hours",
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.checkpointInterval": "10"
+      }
+    },
+    "player_states": {
+      "version_before": 11613,
+      "version_after": 11614,
+      "configuration": {
+        "delta.logRetentionDuration": "interval 720 hours",
+        "delta.checkpointInterval": "10",
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.targetFileSize": "134217728"
+      }
+    },
+    "round_events": {
+      "version_before": 53,
+      "version_after": 54,
+      "configuration": {
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.logRetentionDuration": "interval 720 hours",
+        "delta.targetFileSize": "134217728",
+        "delta.checkpointInterval": "10"
+      }
+    },
+    "team_event_states": {
+      "version_before": 144,
+      "version_after": 145,
+      "configuration": {
+        "delta.targetFileSize": "134217728",
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.checkpointInterval": "10",
+        "delta.logRetentionDuration": "interval 720 hours"
+      }
+    },
+    "team_states": {
+      "version_before": 241,
+      "version_after": 242,
+      "configuration": {
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.checkpointInterval": "10",
+        "delta.logRetentionDuration": "interval 720 hours",
+        "delta.targetFileSize": "134217728"
+      }
+    },
+    "weapon_fire_events": {
+      "version_before": 369,
+      "version_after": 370,
+      "configuration": {
+        "delta.checkpointInterval": "10",
+        "delta.targetFileSize": "134217728",
+        "delta.deletedFileRetentionDuration": "interval 168 hours",
+        "delta.logRetentionDuration": "interval 720 hours"
+      }
+    }
+  }
+}

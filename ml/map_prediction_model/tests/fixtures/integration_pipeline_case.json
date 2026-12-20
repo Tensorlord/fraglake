@@ -1,0 +1,62 @@
+{
+  "request": {
+    "match_datetime": "2026-03-01 18:00:00",
+    "best_of": 3,
+    "match_format": "Online",
+    "team_x_hltv_id": 6665,
+    "team_y_hltv_id": 4608
+  },
+  "tolerance": {
+    "abs": 1e-9,
+    "decider_sum_abs": 1e-9
+  },
+  "fetched_rows": [
+    {
+      "candidate_map": "Mirage",
+      "x_strength": 0.7
+    },
+    {
+      "candidate_map": "Ancient",
+      "x_strength": 0.9
+    },
+    {
+      "candidate_map": "Nuke",
+      "x_strength": 0.2
+    }
+  ],
+  "model_outputs": {
+    "occurrence_positive_probs": [
+      0.8,
+      0.8,
+      0.1
+    ],
+    "decider_positive_probs": [
+      0.9,
+      0.9,
+      0.2
+    ]
+  },
+  "expected_predictions": [
+    {
+      "candidate_map": "Ancient",
+      "p_occurrence": 0.8,
+      "p_decider": 0.45,
+      "occurrence_rank": 1,
+      "decider_rank": 1
+    },
+    {
+      "candidate_map": "Mirage",
+      "p_occurrence": 0.8,
+      "p_decider": 0.45,
+      "occurrence_rank": 2,
+      "decider_rank": 2
+    },
+    {
+      "candidate_map": "Nuke",
+      "p_occurrence": 0.1,
+      "p_decider": 0.1,
+      "occurrence_rank": 3,
+      "decider_rank": 3
+    }
+  ]
+}

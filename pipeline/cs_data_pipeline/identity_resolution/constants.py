@@ -1,0 +1,17 @@
+"""Shared string constants for identity resolution decisions."""
+
+STATUS_CONFIRMED = "confirmed"
+STATUS_AUTO_CONFIDENT = "auto_confident"
+STATUS_NEEDS_REVIEW = "needs_review"
+STATUS_UNRESOLVED = "unresolved"
+
+METHOD_KNOWN_STEAM_ID = "known_steam_id"
+METHOD_NORMALIZED_EXACT = "normalized_exact"
+METHOD_TEAM_ALIAS = "team_alias"
+METHOD_SAFE_AFFIX = "safe_affix"
+METHOD_FUZZY_UNIQUE = "fuzzy_unique"
+METHOD_COMPLEMENT_INFERRED = "complement_inferred"
+METHOD_ROSTER_VOTE = "roster_vote"
+METHOD_UNRESOLVED = "unresolved"
+METHOD_CONFLICT = "conflict"
+METHOD_MANUAL_OVERRIDE = "manual_override"

@@ -1,0 +1,299 @@
+{
+  "candidate_model_version": null,
+  "current_production_or_baseline_version": null,
+  "candidate": {
+    "source": "challenger_training_report",
+    "status": "fail",
+    "target": "team_pick_unordered_v2",
+    "registered_model_name": null,
+    "registered_model_version": null,
+    "model_uri": null,
+    "run_id": null,
+    "reason": "missing_mlflow_registration",
+    "missing_fields": [
+      "registered_model_name",
+      "registered_model_version",
+      "model_uri",
+      "run_id"
+    ]
+  },
+  "production_or_baseline": {
+    "source": "production_or_baseline_training_report",
+    "status": "missing",
+    "target": "team_pick_unordered_v2",
+    "registered_model_name": null,
+    "registered_model_version": null,
+    "model_uri": null,
+    "run_id": null,
+    "reason": "production_or_baseline_report_missing",
+    "missing_fields": []
+  },
+  "target_gate_evaluation": {
+    "target": "team_pick_unordered_v2",
+    "baseline_available": false,
+    "metric_name": "binary_logloss",
+    "primary_metric": {
+      "challenger": 0.32421137303671005,
+      "production": null,
+      "absolute_delta": null,
+      "required_relative_improvement": 0.0,
+      "required_absolute_improvement": null,
+      "pass": false
+    },
+    "calibration_ece": {
+      "challenger": 0.007736957855158483,
+      "production": null,
+      "max_allowed_increase": 0.005,
+      "max_allowed_value": 0.05,
+      "delta_check": {
+        "configured": false,
+        "pass": true
+      },
+      "absolute_check": {
+        "configured": true,
+        "observed": 0.007736957855158483,
+        "threshold": 0.05,
+        "comparison": "challenger_ece <= max_ece",
+        "pass": true
+      },
+      "pass": true
+    },
+    "calibration_max_error": {
+      "challenger": 0.07100547928732681,
+      "production": null,
+      "max_allowed_increase": null,
+      "max_allowed_value": 0.2,
+      "delta_check": {
+        "configured": false,
+        "pass": true
+      },
+      "absolute_check": {
+        "configured": true,
+        "observed": 0.07100547928732681,
+        "threshold": 0.2,
+        "comparison": "challenger_max_calibration_error <= max_max_error",
+        "pass": true
+      },
+      "pass": true
+    },
+    "calibration": {
+      "thresholds": {
+        "max_ece_increase": 0.005,
+        "max_ece": 0.05,
+        "max_max_error_increase": null,
+        "max_max_error": 0.2
+      },
+      "pass": false
+    },
+    "slice_guardrail": {
+      "metric": "binary_logloss",
+      "critical_dimensions": [
+        "best_of",
+        "match_format",
+        "candidate_map",
+        "team_tier"
+      ],
+      "max_metric_increase": 0.01,
+      "max_regressed_slices": 0,
+      "comparison": {
+        "compared_slice_count": 0,
+        "regressed_slice_count": 0,
+        "regressions": []
+      },
+      "pass": false
+    },
+    "data_quality": {
+      "status": "pass",
+      "pass": true,
+      "reason": null,
+      "failures": [],
+      "checks": {
+        "input_rows": {
+          "row_count": {
+            "configured": true,
+            "pass": true,
+            "observed": 71890.0,
+            "threshold": 1.0,
+            "failure": null
+          },
+          "train_row_count": {
+            "configured": true,
+            "pass": true,
+            "observed": 57512.0,
+            "threshold": 1.0,
+            "failure": null
+          },
+          "test_row_count": {
+            "configured": true,
+            "pass": true,
+            "observed": 14378.0,
+            "threshold": 1.0,
+            "failure": null
+          }
+        },
+        "label_freshness": {
+          "configured": true,
+          "required": true,
+          "pass": true,
+          "latest_label_datetime_utc": "2026-07-09T10:30:00+00:00",
+          "observed_label_staleness_hours": 6.783021255555556,
+          "max_label_staleness_hours": 168.0
+        },
+        "delayed_labels": {
+          "status": "current",
+          "pass": true,
+          "latest_label_datetime_utc": "2026-07-09T10:30:00+00:00",
+          "observed_label_staleness_hours": 6.783021255555556,
+          "max_label_staleness_hours": 168.0
+        },
+        "active_map_pool": {
+          "configured": true,
+          "required": true,
+          "pass": true,
+          "active_maps": [
+            "ancient",
+            "anubis",
+            "dust",
+            "inferno",
+            "mirage",
+            "nuke",
+            "overpass"
+          ],
+          "observed_candidate_maps": [
+            "ancient",
+            "anubis",
+            "dust",
+            "inferno",
+            "mirage",
+            "nuke",
+            "overpass"
+          ],
+          "unexpected_candidate_maps": [],
+          "unexpected_row_rate": 0.0,
+          "max_unexpected_row_rate": 0.0,
+          "legacy_row_rate": 0.0,
+          "max_legacy_row_rate": 0.0
+        },
+        "target_completeness": {
+          "configured": true,
+          "required": true,
+          "pass": true,
+          "profile": {
+            "row_count": 71890.0,
+            "train_row_count": 57512.0,
+            "test_row_count": 14378.0,
+            "label_col": "is_team_pick_unordered_label"
+          }
+        }
+      },
+      "profile": {
+        "category_drift": {
+          "train_rows": 57512,
+          "test_rows": 14378,
+          "columns": {
+            "candidate_map": {
+              "total_variation_distance": 0.0,
+              "new_category_rate": 0.0,
+              "new_categories_in_test": [],
+              "train_unique_categories": 7,
+              "test_unique_categories": 7
+            },
+            "match_format": {
+              "total_variation_distance": 0.03091528724440118,
+              "new_category_rate": 0.0,
+              "new_categories_in_test": [],
+              "train_unique_categories": 2,
+              "test_unique_categories": 2
+            },
+            "best_of": {
+              "total_variation_distance": 0.0036514118792599862,
+              "new_category_rate": 0.0,
+              "new_categories_in_test": [],
+              "train_unique_categories": 2,
+              "test_unique_categories": 2
+            }
+          },
+          "max_total_variation_distance": 0.25,
+          "max_new_category_rate": 0.05,
+          "min_rows_per_split": 100,
+          "skipped": false
+        },
+        "v2_active_pool": {
+          "enabled": true,
+          "active_maps": [
+            "ancient",
+            "anubis",
+            "dust",
+            "inferno",
+            "mirage",
+            "nuke",
+            "overpass"
+          ],
+          "observed_candidate_maps": [
+            "ancient",
+            "anubis",
+            "dust",
+            "inferno",
+            "mirage",
+            "nuke",
+            "overpass"
+          ],
+          "unexpected_candidate_maps": [],
+          "unexpected_row_count": 0,
+          "unexpected_row_rate": 0.0,
+          "max_unexpected_row_rate": 0.0,
+          "legacy_row_count": 0,
+          "legacy_row_rate": 0.0,
+          "max_legacy_row_rate": 0.0
+        }
+      }
+    },
+    "rolling_backtest": {
+      "status": "pass",
+      "pass": true,
+      "fold_count": 38,
+      "window_count": 38,
+      "primary_metric_value": 0.32421137303671005,
+      "failures": []
+    },
+    "all_gates_pass": false,
+    "registry_reference": {
+      "status": "fail",
+      "target": "team_pick_unordered_v2",
+      "missing_fields": [
+        "registered_model_name",
+        "registered_model_version",
+        "model_uri",
+        "run_id"
+      ],
+      "reason": "missing_mlflow_registration"
+    },
+    "model_versions": {
+      "candidate": {
+        "status": "fail",
+        "target": "team_pick_unordered_v2",
+        "missing_fields": [
+          "registered_model_name",
+          "registered_model_version",
+          "model_uri",
+          "run_id"
+        ],
+        "reason": "missing_mlflow_registration"
+      },
+      "baseline": {
+        "status": "missing",
+        "target": "team_pick_unordered_v2",
+        "reason": "production_or_baseline_report_missing"
+      }
+    }
+  },
+  "promotion_handoff": {
+    "status": "not_promotable",
+    "action": "do_not_promote",
+    "promote_command_allowed": false,
+    "candidate_matches_current": false,
+    "candidate_model_version": null,
+    "current_production_or_baseline_version": null,
+    "reason": "release gates did not pass"
+  }
+}

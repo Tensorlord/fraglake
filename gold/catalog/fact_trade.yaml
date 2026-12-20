@@ -1,0 +1,100 @@
+version: 1
+kind: catalog_target
+target:
+  name: fact_trade
+  relation: warehouse/gold_v2/fact_trade
+  kind: fact
+  build_layer: L1
+  spec_card: gold/models/marts/gold_v2/specs/fact_trade.md
+  description: >-
+    Event fact at the PAIR grain (DD11): one row per (death, avenging-kill) pair
+    within the canonical 5s window. Trade-window semantics preserved.
+grain:
+  statement: One row per (trade_event_key, death_event_key) pair — the grain is the PAIR, not the trade kill; kill -> ALL in-window deaths, death -> earliest avenging kill (death_dedup_rank = 1).
+  key_columns: [trade_event_key, death_event_key]  # composite key MANDATORY (DD11)
+  key_uniqueness:
+    death_event_key: unique  # post-dedup; column-level unique restored (G2.4)
+    trade_event_key: not_unique  # 1:N by design — one avenging kill can form N pairs
+  partition_key: match_date
+defaults:
+  identity_policy: synthetic_fallback  # C8 per-grain default: event/player measures
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: map, column: map_name, type: categorical, filter_key_allowed: true}
+  - {name: event, column: event_key, type: categorical, filter_key_allowed: true}
+  - {name: traded_player, column: traded_player_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver, note: "the teammate who died"}
+  - {name: original_killer, column: original_killer_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver, note: "the player who got traded"}
+  - {name: trade_killer, column: trade_killer_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver, note: "the avenging teammate"}
+  - {name: trade_killer_team, column: trade_killer_team_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver}
+  - {name: traded_player_team, column: traded_player_team_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver}
+  - {name: trade_killer_side, column: trade_killer_side, type: categorical, filter_key_allowed: true, values: ['CT', 'T', 'UNKNOWN']}
+  - {name: trade_killer_own_buy_type, column: trade_killer_own_buy_type, type: categorical, filter_key_allowed: true, values: ['eco', 'force', 'full', 'unknown'], provenance: own_buy_type_equipment_state, note: "C3 equipment-state axis B: same value as fact_team_round.own_buy_type of the trade killer's team (= the traded player's team; role-named) in the round, joined at build on the side id (team_id); never NULL, 'unknown' = no team-round row or unresolved equipment. Never the economy axis."}
+  - {name: original_killer_own_buy_type, column: original_killer_own_buy_type, type: categorical, filter_key_allowed: true, values: ['eco', 'force', 'full', 'unknown'], provenance: own_buy_type_equipment_state, note: "C3 equipment-state axis B: same value as fact_team_round.own_buy_type of the original killer's team (the opposing side of the trade killer; role-named) in the round, joined at build on the side id (team_id); never NULL, 'unknown' = no team-round row or unresolved equipment. Never the economy axis."}
+  - {name: trade_weapon, column: trade_weapon, type: categorical, filter_key_allowed: true, note: "literals owned by policies.yaml weapon_vocabulary_n6"}
+  - {name: trade_speed_bucket, column: trade_speed_bucket, type: categorical, filter_key_allowed: true, values: ['instant', 'fast', 'late'], note: "C4: bucket rule FIXED at build from trade_speed_bucket_bounds_seconds (1.5/3.0), not a consumer parameter"}
+  - {name: traded_player_identity_status, column: traded_player_identity_status, type: identity_status, filter_key_allowed: false, provenance: silver_identity_resolver}
+  - {name: original_killer_identity_status, column: original_killer_identity_status, type: identity_status, filter_key_allowed: false, provenance: silver_identity_resolver}
+  - {name: trade_killer_identity_status, column: trade_killer_identity_status, type: identity_status, filter_key_allowed: false, provenance: silver_identity_resolver}
+  - {name: traded_player_raw_name, column: traded_player_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: original_killer_raw_name, column: original_killer_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: trade_killer_raw_name, column: trade_killer_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+
+measures:
+  - {name: traded_deaths, column: death_event_key, agg: count_distinct, additivity: non_additive_distinct_count, sparse: true, description: "Traded deaths; NEVER raw count(*) (lint distinct-count class explicitly allows this non-additive class)."}
+  - {name: trade_kills, column: trade_event_key, agg: count_distinct, additivity: non_additive_distinct_count, sparse: true, description: "Distinct avenging kills; separate measure from traded_deaths by design (DD11 pair semantics — one avenging kill can form N pairs)."}
+  - {name: trade_pairs, column: '*', agg: count, additivity: additive, sparse: true, description: "Pair rows; >= traded_deaths, >= trade_kills."}
+  - name: time_to_trade_seconds
+    column: time_to_trade_seconds
+    agg: none  # non-additive per-pair atom; sum+count pairs are catalog-computed (DD2)
+    additivity: non_additive
+    sparse: true
+    description: >-
+      Per-pair lag (avenging-kill time - death time), in [0.0, trade_window_seconds]
+      by the join predicate. Sum and count over this atom feed the C4 metrics.
+  - {name: trade_headshot_kills, column: trade_is_headshot, agg: sum, additivity: additive, sparse: true}
+
+metrics:
+  - name: avg_time_to_trade_event_mean
+    family: ratio
+    expression: sum(time_to_trade_seconds) / nullif(sum(trade_pairs), 0)  # event mean over pairs
+    measures: [time_to_trade_seconds, trade_pairs]
+    filter_scope: role_full
+    status: canonical
+    ledger_ref: [C4]
+    note: "C4 CANONICAL: unweighted event mean; NULL-time pairs are excluded by construction (the MNAR join predicate), so no explicit NULL guard is needed."
+  - name: avg_time_to_trade_weighted
+    family: ratio
+    expression: sum(time_to_trade_seconds) / nullif(sum(trade_kills), 0)  # per-avenging-kill weighting
+    measures: [time_to_trade_seconds, trade_kills]
+    filter_scope: role_full
+    status: legacy
+    ledger_ref: [C4]
+    note: "C4 V1 legacy: the round-grain weighted variant (player-trading.md:189 lineage) — pairs-per-kill weighting; kept as a separately-named measure per AC2."
+  - name: trade_speed_distribution
+    family: derived
+    expression: share of trade_pairs grouped by trade_speed_bucket
+    measures: [trade_pairs]
+    dimensions_used: [trade_speed_bucket]
+    filter_scope: role_full
+    status: canonical
+  - name: trade_kill_share_player
+    family: ratio
+    expression: count_distinct(trade_event_key) per trade_killer / nullif(player kills, 0) over the role-contract population
+    measures: [trade_kills]
+    filter_scope: role_full
+    status: canonical
+    ledger_ref: [C7]
+    cross_mart:  # DD15 declared cross-mart ratio
+      join_target: fact_player_round
+      join_keys: [match_id, map_partition, round_num, player_steam_id]  # player-grain contract keys (match, map, round, player) plus the role filter axes
+      shared_scope: same round population (int_round_base); denominator = fact_player_round.kills under the identical filter set
+    note: "C7 player share (role; player-trading.md:188 lineage). Populations differ from trade_kill_share_team BY DESIGN — both are named, never merged."
+  # C7 trade_kill_share_team (stint-grain cohesion population incl.
+  # avenged-teammate kills) is declared on fact_match_team.yaml.
+
+caveats:
+  - "MNAR (binds the whole pairing population): kills with NULL round_time_from_freeze_end are excluded from pairing ENTIRELY; the missingness is concentrated in early coverage, so window-over-window trade-rate comparisons must treat early-coverage windows as a distinct regime. Monitor-only DQ, never a hard fail."
+  - "Canonical window is trade_window_seconds = 5 (DD11/C4); the legacy team-side 15s variant is retired (no v2 home). Revenge > 5s is not a trade."
+  - "NO C4-weapon exclusion here (contrast fact_opening_duel) — preserved from gold_trades.py."
+  - "identity_canonical_coverage floors re-derived from the first full-history v2 build (legacy references actor ids 92.7/5.09 documented, not copied)."

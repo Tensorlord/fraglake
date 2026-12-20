@@ -1,0 +1,83 @@
+# syntax=docker/dockerfile:1
+# cs-gold-dbt: dedicated, memory-bounded DuckDB dbt build image for the gold layer.
+#
+# This image bakes the dbt-duckdb toolchain (dbt-core, dbt-duckdb, duckdb,
+# deltalake, pyarrow) and pre-installs/loads the DuckDB httpfs/delta/postgres
+# extensions entirely at BUILD time -- no runtime `pip install` and no runtime
+# extension download. The gold dbt project itself is NOT copied into the image;
+# it is provided writable at runtime (lake_runs copies the release's gold/ to a
+# throwaway project directory) because the driver (scripts/rebuild_gold_dbt_weekly.py)
+# writes its own logs (scripts/logs/*.log) and dbt writes its `target/` build
+# artifacts inside the project tree -- a `:ro` mount would crash on the first
+# log/target write.
+#
+# Build context is gold/ (lake_runs/release.py builds with context gold), so
+# COPY paths below are resolved relative to the gold project root and the only
+# input pulled from context is requirements-dbt.txt (single source of truth for
+# pinned versions -- do not duplicate the pins here).
+FROM python:3.12-slim
+
+# git is one of dbt's "Required dependencies" checks (`dbt debug`) and is
+# needed if the gold project ever adds a git-sourced dbt package; install +
+# clean the apt cache in the same layer.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
+# ---------------------------------------------------------------------------
+# Pinned dbt-core / dbt-duckdb / duckdb / deltalake / pyarrow stack.
+# gold/requirements-dbt.txt is the single source of truth for version pins.
+# ---------------------------------------------------------------------------
+COPY requirements-dbt.txt /tmp/requirements-dbt.txt
+RUN pip install --no-cache-dir -r /tmp/requirements-dbt.txt \
+    && rm -f /tmp/requirements-dbt.txt
+
+# ---------------------------------------------------------------------------
+# Pre-bake DuckDB extensions (httpfs for S3/MinIO, delta for Delta Lake reads,
+# postgres for the dim_players.py / dim_team.py ATTACH ... TYPE POSTGRES reads)
+# at BUILD time so no runtime network call/install is needed.
+# ---------------------------------------------------------------------------
+RUN python3 -c "\
+import duckdb; \
+c = duckdb.connect(); \
+c.execute('INSTALL httpfs'); c.execute('LOAD httpfs'); \
+c.execute('INSTALL delta'); c.execute('LOAD delta'); \
+c.execute('INSTALL postgres'); c.execute('LOAD postgres'); \
+c.close(); \
+print('DuckDB httpfs/delta/postgres extensions pre-baked OK')"
+
+# Run containers may use a non-root user whose HOME links to these extensions.
+RUN chmod 755 /root && chmod -R a+rX /root/.duckdb
+
+# ---------------------------------------------------------------------------
+# Entrypoint: the gold project (bind-mounted at runtime, see compose service)
+# ships only profiles.yml.example (checked in); the real profiles.yml is a
+# per-environment artifact that must never be committed. On first start, copy
+# the example into DBT_PROFILES_DIR if not already present, then exec the
+# caller's command (e.g. `python3 scripts/rebuild_gold_dbt_weekly.py ...`).
+# Written via a build-time heredoc so no extra file needs to live in the gold/
+# build context.
+# ---------------------------------------------------------------------------
+COPY <<'ENTRYPOINT_EOF' /usr/local/bin/entrypoint-gold-dbt.sh
+#!/bin/sh
+set -e
+DBT_PROFILES_DIR="${DBT_PROFILES_DIR:-/root/.dbt}"
+mkdir -p "$DBT_PROFILES_DIR"
+if [ ! -f "$DBT_PROFILES_DIR/profiles.yml" ] && [ -f profiles.yml.example ]; then
+  cp profiles.yml.example "$DBT_PROFILES_DIR/profiles.yml"
+fi
+exec "$@"
+ENTRYPOINT_EOF
+# Belt-and-suspenders against core.autocrlf=true on Windows checkouts: this
+# Dockerfile is pinned `eol=lf` in pipeline/.gitattributes (and renormalized
+# on disk), but a fresh clone/checkout on a misconfigured or future host could
+# still bake a CRLF shebang here (COPY heredoc content is taken verbatim from
+# the on-disk Dockerfile). Strip any stray \r before chmod so a `#!/bin/sh\r`
+# shebang -- which the kernel cannot exec, causing an immediate exit 255 with
+# nothing run -- can never reach the image regardless of git config.
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint-gold-dbt.sh \
+    && chmod +x /usr/local/bin/entrypoint-gold-dbt.sh
+
+WORKDIR /workspace/gold_layer
+ENTRYPOINT ["/usr/local/bin/entrypoint-gold-dbt.sh"]
+CMD ["python3", "--version"]

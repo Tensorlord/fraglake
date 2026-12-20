@@ -1,0 +1,4 @@
+# Grid of `evaluate --grid`: every combination is one variant, scored on the walk-forward dates only.
+# `k` stays 1.0: it changes the order of the list, not any duel or map metric.
+model.prior_strength: [10, 30, 100]
+model.half_life_days: [90, 180]

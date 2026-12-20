@@ -1,0 +1,68 @@
+version: 2
+
+models:
+  - name: gold_player_position_coverage
+    description: >
+      Per-player "usual places" footprint aggregated from pooled 10s and 25s position
+      samples, by canonical team identity / map / side / place.
+      Grain is one row per (team_hltv_id, player_steam_id, map_name, side, place).
+      team_hltv_id is the grain key — team_name is a display attribute resolved as
+      MAX(team_name) per player_team_hltv_id so alias-equal teams are merged into a
+      single footprint. Rows with NULL player_team_hltv_id (unresolved team identity,
+      ~3.75% of pooled observations) are excluded from all denominators and windows.
+      Only places with coverage_pct >= 0.05 and units with >= 24 pooled observations
+      (>= 12 rounds) are emitted.
+    columns:
+      - name: team_hltv_id
+        description: Canonical HLTV team identifier; primary grain key for team dimension.
+        tests:
+          - not_null
+      - name: player_steam_id
+        description: Player Steam identifier; grain key for player dimension.
+        tests:
+          - not_null
+      - name: map_name
+        description: Canonical map name; grain key for map dimension.
+        tests:
+          - not_null
+      - name: side
+        description: Player side; grain key for side dimension. In practice only CT/T
+          occur (10s/25s samples are mid-round, side-assigned), but the domain matches
+          the parent gold_player_position_samples convention.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T', 'Unassigned', 'Spectator']
+      - name: place
+        description: Map place name from player_last_place_name; grain key for place dimension.
+        tests:
+          - not_null
+      - name: team_name
+        description: >
+          Display team name resolved as MAX(team_name) per player_team_hltv_id.
+          Not a grain key — alias-equal teams (e.g. MTX/Matrix, Clutchain/Clutchain fe)
+          share a single footprint under one team_hltv_id.
+      - name: player_name
+        description: >
+          Display player name resolved as MAX(COALESCE(player_canonical_name, player_name))
+          per player — deterministic across alias variants.
+      - name: coverage_pct
+        description: >
+          Fraction of the player's pooled (10s+25s) observations for this map+side that
+          fall in this place. Filtered to >= 0.05 (incidental spots excluded).
+        tests:
+          - not_null
+      - name: rounds_observed
+        description: >
+          Exact count of DISTINCT (match_id, map_partition, round_num) tuples contributing
+          to this player/team/map/side unit. Handles the ~0.5% of rounds that carry only
+          one of the two 10s/25s samples.
+      - name: n_maps
+        description: Count of distinct (match_id, map_partition) pairs for this unit.
+      - name: rank
+        description: >
+          Per-unit place rank ordered by place_obs DESC, place ASC (deterministic tiebreaker).
+          Rank 1 is the player's most-occupied place for this team/map/side.
+        tests:
+          - not_null

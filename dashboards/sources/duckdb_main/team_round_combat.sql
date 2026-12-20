@@ -1,0 +1,21 @@
+select
+  match_id,
+  map_partition,
+  round_num,
+  half_number,
+  cast(half_label as varchar) as half_label,
+  is_pistol_round,
+  cast(match_date as varchar) as match_date,
+  map_name,
+  event_name,
+  team_hltv_id,
+  team_name,
+  team_side,
+  kills,
+  damage_dealt,
+  round_won,
+  cast(round_result as varchar) as round_result,
+  buy_type,
+  has_kill,
+  has_multikill
+from evidence_views.v_team_round_combat

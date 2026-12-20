@@ -1,0 +1,4 @@
+# Maps allowed to differ from the HLTV BO1 score, each with the reason.
+# Add an entry only with evidence (split demo, HLTV omission); entries that now match are reported as stale.
+maps:
+  - {match_id: 2396208, map_partition: 1, reason: "truncated demo: bronze round_events end with an empty round 17 at 9-7 (16 decided rounds, 109 kills vs 164 on the HLTV scoreboard); silver flags map_incomplete last_score_not_final; HLTV 13-9"}

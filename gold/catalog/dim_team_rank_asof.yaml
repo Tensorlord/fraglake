@@ -1,0 +1,55 @@
+version: 1
+kind: catalog_target
+target:
+  name: dim_team_rank_asof
+  relation: gold_v2.platform_pg_team_rank_asof  # dbt-materialized table in the gold_v2 schema (model platform_pg_team_rank_asof); NOT a Delta table under warehouse/gold_v2/
+  kind: dimension
+  build_layer: L0  # static: sourced straight from platform_pg.hltv_metadata_bronze.fact_team_rankings via the platform_pg ATTACH (no refs, no match_date window)
+  spec_card: gold/models/marts/gold_v2/specs/dim_team_rank_asof.md
+  description: >-
+    HLTV world-rank as-of interval bridge: one row per (hltv_team_id, valid_from)
+    with a contiguous open [valid_from, valid_to) validity interval, the world
+    rank / Valve rank at that snapshot, and the graduated team_tier band. Owns
+    the team_tier band (policies.yaml graduated_bands.team_tier); the facts
+    carry the band baked at build via the as-of join. Resolves "the latest
+    ranking snapshot with snapshot_date <= match_date": a same-day snapshot is
+    valid. That diverges from the strict-< same-day exclusion used by
+    leakage-sensitive ML feature joins; it is a deliberate scope choice for this
+    BI/agent-facing tier (coarse top10/top20/top30/top50/ranked_other bands, no
+    leakage surface) - wording reused from agent_team_rank_asof.
+grain:
+  statement: One row per (hltv_team_id, valid_from); valid_from is a ranking snapshot date, valid_to is the team's next snapshot date (9999-12-31 for the latest).
+  key_columns: [hltv_team_id, valid_from]
+  partition_key: null  # static dimension, rebuilt in full from the complete snapshot history
+defaults:
+  identity_policy: keep_all  # the dim applies no identity policy; it is keyed on the HLTV id by construction
+
+dimensions:
+  - {name: team, column: hltv_team_id, type: identity, filter_key_allowed: true, note: "FK to dim_team (join-on-id only); every row has a non-null id"}
+  - {name: valid_from, column: valid_from, type: temporal, filter_key_allowed: true, note: "snapshot date; interval start, inclusive"}
+  - {name: valid_to, column: valid_to, type: temporal, filter_key_allowed: false, note: "next snapshot date for the team; interval end, EXCLUSIVE; 9999-12-31 sentinel for the latest snapshot (interval-bridge logic, not a data date)"}
+  - name: team_tier
+    column: rank_tier
+    type: graduated_band
+    as_of: team_tier
+    filter_key_allowed: true  # decision (a): the band is filterable ON THIS DIM only (lint R10); facts keep it false
+    values: [top10, top20, top30, top50, ranked_other, unranked]
+    note: >-
+      Graduated band of world_rank at the snapshot: <=10 top10, <=20 top20, <=30
+      top30, <=50 top50, else ranked_other; NULL world_rank = unranked. Filtering
+      this dim means "ranked in this band as of the snapshot interval", and
+      resolves per match through the as-of join (match_date in [valid_from,
+      valid_to)) - never "current tier". A team with NO snapshot row has no row
+      here: it surfaces as 'unranked' only after the consumer's COALESCE (N10
+      caveat; see caveats and the spec card coverage cliff).
+  - {name: team_world_rank, column: world_rank, type: non_additive_attribute, filter_key_allowed: false, note: "DD4 as-of attribute, never SUM; descriptive, the band is the grouping axis"}
+  - {name: valve_ranking, column: valve_ranking, type: non_additive_attribute, filter_key_allowed: false, note: "Valve ranking at the snapshot; nullable; not baked onto any fact"}
+
+measures: []  # dimension target: no measures; additivity N/A for every column
+
+caveats:
+  - "As-of semantics: the latest snapshot with valid_from <= match_date, same-day inclusive ([valid_from, valid_to), 1:1 because intervals are contiguous and non-overlapping per team). Diverges from the strict-< ML feature join; safe for BI/agent because the bands are coarse (no leakage surface)."
+  - "Coverage cliff (probed live 2026-08-24): source fact_team_rankings holds 30 snapshots 2026-01-26 -> 2026-08-24, 7,380 rows, 425 teams. Only matches on 2026-01-24/25 (and teams before their first snapshot) resolve to 'unranked'. Full numbers in the spec card."
+  - "'unranked' conflates no-snapshot, no-identity (team_hltv_id NULL) and genuinely-unranked (NULL world_rank) (N10, documented). A fact's team_tier = COALESCE(dim.rank_tier, 'unranked')."
+  - "Snapshot cadence is weekly-Monday with 2 off-cycle snapshots (Tue 2026-02-10, Thu 2026-07-30) and 3 skipped Mondays (02-02, 02-09, 07-27); gaps != 7d: 15d, 6d, 10d (07-20 -> 07-30, known_deltas cluster C), 4d. A match can therefore carry a band up to 15 days stale."
+  - "No opponent_tier denormalization onto facts here (separate, gated follow-up); the platform_pg_team_rank_asof build is untouched."

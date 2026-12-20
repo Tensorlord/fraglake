@@ -1,0 +1,8 @@
+# Example publication target of the player duel rating (loader: ../publication.py), passed with --target.
+# The database user and password come from PLATFORM_PG_USER and PLATFORM_PG_PASSWORD.
+version: 1
+target:
+  host: 192.0.2.10
+  port: 5432
+  database: cs_platform
+  schema: hltv_ml

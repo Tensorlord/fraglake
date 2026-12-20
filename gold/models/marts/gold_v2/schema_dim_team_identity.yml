@@ -1,0 +1,109 @@
+version: 2
+
+# ============================================================================
+# dim_team_identity — windowed DQ suite (specs/dim_team_identity.md
+# §6, specs/_crosscutting.md DQ conventions).
+#
+# The terminal dim is a PYTHON model, so its schema contract uses the
+# schema_contract macro (DESCRIBEs the on-disk Delta table — delta_path
+# override to the v2 parallel prefix, DD18).
+#
+# identity_canonical_coverage_windowed thresholds: rates-only, re-derived from
+# measured v2 window builds with a 5pp margin (card §6: the legacy references
+# 95.0/5.0 are documented but NOT copied as gates). Measured values are
+# recorded next to each instantiation.
+# ============================================================================
+
+models:
+  - name: dim_team_identity
+    description: >
+      gold_v2 team-side identity dimension: one row per distinct team observed
+      on a map (match_id, map_partition, team_identity_key). SSOT owner of
+      team_identity_key (DD7); build source for L4 marts fact_map_outcome and
+      fact_match_team. Spec card: specs/dim_team_identity.md.
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            # v2 parallel prefix (DD18) — the macro default would resolve the
+            # FROZEN legacy warehouse/gold/ prefix.
+            delta_path: "{{ gold_v2_delta_path('dim_team_identity') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: team_identity_key, data_type: VARCHAR}
+              - {name: match_date, data_type: DATE}
+              - {name: match_key, data_type: BIGINT}
+              # On-disk the write path casts NTZ -> UTC
+              # (delta_writer._cast_ntz_timestamps_to_utc), so DESCRIBE on the
+              # Delta reports TIMESTAMPTZ. The v2 "plain TIMESTAMP"
+              # standardization (_crosscutting.md) holds at the int/logical
+              # level; the physical type follows the shared writer.
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: team_identity_status, data_type: VARCHAR}
+              - {name: team_clan_name, data_type: VARCHAR}
+              - {name: team_id, data_type: INTEGER}
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, team_identity_key]
+          config:
+            tags: ['gold_v2', 'dq']
+      # Key invariant (card §6): an 'hltv:<id>' key carries exactly
+      # that id in team_hltv_id; every other key (clan / slot key) has a NULL id.
+      # The literal 'hltv:' is never valid.
+      - no_rows_where_windowed:
+          description: "team_identity_key is 'hltv:' || team_hltv_id when the id is known, else a non-'hltv:' clan or slot key."
+          arguments:
+            predicate: "team_identity_key = 'hltv:' OR NOT ((team_hltv_id IS NOT NULL AND team_identity_key = 'hltv:' || CAST(team_hltv_id AS varchar)) OR (team_hltv_id IS NULL AND team_identity_key NOT LIKE 'hltv:%'))"
+          config:
+            tags: ['gold_v2', 'dq']
+      # Exactly two team rows per map.
+      - distinct_values_per_group_windowed:
+          description: "Exactly two distinct team_identity_key per map."
+          arguments:
+            column_name: team_identity_key
+            group_by: [match_id, map_partition]
+            expected_count: 2
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, tests: [not_null_windowed]}
+      - {name: map_partition, tests: [not_null_windowed]}
+      - {name: team_identity_key, tests: [not_null_windowed]}
+      - {name: match_date, tests: [not_null_windowed]}
+      - name: team_hltv_id
+        description: >
+          Canonical HLTV team id (DD3: nullable, rows kept). FK to dim_team.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy reference 95.0/5.0 documented, not copied). Measured: window 2026-03-17 nonnull 88.02% / dangling 0.00%; window 2026-03-10 nonnull 100.00% / dangling 0.00%. Floor = worst nonnull (88.02) - 5pp = 83.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 83.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team_identity_status
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['confirmed', 'auto_confident', 'needs_review', 'unresolved', 'reconstructed_from_player_rounds', 'conflict_tick_mode']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed

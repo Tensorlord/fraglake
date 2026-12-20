@@ -1,0 +1,83 @@
+# Example duel-rating configuration pinned by match_winner.example.yaml (duel_rating.config_hash).
+# Editing a value changes its hash; put the new one (player_duel_rating.config.load_config(path).config_hash)
+# into the match winner configuration. ranking.last_as_of is replaced per as-of day by
+# prematch_features.duel_strengths.config_as_of (weekly grid from first_as_of).
+version: 2
+data:
+  excluded_weapons:
+  - C4
+  - HE grenade
+  - molotov
+  - Incendiary Grenade
+  - inferno
+  - Zeus x27
+  - Smoke Grenade
+  - Flashbang
+  - Unknown
+  post_round_kills: keep
+  silver_prefix: silver
+  team_rankings:
+    database: cs_platform
+    host: 192.0.2.10
+    port: 5432
+    schema: hltv_metadata_bronze
+    table: fact_team_rankings
+  window_end: null
+  window_start: null
+model:
+  context_features:
+  - equipment_difference
+  - armor_difference
+  - side_map
+  - alive_difference
+  - blindness_difference
+  - is_bomb_planted
+  - round_decided
+  context_ridge: 0.01
+  half_life_days: 180
+  prior_source: first_match_team_rank
+  prior_strength: 30.0
+optimizer:
+  device: cpu
+  dtype: float64
+  iterations: 500
+  tolerance: 1.0e-06
+ranking:
+  as_of_step_days: 7
+  display_max: 100.0
+  display_min: 0.0
+  first_as_of: '2026-02-02'
+  k: 1.0
+  last_as_of: '2026-09-28'
+  map_window_days: 180
+  max_days_since_match: 60
+  min_maps: 20
+evaluation:
+  horizon_days: 30
+  lockbox_end: '2026-09-27'
+  lockbox_start: '2026-07-29'
+  map_auc_margin: 0.0
+  max_calibration_error: 0.02
+  min_top20_from_top30_teams: null
+  step_days: 30
+  strength_spread_min_duels: 100
+comparison:
+  hltv_ratings:
+    matches_table: dim_matches
+    performances_table: player_map_performances
+    schema: hltv_metadata_bronze
+  legacy_top_n: 50
+  player_strength:
+    relation: v_player_strength_ratings_history
+    schema: hltv_ml
+  sensitivity:
+    half_life_days:
+    - 60
+    - 90
+    - 180
+    prior_strength:
+    - 0.5
+    - 1.0
+    - 2.0
+output:
+  experiment_location: /srv/cs-platform/match-winner/duel-rating

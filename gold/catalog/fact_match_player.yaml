@@ -1,0 +1,170 @@
+version: 1
+kind: catalog_target
+target:
+  name: fact_match_player
+  relation: warehouse/gold_v2/fact_match_player
+  kind: fact
+  build_layer: L3  # v2 refs ONLY: fact_player_round (+fact_team_round for rounds_won) + reused dims
+  spec_card: gold/models/marts/gold_v2/specs/fact_match_player.md
+  description: >-
+    One row per player per map: per-map SUM rollup of the hub atoms. Home of
+    the C5 kdr pair (aggregate + per-map dispersion) and the single N5
+    rating_proxy definition.
+grain:
+  statement: One row per player per map; roster = distinct (match_id, map_partition, player_steam_id) of fact_player_round (ghost rows and rejected maps already removed upstream).
+  key_columns: [match_id, map_partition, player_steam_id]
+  partition_key: match_date
+defaults:
+  identity_policy: synthetic_fallback  # C8 per-grain default: player measures
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: map, column: map_name, type: categorical, filter_key_allowed: true}
+  - {name: event, column: event_key, type: categorical, filter_key_allowed: true}
+  - {name: player, column: player_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver, note: "nullable per DD3"}
+  - {name: player_canonical_name, column: player_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: player_identity_status, column: player_identity_status, type: identity_status, filter_key_allowed: false, provenance: silver_identity_resolver}
+  - {name: team, column: player_team_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver}
+  - {name: team_tier, column: team_tier, type: graduated_band, as_of: team_tier, filter_key_allowed: false, provenance: team_rank_asof_bake, note: "R12; DD4 as-of bake on player_team_hltv_id + match_date"}
+  - {name: team_world_rank, column: team_world_rank, type: non_additive_attribute, filter_key_allowed: false, provenance: team_rank_asof_bake}
+  - {name: player_raw_name, column: player_raw_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: player_clan_name, column: player_clan_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+
+measures:
+  - {name: maps_played, column: map_key, agg: count_distinct, additivity: non_additive_distinct_count, sparse: false, description: "N1 concat key over (match_id, map_partition) — string-concat, never count(distinct map_partition).", note: "map_key per policies.yaml maps_played_key_n1"}
+  - {name: rounds_played, column: rounds_played, agg: sum, additivity: additive, sparse: false}
+  - {name: rounds_won, column: rounds_won, agg: sum, additivity: additive, sparse: false, note: "fact_team_round LEFT JOIN semantics: missing team-round rows count as 0 (legacy kept)"}
+  - {name: kills, column: kills, agg: sum, additivity: additive, sparse: false}
+  - {name: deaths, column: deaths, agg: sum, additivity: additive, sparse: false}
+  - {name: assists, column: assists, agg: sum, additivity: additive, sparse: false}
+  - {name: damage_dealt, column: damage_dealt, agg: sum, additivity: additive, sparse: false}
+  - {name: damage_taken, column: damage_taken, agg: sum, additivity: additive, sparse: false}
+  - {name: team_damage_dealt, column: team_damage_dealt, agg: sum, additivity: additive, sparse: false}
+  - {name: team_damage_taken, column: team_damage_taken, agg: sum, additivity: additive, sparse: false}
+  - {name: flashes_thrown, column: flashes_thrown, agg: sum, additivity: additive, sparse: false}
+  - {name: enemy_flashes, column: enemy_flashes, agg: sum, additivity: additive, sparse: false}
+  - {name: enemy_flash_duration_seconds, column: enemy_flash_duration_seconds, agg: sum, additivity: additive, sparse: false}
+  - {name: enemy_flash_duration_raw_seconds_sum, column: enemy_flash_duration_raw_seconds_sum, agg: sum, additivity: additive, sparse: false, note: "NEW at this grain; count = enemy_flashes, same population (DD2 sum+count)"}
+  - {name: grenade_damage, column: grenade_damage, agg: sum, additivity: additive, sparse: false}
+  - {name: flash_assists, column: flash_assists, agg: sum, additivity: additive, sparse: false}
+  - {name: grenades_thrown, column: grenades_thrown, agg: sum, additivity: additive, sparse: false}
+  - {name: total_utility_actions, column: total_utility_actions, agg: sum, additivity: additive, sparse: false}
+  - {name: opening_kills, column: opening_kills, agg: sum, additivity: additive, sparse: true}
+  - {name: opening_deaths, column: opening_deaths, agg: sum, additivity: additive, sparse: true}
+  - {name: opening_duel_attempts, column: opening_duel_attempts, agg: sum, additivity: additive, sparse: true, note: "= opening_kills + opening_deaths (additive atom, DQ-enforced) — the C2 attempts-union convention at match grain"}
+  - {name: kast_rounds, column: kast_rounds, agg: sum, additivity: additive, sparse: false}
+  - {name: survived_rounds, column: survived_rounds, agg: sum, additivity: additive, sparse: false}
+  - {name: got_traded_rounds, column: got_traded_rounds, agg: sum, additivity: additive, sparse: false}
+  - {name: rounds_2k, column: rounds_2k, agg: sum, additivity: additive, sparse: false, note: "N3 split: multikill derived once at player-round; counted here"}
+  - {name: rounds_3k, column: rounds_3k, agg: sum, additivity: additive, sparse: false}
+  - {name: rounds_4k, column: rounds_4k, agg: sum, additivity: additive, sparse: false}
+  - {name: rounds_5k, column: rounds_5k, agg: sum, additivity: additive, sparse: false}
+  - name: kdr_ratio
+    column: kdr_ratio
+    agg: none
+    additivity: non_additive
+    sparse: false
+    description: >-
+      THE ONE SANCTIONED DD2 EXCEPTION (C5, binding): per-map ratio
+      CAST(kills AS DOUBLE) / CAST(deaths AS DOUBLE), NULL when deaths = 0.
+      Exists ONLY to feed the kdr_per_map_* dispersion family. The legacy
+      deaths=0 -> kdr = kills special case is REMOVED; deathless-map treatment
+      is the catalog policy declared on kdr_per_map_* below.
+
+metrics:
+  - name: kdr
+    family: ratio
+    expression: sum(kills) / nullif(sum(deaths), 0)
+    measures: [kills, deaths]
+    filter_scope: player_basic
+    status: canonical
+    ledger_ref: [C5]
+    windowed_variant: true  # KDR in the risers-fallers KPI set
+    note: "C5 aggregate form; ONE source: this fact's rows."
+  - name: kdr_per_map_avg
+    family: dispersion
+    expression: avg(kdr_ratio) over per-map rows (deaths=0 maps excluded — kdr_ratio is NULL there; documented catalog policy replacing the dropped special case)
+    measures: [kdr_ratio]
+    filter_scope: player_basic
+    status: canonical
+    ledger_ref: [C5]
+  - name: kdr_per_map_stddev
+    family: dispersion
+    expression: stddev_samp(kdr_ratio) over per-map rows
+    measures: [kdr_ratio]
+    filter_scope: player_basic
+    status: canonical
+    ledger_ref: [C5]
+  - name: kdr_per_map_cv
+    family: dispersion
+    expression: kdr_per_map_stddev / nullif(kdr_per_map_avg, 0)
+    measures: [kdr_ratio]
+    filter_scope: player_basic
+    status: canonical
+    ledger_ref: [C5]
+    note: "Declared composition of the two sibling dispersion metrics (DD5: no metric-on-metric chaining at query time — the compiler expands both)."
+  - name: kdr_per_map_quantiles
+    family: dispersion
+    expression: quantiles of kdr_ratio over per-map rows (player-consistency.md:88-94 lineage)
+    measures: [kdr_ratio]
+    filter_scope: player_basic
+    status: canonical
+    ledger_ref: [C5]
+  - name: adr
+    family: ratio
+    expression: sum(damage_dealt) / nullif(sum(rounds_played), 0)
+    measures: [damage_dealt, rounds_played]
+    filter_scope: player_basic
+    status: canonical
+    windowed_variant: true
+    note: "DD2 drop from the old stored column; NULLIF-guarded (N2)."
+  - name: kast_rate
+    family: ratio
+    expression: sum(kast_rounds) / nullif(sum(rounds_played), 0)
+    measures: [kast_rounds, rounds_played]
+    filter_scope: player_basic
+    status: canonical
+    windowed_variant: true
+  - name: kpr
+    family: ratio
+    expression: sum(kills) / nullif(sum(rounds_played), 0)
+    measures: [kills, rounds_played]
+    filter_scope: player_basic
+    status: canonical
+    windowed_variant: true
+  - name: rating_proxy
+    family: derived
+    expression: (sum(kills) + rating_proxy_assist_weight * sum(assists) + rating_proxy_kast_weight * sum(kast_rounds) - sum(deaths)) / nullif(sum(rounds_played), 0) / rating_proxy_scale + rating_proxy_offset
+    measures: [kills, assists, kast_rounds, deaths, rounds_played]
+    filter_scope: player_basic
+    status: canonical
+    ledger_ref: [N5]
+    note: "N5 SINGLE definition in the whole catalog (player-form.md:62-67 lineage; documented approximation). Lint rejects any second rating_proxy."
+  - name: opening_success_rate_match_summary
+    family: ratio
+    expression: sum(opening_kills) / nullif(sum(opening_duel_attempts), 0)
+    measures: [opening_kills, opening_duel_attempts]
+    filter_scope: player_basic
+    status: legacy
+    ledger_ref: [C2]
+    note: "C2 V1 named legacy (match-summary precomputed grain; player-form.md:71-72 lineage). The label 'opening success' binds to the CANONICAL duel-grain version on fact_opening_duel.yaml."
+  - name: multikill_round_rate
+    family: ratio
+    expression: (sum(rounds_2k) + sum(rounds_3k) + sum(rounds_4k) + sum(rounds_5k)) / nullif(sum(rounds_played), 0)
+    measures: [rounds_2k, rounds_3k, rounds_4k, rounds_5k, rounds_played]
+    filter_scope: player_basic
+    status: canonical
+    windowed_variant: true  # MK% in the risers-fallers set
+    note: "DD2 drop from the old stored column; N3 count side."
+  - name: enemy_flash_duration_avg
+    family: ratio
+    expression: sum(enemy_flash_duration_raw_seconds_sum) / nullif(sum(enemy_flashes), 0)
+    measures: [enemy_flash_duration_raw_seconds_sum, enemy_flashes]
+    filter_scope: player_basic
+    status: canonical
+    note: "Same declaration as on fact_player_round over the rolled-up atoms (identical population, N2)."
+
+caveats:
+  - "Policy-neutral (DD3): unmapped rows KEPT; player_hltv_id may be NULL."
+  - "DD2 drops (catalog computes): adr, kast_rate, opening_duel_success_rate (-> opening_success_rate_match_summary), multikill_round_rate."
+  - "identity_canonical_coverage floors re-derived from the first full-history v2 build (legacy references 92.7/5.09 player, 85.5/5.0 player-team documented, not copied)."

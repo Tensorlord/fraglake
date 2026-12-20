@@ -1,0 +1,372 @@
+version: 2
+
+models:
+  - name: gold_match_player_summary
+    description: Match-map player summary metrics aggregated from dbt gold round and utility marts.
+    tests:
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold', 'dq']
+      - schema_contract:
+          config:
+            tags: ['gold', 'dq', 'schema_contract']
+          arguments:
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: player_steam_id, data_type: BIGINT}
+              - {name: player_hltv_id, data_type: INTEGER}
+              - {name: player_canonical_name, data_type: VARCHAR}
+              - {name: player_team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: player_identity_status, data_type: VARCHAR}
+              - {name: player_name, data_type: VARCHAR}
+              - {name: player_raw_name, data_type: VARCHAR}
+              - {name: player_team_id, data_type: INTEGER}
+              - {name: clan_name, data_type: VARCHAR}
+              - {name: player_clan_name, data_type: VARCHAR}
+              - {name: rounds_played, data_type: BIGINT}
+              - {name: rounds_won, data_type: BIGINT}
+              - {name: kills, data_type: BIGINT}
+              - {name: deaths, data_type: BIGINT}
+              - {name: assists, data_type: BIGINT}
+              - {name: damage_dealt, data_type: BIGINT}
+              - {name: damage_taken, data_type: BIGINT}
+              - {name: team_damage_dealt, data_type: BIGINT}
+              - {name: team_damage_taken, data_type: BIGINT}
+              - {name: flashes_thrown, data_type: BIGINT}
+              - {name: enemy_flashes, data_type: BIGINT}
+              - {name: enemy_flash_duration_seconds, data_type: DOUBLE}
+              - {name: grenade_damage, data_type: BIGINT}
+              - {name: flash_assists, data_type: BIGINT}
+              - {name: grenades_thrown, data_type: BIGINT}
+              - {name: total_utility_actions, data_type: BIGINT}
+              - {name: opening_kills, data_type: BIGINT}
+              - {name: opening_deaths, data_type: BIGINT}
+              - {name: kast_rounds, data_type: BIGINT}
+              - {name: survived_rounds, data_type: BIGINT}
+              - {name: got_traded_rounds, data_type: BIGINT}
+              - {name: rounds_2k, data_type: BIGINT}
+              - {name: rounds_3k, data_type: BIGINT}
+              - {name: rounds_4k, data_type: BIGINT}
+              - {name: rounds_5k, data_type: BIGINT}
+              - {name: adr, data_type: DOUBLE}
+              - {name: kast_rate, data_type: DOUBLE}
+              - {name: kdr_ratio, data_type: DOUBLE}
+              - {name: opening_duel_attempts, data_type: BIGINT}
+              - {name: opening_duel_success_rate, data_type: DOUBLE}
+              - {name: multikill_round_rate, data_type: DOUBLE}
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: player_steam_id
+        tests:
+          - not_null
+      - name: match_date
+        tests:
+          - not_null
+      - name: clan_name
+        description: Legacy player display clan/team name rolled up from player rounds. Use player_clan_name in new consumers.
+      - name: player_clan_name
+        description: Player display clan/team identity rolled up from player_clan_name lineage when available.
+      - name: player_hltv_id
+        description: Canonical HLTV player identifier rolled up from player-round identity fields.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 92.7 / θ_dangling 5.09 — report §6 (measured 2.3% null / 0.09% dangling, ±5pp MARGIN); rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 92.7
+                dangling_ceiling: 5.09
+                dim_ref: dim_players
+                dim_key: hltv_player_id
+      - name: player_canonical_name
+        description: >
+          Canonical player display name resolved from player_hltv_id via dim_players
+          (authoritative HLTV nickname), with silver player_canonical_name as fallback
+          for ids absent from dim_players. NEVER the raw parser name. Raw parser aliases
+          remain in player_raw_name (and the legacy player_name column).
+      - name: player_raw_name
+        description: >
+          Raw parser display name preserved separately (analog of team_clan_name).
+          NEVER feeds player_canonical_name. Use player_canonical_name for display.
+      - name: player_team_hltv_id
+        description: Canonical HLTV team identifier associated with the resolved player identity when available.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 85.5 / θ_dangling 5.0 — report §6 (measured 9.5% null / 0.0% dangling, ±5pp MARGIN); per-row team resolution is the weakest canonical link (§4.1), rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 85.5
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: team_canonical_name
+        description: >
+          Canonical team display name of the player's team, resolved via dim_team join
+          on player_team_hltv_id (never name-matching). Null when the team
+          hltv id is unmapped; clan_name / player_clan_name retain the raw immutable
+          names. Null for any row whose player identity carried no team hltv id.
+      - name: player_identity_status
+        description: Silver identity resolution status rolled up from player-round identity fields.
+      - name: team1_hltv_id
+        description: Match-level HLTV team id of team 1 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: Match-level HLTV team id of team 2 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: damage_taken
+        description: Enemy-only health damage taken by the player across the match map.
+      - name: team_damage_dealt
+        description: Health damage dealt by the player to teammates across the match map.
+      - name: team_damage_taken
+        description: Health damage taken by the player from teammates across the match map.
+      - name: flashes_thrown
+        description: Distinct hit-producing flash instances by match, map, round, tick, and flasher, rolled up to match-player grain.
+      - name: enemy_flashes
+        description: Enemy player-flash rows from valid opposite-team flash hits, rolled up to match-player grain.
+
+  - name: gold_match_team_summary
+    description: Match-map team summary metrics aggregated by real-team side stint from dbt gold team, opening duel, and objective marts. Grain is one row per match_id, map_partition, team_identity_key, side_stint_number, and team_side.
+    tests:
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold', 'dq']
+      - schema_contract:
+          config:
+            tags: ['gold', 'dq', 'schema_contract']
+          arguments:
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: team_identity_key, data_type: VARCHAR}
+              - {name: team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: team_identity_status, data_type: VARCHAR}
+              - {name: team_id, data_type: INTEGER}
+              - {name: team_side, data_type: VARCHAR}
+              - {name: team_clan_name, data_type: VARCHAR}
+              - {name: side_stint_number, data_type: BIGINT}
+              - {name: start_round_num, data_type: INTEGER}
+              - {name: end_round_num, data_type: INTEGER}
+              - {name: rounds_played, data_type: BIGINT}
+              - {name: rounds_won, data_type: BIGINT}
+              - {name: rounds_lost, data_type: BIGINT}
+              - {name: kills, data_type: BIGINT}
+              - {name: deaths, data_type: BIGINT}
+              - {name: trade_kills, data_type: BIGINT}
+              - {name: damage_dealt, data_type: BIGINT}
+              - {name: team_damage, data_type: BIGINT}
+              - {name: plants, data_type: BIGINT}
+              - {name: defuse_attempts, data_type: BIGINT}
+              - {name: successful_defuses, data_type: BIGINT}
+              - {name: opening_kills, data_type: BIGINT}
+              - {name: opening_kills_from_events, data_type: BIGINT}
+              - {name: rounds_won_after_opening_kill, data_type: BIGINT}
+              - {name: eco_rounds, data_type: BIGINT}
+              - {name: eco_round_wins, data_type: BIGINT}
+              - {name: force_rounds, data_type: BIGINT}
+              - {name: force_round_wins, data_type: BIGINT}
+              - {name: full_rounds, data_type: BIGINT}
+              - {name: full_round_wins, data_type: BIGINT}
+              - {name: round_win_rate, data_type: DOUBLE}
+              - {name: trade_efficiency, data_type: DOUBLE}
+              - {name: opening_kill_conversion_rate, data_type: DOUBLE}
+              - {name: eco_round_win_rate, data_type: DOUBLE}
+              - {name: force_round_win_rate, data_type: DOUBLE}
+              - {name: full_round_win_rate, data_type: DOUBLE}
+              - {name: defuse_success_rate, data_type: DOUBLE}
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: team_identity_key
+        description: Real-team identity key for the summary grain, built from canonical HLTV team id when available and otherwise the observed clan name.
+        tests:
+          - not_null
+      - name: side_stint_number
+        description: Sequential stint number for a real-team identity within a match map, incremented when that identity changes observed side.
+        tests:
+          - not_null
+      - name: team_id
+        description: Observed parser side-slot/team identifier retained for compatibility; this is not the gold_match_team_summary uniqueness contract.
+        tests:
+          - not_null
+      - name: match_date
+        tests:
+          - not_null
+      - name: team_side
+        description: Explicit observed team side label for this continuous real-team side stint.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T']
+      - name: team_clan_name
+        description: Display clan/team identity for this continuous real-team side stint.
+      - name: team_hltv_id
+        description: Canonical HLTV team identifier rolled up from team-round identity fields.
+      - name: team_canonical_name
+        description: Canonical team display name rolled up from team-round identity fields. Raw parser aliases remain in team_clan_name.
+      - name: team_identity_status
+        description: Silver identity resolution status rolled up from team-round identity fields.
+      - name: start_round_num
+        tests:
+          - not_null
+      - name: end_round_num
+        tests:
+          - not_null
+
+  - name: dim_team
+    description: >
+      Canonical team dimension — one row per hltv_team_id.
+      canonical_team_name is the authoritative display name: sourced from
+      platform_pg.hltv_metadata_bronze.dim_teams (primary) with most-recent match name
+      from dim_matches as fallback. alias_normalized_list exposes the identity_resolution
+      team_aliases normalized strings for P2.2 normalizer wiring. Do NOT use
+      alias_normalized_list for display; use canonical_team_name.
+      Built on the Trino catalog of the platform database (P2.1).
+    columns:
+      - name: hltv_team_id
+        description: HLTV integer team identifier — primary key of this dimension.
+        tests:
+          - not_null
+          - unique
+      - name: canonical_team_name
+        description: One stable display name per team, sourced from dim_teams authority then match history.
+        tests:
+          - not_null
+      - name: canonical_name_source
+        description: "Which authority provided the canonical name: 'dim_teams' or 'most_recent_match'."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['dim_teams', 'most_recent_match']
+      - name: official_name_aliases
+        description: Array of all distinct official names observed in HLTV match metadata for this team.
+      - name: alias_normalized_list
+        description: Array of normalized alias strings from identity_resolution.team_aliases. For P2.2 normalizer use only.
+
+  - name: dim_players
+    description: >
+      Canonical player dimension — one row per hltv_player_id. Player analog of
+      dim_team (P2.1). canonical_nickname is the authoritative HLTV
+      display nickname: sourced from platform_pg.hltv_metadata_bronze.dim_players (primary)
+      with the most-recent roster nickname from bridge_team_players as fallback.
+      nickname_aliases exposes all observed roster + resolver nicknames for normalizer
+      wiring and the Gate 5 mis-assignment guard. Do NOT use nickname_aliases for
+      display; use canonical_nickname. Built on the Trino catalog of the platform database.
+    columns:
+      - name: hltv_player_id
+        description: HLTV integer player identifier — primary key of this dimension.
+        tests:
+          - not_null
+          - unique
+      - name: canonical_nickname
+        description: One stable display nickname per player, sourced from dim_players authority then roster history.
+        tests:
+          - not_null
+      - name: canonical_name_source
+        description: "Which authority provided the canonical nickname: 'dim_players' or 'most_recent_roster'."
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['dim_players', 'most_recent_roster']
+      - name: nickname_aliases
+        description: Array of all distinct observed nicknames (official roster + resolver). For normalizer and mis-assignment-guard use only; not for display.
+
+  - name: agent_team_rank_asof
+    description: >
+      HLTV world-rank as-of interval bridge — one row per (hltv_team_id,
+      valid_from), turning point-in-time platform_pg.hltv_metadata_bronze.fact_team_rankings
+      snapshots into open [valid_from, valid_to) validity intervals via
+      LEAD(snapshot_date). valid_to for a team's most recent snapshot is a
+      far-future sentinel (9999-12-31) so a current/future match_date still
+      resolves. rank_tier is a graduated HLTV world_rank bucket
+      (top10/top20/top30/top50/ranked_other); 'unranked' is reserved for the
+      downstream COALESCE(rank_tier, 'unranked') fallback when no as-of row
+      matches at all (never emitted in-table since world_rank is NOT NULL
+      upstream). Consumers (agent_team_round / agent_team_map) join on
+      opponent_hltv_id = hltv_team_id AND valid_from <= match_date AND
+      match_date < valid_to. Team-only (no player ranking, no prediction).
+      Built on the platform_pg Postgres ATTACH.
+    columns:
+      - name: hltv_team_id
+        description: HLTV integer team identifier.
+        tests:
+          - not_null
+      - name: valid_from
+        description: First snapshot_date this ranking snapshot is valid from (inclusive).
+        tests:
+          - not_null
+      - name: valid_to
+        description: >
+          Exclusive end of this snapshot's validity interval (the next
+          snapshot's valid_from for this team, or 9999-12-31 for the most
+          recent snapshot — open-ended).
+        tests:
+          - not_null
+      - name: world_rank
+        description: HLTV world rank (1 = best) as of valid_from. NOT NULL upstream.
+      - name: valve_ranking
+        description: Valve Regional Standings rank as of valid_from. Nullable.
+      - name: rank_tier
+        description: >
+          Graduated HLTV world_rank bucket: top10 (<=10), top20 (<=20), top30
+          (<=30), top50 (<=50), ranked_other (>50), or unranked (no snapshot
+          observed — never emitted in-table, only via downstream COALESCE).
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['top10', 'top20', 'top30', 'top50', 'ranked_other', 'unranked']

@@ -1,0 +1,80 @@
+version: 1
+kind: catalog_target
+target:
+  name: dim_player_identity
+  relation: warehouse/gold_v2/dim_player_identity
+  kind: dimension
+  build_layer: L3  # built WINDOWED from fact_player_round (DD19, symmetric with DD7; NEVER full-overwrite from a windowed ref — clobber risk)
+  spec_card: gold/models/marts/gold_v2/specs/dim_player_identity.md
+  description: >-
+    One row per distinct player observed on a map. DD19 SSOT owner of
+    player_identity_key (COALESCE formula) and the G2.1 4-class identity_status;
+    the single reusable home for the C8 player-side identity gates, and the
+    source of the DD13 player identity-coverage report.
+grain:
+  statement: One row per distinct player observed on a map; player side keys on steamid FIRST (player_steam_id is the grain key, player_hltv_id an attribute that may be NULL).
+  key_columns: [match_id, map_partition, player_steam_id]
+  partition_key: match_date
+defaults:
+  identity_policy: keep_all  # the dim itself never applies a policy (DD3); policies are declared per measure on the facts and implemented AGAINST this dim
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: map, column: map_name, type: categorical, filter_key_allowed: true}
+  - {name: event, column: event_key, type: categorical, filter_key_allowed: true, note: "carried so the DD13 coverage report can slice by event"}
+  - name: player_identity_key
+    column: player_identity_key
+    type: identity
+    filter_key_allowed: true
+    note: >-
+      OWNED HERE (DD19 SSOT — single definition site):
+      COALESCE(CONCAT('hltv:', CAST(player_hltv_id AS varchar)),
+      CONCAT('steam:', CAST(player_steam_id AS varchar))). The steam fallback
+      can never fail (grain key is not_null), so the key is TOTAL — symmetric
+      with the team side's clan fallback but strictly stronger. Consumers join
+      via this key rather than re-deriving the COALESCE.
+  - {name: player, column: player_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver, note: "nullable per DD3; unmapped rows KEPT with NULL id; FK to dim_players (join-on-id only)"}
+  - {name: player_canonical_name, column: player_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - name: identity_status
+    column: identity_status
+    type: identity_status
+    filter_key_allowed: false
+    values: [mapped, unmapped, ambiguous-name, needs_review]
+    note: >-
+      G2.1 4-class enum (user 2026-08-18): mapped = id resolved AND joins
+      dim_players; unmapped = no id resolved (steam: surrogate key);
+      ambiguous-name = unmapped AND the raw player_name collides with >1
+      distinct steam id within the same match (NEW v2 diagnostic class, a
+      subclass of unmapped for policy purposes); needs_review = silver
+      passthrough class (identity review is upstream of silver) — treated like
+      unmapped under strict_hltv, kept under keep_all, keeps the silver-resolved
+      id under synthetic_fallback. Silver input vocab mapping
+      (confirmed/auto_confident -> mapped; unresolved/NULL -> unmapped or
+      ambiguous-name) documented in the spec card section 5.
+  - {name: player_team, column: player_team_hltv_id, type: identity, filter_key_allowed: true, note: "the player's team on this map; FK to dim_team; MAX pick (mid-map roster moves not modeled — documented simplification)"}
+  - {name: team_canonical_name, column: team_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: player_raw_name, column: player_raw_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17, note: "also the collision input of the ambiguous-name class"}
+  - {name: player_clan_name, column: player_clan_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+
+measures: []  # dimension target: no measures; additivity N/A for every column
+
+metrics:
+  - name: player_identity_coverage_rate
+    family: ratio
+    expression: share of (match_id, map_partition, player_steam_id) rows with identity_status = 'mapped', sliced by event_key and identity_status (ambiguous-name visible as its own slice)
+    measures: []
+    filter_scope: player_basic
+    status: canonical
+    ledger_ref: [C8]
+    note: >-
+      DD13 per-build coverage report (build artifact, NOT a DQ fail gate).
+      Rates-only thresholds; floors re-derived from the first full-history v2
+      build. Legacy references player 92.82 nonnull / 5.09 dangling documented,
+      NOT copied as gates. G2.1 frozen-window data behind the class split:
+      confirmed 96.62%, needs_review 3.22% (~97% of the unmapped mass),
+      unresolved 0.09%, none 0.07% — reference points, not gates.
+
+caveats:
+  - "This dim is the single reusable home for the C8 player-side gates: policy implementations join/filter THIS dim; consumers filter unmapped rows in ONE place instead of re-implementing per measure."
+  - "Class-definition DQ: identity_status = 'mapped' IFF player_hltv_id non-null AND joins dim_players; needs_review rows are EXEMPT from that iff (passthrough) but MUST match the silver source status within the window."
+  - "no_rejected_map_leakage inherited from fact_player_round (int_round_base owns the anti-join); asserted windowed gold-side per convention."

@@ -1,0 +1,72 @@
+{
+  "executed_at": "2026-07-24T14:51:06.933904+00:00",
+  "uri": "s3://example-legacy-lake-bucket/_scratch_compaction/rwtest",
+  "passed": true,
+  "counts_before": {
+    "2020-01-01": {
+      "count": 10,
+      "markers": [
+        "orig"
+      ]
+    },
+    "2020-01-02": {
+      "count": 10,
+      "markers": [
+        "orig"
+      ]
+    },
+    "2020-01-03": {
+      "count": 10,
+      "markers": [
+        "orig"
+      ]
+    },
+    "2020-01-04": {
+      "count": 10,
+      "markers": [
+        "orig"
+      ]
+    },
+    "2020-01-05": {
+      "count": 10,
+      "markers": [
+        "orig"
+      ]
+    }
+  },
+  "counts_after": {
+    "2020-01-01": {
+      "count": 10,
+      "markers": [
+        "orig"
+      ]
+    },
+    "2020-01-02": {
+      "count": 3,
+      "markers": [
+        "new"
+      ]
+    },
+    "2020-01-03": {
+      "count": 4,
+      "markers": [
+        "new"
+      ]
+    },
+    "2020-01-04": {
+      "count": 10,
+      "markers": [
+        "orig"
+      ]
+    },
+    "2020-01-05": {
+      "count": 10,
+      "markers": [
+        "orig"
+      ]
+    }
+  },
+  "expected_total": 37,
+  "total_after": 37,
+  "problems": []
+}

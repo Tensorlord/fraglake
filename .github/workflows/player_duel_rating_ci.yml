@@ -1,0 +1,133 @@
+name: Player Duel Rating CI
+
+# Separate from map_prediction_ci.yml: that workflow installs the map prediction
+# requirements (no torch, no psycopg) and gates a fixed set of ml/tests files.
+# This one installs ml/player_duel_rating/requirements.txt with the CPU torch wheel.
+
+on:
+  pull_request:
+    paths:
+      - "ml/player_duel_rating/**"
+      - "ml/tests/test_player_duel_rating_*.py"
+      - "common/**"
+      - ".github/workflows/player_duel_rating_ci.yml"
+  push:
+    branches:
+      - main
+      - agent-*
+    paths:
+      - "ml/player_duel_rating/**"
+      - "ml/tests/test_player_duel_rating_*.py"
+      - "common/**"
+      - ".github/workflows/player_duel_rating_ci.yml"
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: ml
+
+jobs:
+  quality-gates:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      # Scratch server for the publication tests; they skip when none is reachable.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: publication-test-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Explicit list of the package's test files, shared by pytest, ruff and mypy.
+      # A new ml/tests/test_player_duel_rating_*.py file must be added here; the
+      # "Test list guard" step fails the job when one is missing, so it cannot be
+      # silently left out of the gate.
+      GATE_TESTS: >-
+        tests/test_player_duel_rating_comparisons.py
+        tests/test_player_duel_rating_config.py
+        tests/test_player_duel_rating_evaluation.py
+        tests/test_player_duel_rating_extraction.py
+        tests/test_player_duel_rating_fit.py
+        tests/test_player_duel_rating_grid_evaluation.py
+        tests/test_player_duel_rating_lake_access.py
+        tests/test_player_duel_rating_publication.py
+        tests/test_player_duel_rating_run.py
+        tests/test_player_duel_rating_strength_history.py
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r player_duel_rating/requirements.txt
+          # Shared lake access and weapon prices; an absolute path because the step runs in ml/.
+          pip install -e "$GITHUB_WORKSPACE/common"
+          pip install pytest ruff mypy
+
+      - name: Test list guard
+        id: list_guard
+        continue-on-error: true
+        run: |
+          expected=$(printf '%s\n' $GATE_TESTS | sort)
+          actual=$(ls tests/test_player_duel_rating_*.py | sort)
+          if [ "$expected" != "$actual" ]; then
+            echo "GATE_TESTS differs from tests/test_player_duel_rating_*.py" >&2
+            diff <(echo "$expected") <(echo "$actual") >&2 || true
+            exit 1
+          fi
+
+      - name: Lint gate
+        id: lint_gate
+        continue-on-error: true
+        run: |
+          ruff check player_duel_rating $GATE_TESTS --select F,E9
+
+      - name: Type gate
+        id: type_gate
+        continue-on-error: true
+        run: |
+          mypy --ignore-missing-imports player_duel_rating $GATE_TESTS
+
+      - name: Test gate
+        id: test_gate
+        continue-on-error: true
+        # No lake, rankings database or real credentials. The publication tests use the
+        # throw-away Postgres service container above. GPU tests skip without CUDA.
+        env:
+          DUEL_RATING_TEST_POSTGRES_HOST: 127.0.0.1
+          DUEL_RATING_TEST_POSTGRES_PORT: "5432"
+          DUEL_RATING_TEST_POSTGRES_DATABASE: postgres
+          DUEL_RATING_TEST_POSTGRES_USER: postgres
+          DUEL_RATING_TEST_POSTGRES_PASSWORD: publication-test-only
+        run: |
+          python -m pytest -q $GATE_TESTS
+
+      - name: Enforce quality gates
+        if: always()
+        env:
+          LIST_GUARD_STATUS: ${{ steps.list_guard.outcome }}
+          LINT_STATUS: ${{ steps.lint_gate.outcome }}
+          TYPE_STATUS: ${{ steps.type_gate.outcome }}
+          TEST_STATUS: ${{ steps.test_gate.outcome }}
+        run: |
+          failed=""
+          [ "$LIST_GUARD_STATUS" = "success" ] || failed="$failed test_list"
+          [ "$LINT_STATUS" = "success" ] || failed="$failed lint"
+          [ "$TYPE_STATUS" = "success" ] || failed="$failed types"
+          [ "$TEST_STATUS" = "success" ] || failed="$failed tests"
+          if [ -n "$failed" ]; then
+            echo "Failing CI gates:$failed" >&2
+            exit 1
+          fi
+          echo "All CI gates passed."

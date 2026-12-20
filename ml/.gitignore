@@ -1,0 +1,30 @@
+
+# Local database files
+*.db
+
+# Local Python environments and caches
+.venv/
+__pycache__/
+*.pyc
+.env
+
+# Ephemeral scratch space (tmp/ is scratch, never commit it).
+# This broad rule subsumes the old /tmp/player_second_half_kills_*/ entry.
+/tmp/
+tmp/
+
+# Generated model artifacts
+map_prediction_model/artifacts/*
+!map_prediction_model/artifacts/README.md
+
+# Generated evaluation artifacts
+map_prediction_model/reports/*.json
+map_prediction_model/reports/format_transfer_decision_report.md
+map_prediction_model/reports/model_card.md
+map_prediction_model/reports/*.svg
+map_prediction_model/reports/retraining_runs/
+
+# Local runtime secret files
+desktop_app.config.json
+map_prediction_model/config/runtime.env
+map_prediction_model/config/*.secret

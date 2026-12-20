@@ -1,0 +1,123 @@
+{
+  "verified_at": "2026-07-25T14:16:56.373641+00:00",
+  "target": "minio",
+  "baseline_manifest": "silver\\maintenance\\manifests\\vacuum_orphans_baseline.json",
+  "tables": {
+    "bomb_defuses": {
+      "row_count": 107285,
+      "baseline_row_count": 107285,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "bomb_pickup_drop_events": {
+      "row_count": 1238929,
+      "baseline_row_count": 1238929,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "bomb_plant_events": {
+      "row_count": 326246,
+      "baseline_row_count": 326246,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "damage_events": {
+      "row_count": 6984060,
+      "baseline_row_count": 6984060,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "dq_rejected_maps": {
+      "row_count": 397,
+      "baseline_row_count": 397,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "economy_events": {
+      "row_count": 28367151,
+      "baseline_row_count": 28367151,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "event_index": {
+      "row_count": 7236648,
+      "baseline_row_count": 7236648,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "event_state_availability": {
+      "row_count": 12006,
+      "baseline_row_count": 12006,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "flash_events": {
+      "row_count": 3076191,
+      "baseline_row_count": 3076191,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "freeze_events": {
+      "row_count": 532703,
+      "baseline_row_count": 532703,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "grenade_events": {
+      "row_count": 7111395,
+      "baseline_row_count": 7111395,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "kill_events": {
+      "row_count": 1891605,
+      "baseline_row_count": 1891605,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "match_metadata": {
+      "row_count": 12006,
+      "baseline_row_count": 12006,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "player_event_states": {
+      "row_count": 71830872,
+      "baseline_row_count": 71830872,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "player_states": {
+      "row_count": 560120078,
+      "baseline_row_count": 560120078,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "round_events": {
+      "row_count": 257344,
+      "baseline_row_count": 257344,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "team_event_states": {
+      "row_count": 14370275,
+      "baseline_row_count": 14370275,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "team_states": {
+      "row_count": 113886282,
+      "baseline_row_count": 113886282,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    },
+    "weapon_fire_events": {
+      "row_count": 28498765,
+      "baseline_row_count": 28498765,
+      "row_count_matches_baseline": true,
+      "configuration_matches_manifest": true
+    }
+  },
+  "row_count_mismatches": [],
+  "configuration_mismatches": []
+}

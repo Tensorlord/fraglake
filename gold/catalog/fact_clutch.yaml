@@ -1,0 +1,76 @@
+version: 1
+kind: catalog_target
+target:
+  name: fact_clutch
+  relation: warehouse/gold_v2/fact_clutch
+  kind: fact
+  build_layer: L1
+  spec_card: gold/models/marts/gold_v2/specs/fact_clutch.md
+  description: >-
+    Event fact: one row per 1vN clutch opportunity (a side's cumulative death
+    count crossing to exactly 4). Both sides can clutch in one round.
+grain:
+  statement: One row per (match_id, map_partition, round_num, clutch_team_id, clutch start event); (match_id, map_partition, round_num, clutch_team_id) is unique by the monotone-crossing proof.
+  key_columns: [match_id, map_partition, round_num, clutch_team_id, clutch_stage_number]
+  partition_key: match_date
+defaults:
+  identity_policy: synthetic_fallback  # C8 per-grain default: event/player measures
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: map, column: map_name, type: categorical, filter_key_allowed: true}
+  - {name: event, column: event_key, type: categorical, filter_key_allowed: true}
+  - {name: clutcher, column: player_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver, note: "resolved clutcher or team-default fallback; nullable per DD3; clutcher_player_resolved flags single-candidate resolution"}
+  - {name: clutcher_canonical_name, column: player_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: clutcher_identity_status, column: player_identity_status, type: identity_status, filter_key_allowed: false, provenance: silver_identity_resolver}
+  - {name: clutcher_team, column: player_team_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver}
+  - {name: side, column: player_side, type: categorical, filter_key_allowed: true, values: ['CT', 'T', 'Unassigned', 'Spectator']}
+  - {name: clutch_team_side, column: clutch_team_side, type: categorical, filter_key_allowed: true, values: ['CT', 'T']}
+  - {name: clutch_team_own_buy_type, column: clutch_team_own_buy_type, type: categorical, filter_key_allowed: true, values: ['eco', 'force', 'full', 'unknown'], provenance: own_buy_type_equipment_state, note: "C3 equipment-state axis B: same value as fact_team_round.own_buy_type of the clutching team (clutch_team_id) in the round, joined at build on the side id (team_id); never NULL, 'unknown' = no team-round row or unresolved equipment. Never the economy axis."}
+  - {name: clutch_situation, column: clutch_state_label, type: categorical, filter_key_allowed: true, values: ['1v1', '1v2', '1v3', '1v4', '1v5'], note: "= CONCAT('1v', opponents_alive); opponents_alive = clutch_team_size - opponent_deaths clamped >= 1"}
+  - {name: opponents_alive, column: opponents_alive, type: categorical, filter_key_allowed: true}
+  - {name: opponent_side, column: opponent_side, type: categorical, filter_key_allowed: true, values: ['CT', 'T', 'Unknown']}
+  - {name: round_end_reason, column: round_end_reason_name, type: categorical, filter_key_allowed: true}
+  - {name: clutcher_raw_name, column: player_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: clutcher_clan_name, column: player_clan_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+
+measures:
+  - {name: clutch_opportunities, column: '*', agg: count, additivity: additive, sparse: true, description: "1vN clutch opportunities; sparse by design (clutch rounds only)."}
+  - {name: clutch_wins, column: clutch_win, agg: sum, additivity: additive, sparse: true, note: "winner_team_id = clutch_team_id, with winner-team string fallback"}
+  - {name: resolved_clutcher_opportunities, column: clutcher_player_resolved, agg: sum, additivity: additive, sparse: true, note: "1 only when exactly one alive candidate at the start event; 0 rows carry the team-default identity fallback"}
+  # Non-additive event attributes.
+  - {name: clutch_start_round_time, column: clutch_start_round_time_from_freeze_end, agg: none, additivity: non_additive, sparse: true, note: "NULL when the detecting kill lacked freeze-relative timing (row kept, DD3)"}
+
+metrics:
+  - name: clutch_win_rate
+    family: ratio
+    expression: sum(clutch_wins) / nullif(sum(clutch_opportunities), 0)
+    measures: [clutch_wins, clutch_opportunities]
+    filter_scope: role_full
+    status: canonical
+    note: "NULLIF-guarded over an identical population (N2); 1vN-bucket splits are clutch_situation slices of this same metric."
+  - name: clutch_attempts_per_player
+    family: ratio
+    expression: sum(clutch_opportunities) per clutcher (windowed by the consumer's date range)
+    measures: [clutch_opportunities]
+    filter_scope: role_full
+    status: canonical
+  - name: clutch_conversion_leaderboard
+    family: derived
+    expression: sum(clutch_wins) / nullif(sum(clutch_opportunities), 0) per clutcher, ranked
+    measures: [clutch_wins, clutch_opportunities]
+    filter_scope: role_full
+    status: canonical
+    ledger_ref: [C9]
+    having_floor:
+      require_resolved: clutcher_player_resolved  # C9 V1: only resolved-clutcher rows enter player leaderboards (clutch.md:138-151 lineage); a declared property, NEVER a mart filter
+      min_rounds: 5  # legacy lineage HAVING count >= 5 (clutch.md:138-151); canonical value re-confirmed at first build
+      limit: null  # consumer-declared
+    note: "C9: the resolved-identity gate is this declared property; the mart keeps unresolved rows (DD3)."
+  # Plant-timing context for clutches is a consumer-side join to
+  # fact_team_round / int_round_base (spec card section 8) — NOT a column here.
+
+caveats:
+  - "Policy-neutral (DD3): unresolved clutcher rows KEPT (clutcher_player_resolved = 0, player_hltv_id possibly NULL)."
+  - "Roster kill branches inherit int_kills_clean hygiene (G2.2): a player whose ONLY round footprint was an excluded kill row drops from the roster — population delta classified under M4.3."
+  - "identity_canonical_coverage floors re-derived from the first full-history v2 build (legacy references player 92.7/5.09 documented, not copied)."

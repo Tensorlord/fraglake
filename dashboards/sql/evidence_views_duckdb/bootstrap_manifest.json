@@ -1,0 +1,434 @@
+{
+  "$schema_note": "Topologically ordered DuckDB bootstrap manifest for the evidence views. 'gold' entries have no inter-dependencies (delta_scan leaves) and may run in any order, but must all run before 'views'. 'views' is strictly ordered: a view's 'depends_on' entries all appear earlier in the list, satisfying DuckDB's create-time view-reference binding. 'agent_views' is a thin governed-namespace alias layer over 'views' -- it must run after 'views' and is a SEPARATE section (not folded into 'views') so the strict evidence_views v_* file-set invariants elsewhere stay unaffected.",
+  "gold": [
+    {
+      "schema": "gold",
+      "name": "agent_team_rank_asof",
+      "file": "gold/agent_team_rank_asof.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold",
+      "name": "gold_clutch_events",
+      "file": "gold/gold_clutch_events.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold",
+      "name": "gold_economy_round",
+      "file": "gold/gold_economy_round.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold",
+      "name": "gold_match_player_summary",
+      "file": "gold/gold_match_player_summary.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold",
+      "name": "gold_match_team_summary",
+      "file": "gold/gold_match_team_summary.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold",
+      "name": "gold_opening_duels",
+      "file": "gold/gold_opening_duels.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold",
+      "name": "gold_player_round_stats",
+      "file": "gold/gold_player_round_stats.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold",
+      "name": "gold_team_round_stats",
+      "file": "gold/gold_team_round_stats.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold",
+      "name": "gold_trades",
+      "file": "gold/gold_trades.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold",
+      "name": "gold_utility_impact",
+      "file": "gold/gold_utility_impact.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold",
+      "name": "gold_weapon_usage",
+      "file": "gold/gold_weapon_usage.sql",
+      "depends_on": []
+    }
+  ],
+  "views": [
+    {
+      "schema": "evidence_views",
+      "name": "v_clutch_events",
+      "file": "v_clutch_events.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_opening_duels",
+      "file": "v_opening_duels.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_player_match_summary",
+      "file": "v_player_match_summary.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_player_round_economy",
+      "file": "v_player_round_economy.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_team_map_outcome",
+      "file": "v_team_map_outcome.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_team_match_summary",
+      "file": "v_team_match_summary.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_team_round_combat",
+      "file": "v_team_round_combat.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_team_round_economy",
+      "file": "v_team_round_economy.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_team_trades",
+      "file": "v_team_trades.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_weapon_usage",
+      "file": "v_weapon_usage.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_pistol_followup",
+      "file": "v_pistol_followup.sql",
+      "depends_on": [
+        "v_team_round_combat"
+      ]
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_player_round_combat",
+      "file": "v_player_round_combat.sql",
+      "depends_on": [
+        "v_team_round_combat"
+      ]
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_player_clutching_metrics",
+      "file": "v_player_clutching_metrics.sql",
+      "depends_on": [
+        "v_player_round_combat"
+      ]
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_player_entrying_metrics",
+      "file": "v_player_entrying_metrics.sql",
+      "depends_on": [
+        "v_player_round_combat"
+      ]
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_player_opening_metrics",
+      "file": "v_player_opening_metrics.sql",
+      "depends_on": [
+        "v_player_round_combat"
+      ]
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_player_opening_weapon_mix",
+      "file": "v_player_opening_weapon_mix.sql",
+      "depends_on": [
+        "v_player_round_combat"
+      ]
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_player_pistol_followup",
+      "file": "v_player_pistol_followup.sql",
+      "depends_on": [
+        "v_player_round_combat"
+      ]
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_player_sniping_metrics",
+      "file": "v_player_sniping_metrics.sql",
+      "depends_on": [
+        "v_player_round_combat"
+      ]
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_player_trading_metrics",
+      "file": "v_player_trading_metrics.sql",
+      "depends_on": [
+        "v_player_round_combat"
+      ]
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_player_utility_metrics",
+      "file": "v_player_utility_metrics.sql",
+      "depends_on": [
+        "v_player_round_combat"
+      ]
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_role_player_filter_contract",
+      "file": "v_role_player_filter_contract.sql",
+      "depends_on": [
+        "v_player_round_combat"
+      ]
+    },
+    {
+      "schema": "evidence_views",
+      "name": "v_player_role_fingerprint",
+      "file": "v_player_role_fingerprint.sql",
+      "depends_on": [
+        "v_player_clutching_metrics",
+        "v_player_opening_metrics",
+        "v_player_round_combat",
+        "v_player_sniping_metrics",
+        "v_player_trading_metrics",
+        "v_player_utility_metrics",
+        "v_role_player_filter_contract"
+      ]
+    }
+  ],
+  "gold_powerbi_base": [
+    {
+      "schema": "gold",
+      "name": "gold_player_position_samples",
+      "file": "gold_powerbi/base/gold_player_position_samples.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold",
+      "name": "gold_objective_events",
+      "file": "gold_powerbi/base/gold_objective_events.sql",
+      "depends_on": []
+    }
+  ],
+  "gold_powerbi_views": [
+    {
+      "schema": "gold_powerbi",
+      "name": "v_dim_match",
+      "file": "gold_powerbi/v_dim_match.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_match_team_summary",
+      "file": "gold_powerbi/v_match_team_summary.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_match_player_summary",
+      "file": "gold_powerbi/v_match_player_summary.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_team_round_stats",
+      "file": "gold_powerbi/v_team_round_stats.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_player_round_stats",
+      "file": "gold_powerbi/v_player_round_stats.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_player_position_samples",
+      "file": "gold_powerbi/v_player_position_samples.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_player_position_samples_wide",
+      "file": "gold_powerbi/v_player_position_samples_wide.sql",
+      "depends_on": [
+        "v_player_position_samples"
+      ]
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_player_position_tendencies",
+      "file": "gold_powerbi/v_player_position_tendencies.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_opening_duels",
+      "file": "gold_powerbi/v_opening_duels.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_objective_events",
+      "file": "gold_powerbi/v_objective_events.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_economy_round",
+      "file": "gold_powerbi/v_economy_round.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_utility_impact",
+      "file": "gold_powerbi/v_utility_impact.sql",
+      "depends_on": []
+    }
+  ],
+  "contract_views": [
+    {
+      "schema": "gold_powerbi",
+      "name": "v_semantic_contract_column_drift",
+      "file": "gold_powerbi/v_semantic_contract_column_drift.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_semantic_rejected_map_leakage",
+      "file": "gold_powerbi/v_semantic_rejected_map_leakage.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_semantic_position_sample_quality",
+      "file": "gold_powerbi/v_semantic_position_sample_quality.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_identity_coverage_report",
+      "file": "gold_powerbi/v_identity_coverage_report.sql",
+      "depends_on": []
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_semantic_contract_validation_summary",
+      "file": "gold_powerbi/v_semantic_contract_validation_summary.sql",
+      "depends_on": [
+        "v_semantic_contract_column_drift",
+        "v_semantic_rejected_map_leakage",
+        "v_semantic_position_sample_quality"
+      ]
+    }
+  ],
+  "gold_ml_base": [
+    {
+      "schema": "gold_ml",
+      "name": "gold_sniper_recent_form_l5_maps",
+      "file": "gold_powerbi/base/gold_ml/gold_sniper_recent_form_l5_maps.sql",
+      "depends_on": [],
+      "gold_ml_gated": true
+    },
+    {
+      "schema": "gold_ml",
+      "name": "gold_sniper_map_specific_form_prev_maps",
+      "file": "gold_powerbi/base/gold_ml/gold_sniper_map_specific_form_prev_maps.sql",
+      "depends_on": [],
+      "gold_ml_gated": true
+    },
+    {
+      "schema": "gold_ml",
+      "name": "gold_sniper_role_share_prev_maps",
+      "file": "gold_powerbi/base/gold_ml/gold_sniper_role_share_prev_maps.sql",
+      "depends_on": [],
+      "gold_ml_gated": true
+    },
+    {
+      "schema": "gold_ml",
+      "name": "gold_sniper_team_economy_prev_maps",
+      "file": "gold_powerbi/base/gold_ml/gold_sniper_team_economy_prev_maps.sql",
+      "depends_on": [],
+      "gold_ml_gated": true
+    }
+  ],
+  "gold_powerbi_sniper": [
+    {
+      "schema": "gold_powerbi",
+      "name": "v_sniper_player_map_features",
+      "file": "gold_powerbi/v_sniper_player_map_features.sql",
+      "depends_on": [],
+      "gold_ml_gated": true
+    },
+    {
+      "schema": "gold_powerbi",
+      "name": "v_sniper_feature_freshness",
+      "file": "gold_powerbi/v_sniper_feature_freshness.sql",
+      "depends_on": [],
+      "gold_ml_gated": true
+    }
+  ],
+  "$gold_powerbi_note": "gold_powerbi (T4/C2) + semantic-contract layer. Health-check replay order: gold -> gold_powerbi_base -> gold_powerbi_views -> contract_views. The gold_ml_base + gold_powerbi_sniper sections are gold_ml-GATED (the warehouse/gold_ml/* sniper marts are not materialized locally) and are EXCLUDED from the default health bootstrap; include them only once gold_ml is published.",
+  "agent_views": [
+    {
+      "schema": "agent",
+      "name": "agent_player_round",
+      "file": "agent_player_round.sql",
+      "depends_on": [
+        "v_player_round_combat"
+      ]
+    },
+    {
+      "schema": "agent",
+      "name": "agent_team_map",
+      "file": "agent_team_map.sql",
+      "depends_on": [
+        "v_team_map_outcome"
+      ]
+    },
+    {
+      "schema": "agent",
+      "name": "agent_team_round",
+      "file": "agent_team_round.sql",
+      "depends_on": [
+        "v_team_round_combat"
+      ]
+    }
+  ]
+}

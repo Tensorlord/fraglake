@@ -1,0 +1,33 @@
+version: 2
+
+seeds:
+  - name: map_radar_calibration
+    description: >
+      Per-map world bounding box (measured from silver.player_states) and radar
+      calibration columns used to project world coordinates onto radar images.
+      pos_x, pos_y, and scale are populated only where known (inferno); remaining
+      maps are placeholders to be filled.
+    columns:
+      - name: map_name
+        description: Short map name matching our data's naming convention (e.g. 'dust' not 'dust2').
+        tests:
+          - not_null
+          - unique
+      - name: world_min_x
+        description: Minimum X world coordinate measured from silver.player_states.
+      - name: world_max_x
+        description: Maximum X world coordinate measured from silver.player_states.
+      - name: world_min_y
+        description: Minimum Y world coordinate measured from silver.player_states.
+      - name: world_max_y
+        description: Maximum Y world coordinate measured from silver.player_states.
+      - name: pos_x
+        description: Radar calibration origin X (from CS2 radar overview YAML). NULL for maps not yet calibrated.
+      - name: pos_y
+        description: Radar calibration origin Y (from CS2 radar overview YAML). NULL for maps not yet calibrated.
+      - name: scale
+        description: Radar calibration scale factor (world units per pixel). NULL for maps not yet calibrated.
+      - name: img_size
+        description: Radar image size in pixels (always 1024 for standard CS2 radars).
+      - name: radar_image
+        description: Filename of the radar PNG asset (e.g. de_inferno.png).

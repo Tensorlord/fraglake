@@ -1,0 +1,223 @@
+version: 2
+
+# ============================================================================
+# fact_economy_round + its mart-local scoped ints — windowed DQ suite
+# (specs/fact_economy_round.md §6, specs/_crosscutting.md).
+#
+# The terminal fact is a PYTHON model, so its schema contract uses the
+# schema_contract macro (DESCRIBEs the on-disk Delta table — delta_path
+# override to the v2 parallel prefix, DD18). The mart-local scoped ints are
+# SQL models writing dbt-internal DuckDB tables (no Delta to introspect), so
+# they carry NATIVE dbt contracts — the same deviation as the shared ints.
+#
+# identity_canonical_coverage_windowed thresholds: rates-only, re-derived from
+# measured v2 window builds with a 5pp margin (card §6: derive_at_build; the
+# legacy reference 95.0/5.0 is documented but NOT copied as a gate).
+# ============================================================================
+
+models:
+  # ------------------------------------------------------------------ #
+  # Mart-local scoped ints (fact_economy_round.md §2)                  #
+  # ------------------------------------------------------------------ #
+  - name: int_economy_round_team_states_scoped
+    description: >
+      fact_economy_round mart-local scoped read of silver.team_states:
+      per-tick rows required for tick-mode team identity voting.
+    contract:
+      enforced: true
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: team_id, data_type: INTEGER}
+      - {name: team, data_type: VARCHAR}
+      - {name: team_hltv_id, data_type: INTEGER}
+      - {name: team_canonical_name, data_type: VARCHAR}
+      - {name: team_identity_status, data_type: VARCHAR}
+      - {name: tick, data_type: BIGINT}
+      - {name: is_live_row, data_type: BOOLEAN}
+
+  # ------------------------------------------------------------------ #
+  # fact_economy_round — the team-round economy fact (terminal python) #
+  # ------------------------------------------------------------------ #
+  - name: fact_economy_round
+    description: >
+      gold_v2 team-round economy fact: one row per team per round
+      (match_id, map_partition, round_num, team_id). Freeze boundary
+      money/equipment with provenance, exact-boundary freeze spend, tick-mode team
+      identity, and the C3 equipment-value buy_type axis. Spec card:
+      specs/fact_economy_round.md.
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            # v2 parallel prefix (DD18) — the macro default would resolve the
+            # FROZEN legacy warehouse/gold/ prefix.
+            delta_path: "{{ gold_v2_delta_path('fact_economy_round') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: team_id, data_type: INTEGER}
+              - {name: match_date, data_type: DATE}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: team, data_type: VARCHAR}
+              - {name: team_clan_name, data_type: VARCHAR}
+              - {name: team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: team_identity_status, data_type: VARCHAR}
+              - {name: event_state_capture_status, data_type: VARCHAR}
+              - {name: start_state_source, data_type: VARCHAR}
+              - {name: start_state_event_id, data_type: VARCHAR}
+              - {name: start_state_tick, data_type: BIGINT}
+              - {name: start_state_tick_delta, data_type: BIGINT}
+              - {name: end_state_source, data_type: VARCHAR}
+              - {name: end_state_event_id, data_type: VARCHAR}
+              - {name: end_state_tick, data_type: BIGINT}
+              - {name: end_state_tick_delta, data_type: BIGINT}
+              - {name: freeze_start_tick, data_type: BIGINT}
+              - {name: approximated_freeze_start_team_state_tick, data_type: BIGINT}
+              - {name: approximated_freeze_end_team_state_tick, data_type: BIGINT}
+              - {name: freeze_start_money, data_type: INTEGER}
+              - {name: freeze_start_equipment_value, data_type: INTEGER}
+              - {name: freeze_end_money, data_type: INTEGER}
+              - {name: freeze_end_equipment_value, data_type: INTEGER}
+              - {name: freeze_spend, data_type: BIGINT}
+              - {name: buy_type, data_type: VARCHAR}
+              - {name: round_won, data_type: INTEGER}
+              - {name: opponent_buy_type, data_type: VARCHAR}
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, round_num, team_id]
+          config:
+            tags: ['gold_v2', 'dq']
+      # Team freeze spend vs the exact freeze boundaries and the alive counts at
+      # them: singular tests
+      # tests/gold/dq_economy_round_freeze_spend_exact_boundaries.sql (the counts
+      # live in int_team_round_state, not in the mart) and
+      # tests/gold/dq_economy_round_freeze_spend_non_negative.sql.
+      - no_rows_where_windowed:
+          description: "A freeze start after the freeze end is no boundary: a team freeze spend is NULL when the start state tick lies after the end state tick."
+          arguments:
+            predicate: "freeze_spend IS NOT NULL AND start_state_tick > end_state_tick"
+          config:
+            tags: ['gold_v2', 'dq']
+      # Cross-column consistency (card §6; windowed).
+      - no_rows_where_windowed:
+          description: "buy_type NULL only in the two documented MNAR branches (capture-missing or equipment values NULL)."
+          arguments:
+            predicate: >
+              buy_type IS NULL
+              AND NOT (
+                event_state_capture_status <> 'unavailable'
+                AND (
+                  start_state_source = 'team_event_states.missing'
+                  OR end_state_source = 'team_event_states.missing'
+                )
+              )
+              AND NOT (
+                COALESCE(freeze_end_equipment_value, freeze_start_equipment_value) IS NULL
+              )
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "round_won is 0/1/NULL only (DD22: unknown winner is NULL, never 0)."
+          arguments:
+            predicate: "round_won IS NOT NULL AND round_won NOT IN (0, 1)"
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, tests: [not_null_windowed]}
+      - {name: map_partition, tests: [not_null_windowed]}
+      - {name: round_num, tests: [not_null_windowed]}
+      - {name: team_id, tests: [not_null_windowed]}
+      - {name: match_date, tests: [not_null_windowed]}
+      - name: team_hltv_id
+        description: >
+          Canonical HLTV team id from tick-mode voting (DD3: nullable, rows
+          kept; C8 default identity_policy for measures over this fact is
+          strict_hltv, declared catalog-side).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references 95.0/5.0 documented, not copied). Measured: window 2026-03-17 null 0.00% / dangling 0.00%; window 2026-03-01 null 0.00% / dangling 0.00%. Floor = worst nonnull (100.0) - 5pp = 95.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 90.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: buy_type
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                # Nullable — NULL branches are contractual (model silent).
+                values: ['eco', 'force', 'full']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: opponent_buy_type
+        description: >
+          Axis-A buy_type of the opposing side's row of the same
+          round. Nullable like buy_type, and NULL when the opponent row is
+          missing (single-team round); never 'unknown'.
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['eco', 'force', 'full']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: event_state_capture_status
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                # Silver enum (silver/README.md Event-State Availability Contract).
+                values: ['captured', 'partial', 'unavailable']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - name: start_state_source
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values:
+                  - 'team_event_states.freeze_time_start'
+                  - 'team_event_states.round_start_fallback'
+                  - 'team_event_states.missing'
+                  - 'team_states.sampled_freeze_start'
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - name: end_state_source
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values:
+                  - 'team_event_states.freeze_time_end'
+                  - 'team_event_states.round_start_fallback'
+                  - 'team_event_states.missing'
+                  - 'team_states.sampled_freeze_end'
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed

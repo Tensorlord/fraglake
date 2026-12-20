@@ -1,0 +1,576 @@
+version: 2
+
+models:
+  - name: gold_opening_duels
+    description: >
+      First valid kill per round with match metadata, normalized opening sides, and nonblank opening player last-place callouts.
+      Grain is one row per match_id, map_partition, and round_num, with kill_event_key unique for the selected opening duel.
+    tests:
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold', 'dq']
+      - schema_contract:
+          config:
+            tags: ['gold', 'dq', 'schema_contract']
+          arguments:
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: kill_event_key, data_type: VARCHAR}
+              - {name: opening_kill_tick, data_type: BIGINT}
+              - {name: opening_kill_game_time, data_type: DOUBLE}
+              - {name: opening_kill_round_time_from_freeze_end, data_type: DOUBLE}
+              - {name: opening_killer_steam_id, data_type: BIGINT}
+              - {name: opening_killer_name, data_type: VARCHAR}
+              - {name: opening_killer_team_id, data_type: INTEGER}
+              - {name: opening_killer_side, data_type: VARCHAR}
+              - {name: opening_killer_clan_name, data_type: VARCHAR}
+              - {name: opening_killer_hltv_id, data_type: INTEGER}
+              - {name: opening_killer_canonical_name, data_type: VARCHAR}
+              - {name: opening_killer_identity_status, data_type: VARCHAR}
+              - {name: opening_killer_team_hltv_id, data_type: INTEGER}
+              - {name: opening_killer_team_canonical_name, data_type: VARCHAR}
+              - {name: opening_killer_last_place_name, data_type: VARCHAR}
+              - {name: opening_victim_steam_id, data_type: BIGINT}
+              - {name: opening_victim_name, data_type: VARCHAR}
+              - {name: opening_victim_team_id, data_type: INTEGER}
+              - {name: opening_victim_side, data_type: VARCHAR}
+              - {name: opening_victim_clan_name, data_type: VARCHAR}
+              - {name: opening_victim_hltv_id, data_type: INTEGER}
+              - {name: opening_victim_canonical_name, data_type: VARCHAR}
+              - {name: opening_victim_identity_status, data_type: VARCHAR}
+              - {name: opening_victim_team_hltv_id, data_type: INTEGER}
+              - {name: opening_victim_team_canonical_name, data_type: VARCHAR}
+              - {name: opening_victim_last_place_name, data_type: VARCHAR}
+              - {name: opening_weapon, data_type: VARCHAR}
+              - {name: opening_weapon_class, data_type: VARCHAR}
+              - {name: opening_weapon_class_id, data_type: INTEGER}
+              - {name: opening_is_headshot, data_type: BOOLEAN}
+              - {name: opening_is_wallbang, data_type: BOOLEAN}
+              - {name: opening_is_knife_kill, data_type: BOOLEAN}
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: kill_event_key
+        tests:
+          - not_null
+          - unique
+      - name: opening_killer_side
+        description: Explicit opening killer side label. Prefer opening_killer_clan_name for display team identity.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T', 'UNKNOWN']
+      - name: opening_victim_side
+        description: Explicit opening victim side label. Prefer opening_victim_clan_name for display team identity.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T', 'UNKNOWN']
+      - name: team1_hltv_id
+        description: Match-level HLTV team id of team 1 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: Match-level HLTV team id of team 2 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: opening_killer_hltv_id
+        description: HLTV player id of the opening killer, carried raw from the kill-event staging chain. Null when the kill event carried no hltv id; dangling ids are surfaced by dq_opening_duels_killer_hltv_id_in_dim_players (WARN), never silently dropped.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 93.0 / θ_dangling 5.07 — report §6 (measured 2.0% null / 0.07% dangling, ±5pp MARGIN); rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 93.0
+                dangling_ceiling: 5.07
+                dim_ref: dim_players
+                dim_key: hltv_player_id
+      - name: opening_killer_clan_name
+        description: Opening killer display clan/team identity when available.
+      - name: opening_killer_canonical_name
+        description: Canonical HLTV player name of the opening killer, resolved via dim_players join on opening_killer_hltv_id (never name-matching). Null when the hltv id is unmapped; opening_killer_name retains the raw immutable name.
+      - name: opening_killer_identity_status
+        description: Identity-resolver status of the opening killer, carried from silver player_states. Null when the player had no resolved identity state in the window.
+      - name: opening_killer_team_hltv_id
+        description: HLTV team id of the opening killer's team, carried from silver player_states identity resolution. Null when the killer had no resolved team identity in the window.
+      - name: opening_killer_team_canonical_name
+        description: Canonical team display name of the opening killer's team, resolved via dim_team join on opening_killer_team_hltv_id (never name-matching). Null when the team hltv id is unmapped; opening_killer_clan_name retains the raw immutable name.
+      - name: opening_killer_last_place_name
+        description: Nonblank opening killer last-place callout from silver kill_events.
+        tests:
+          - not_null
+      - name: opening_victim_hltv_id
+        description: HLTV player id of the opening victim, carried raw from the kill-event staging chain. Null when the kill event carried no hltv id; dangling ids are surfaced by dq_opening_duels_victim_hltv_id_in_dim_players (WARN), never silently dropped.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 92.76 / θ_dangling 5.08 — report §6 (measured 2.24% null / 0.08% dangling, ±5pp MARGIN); rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 92.76
+                dangling_ceiling: 5.08
+                dim_ref: dim_players
+                dim_key: hltv_player_id
+      - name: opening_victim_clan_name
+        description: Opening victim display clan/team identity when available.
+      - name: opening_victim_canonical_name
+        description: Canonical HLTV player name of the opening victim, resolved via dim_players join on opening_victim_hltv_id (never name-matching). Null when the hltv id is unmapped; opening_victim_name retains the raw immutable name.
+      - name: opening_victim_identity_status
+        description: Identity-resolver status of the opening victim, carried from silver player_states. Null when the player had no resolved identity state in the window.
+      - name: opening_victim_team_hltv_id
+        description: HLTV team id of the opening victim's team, carried from silver player_states identity resolution. Null when the victim had no resolved team identity in the window.
+      - name: opening_victim_team_canonical_name
+        description: Canonical team display name of the opening victim's team, resolved via dim_team join on opening_victim_team_hltv_id (never name-matching). Null when the team hltv id is unmapped; opening_victim_clan_name retains the raw immutable name.
+      - name: opening_victim_last_place_name
+        description: Nonblank opening victim last-place callout from silver kill_events.
+        tests:
+          - not_null
+
+  - name: gold_trades
+    description: >
+      Full death<->trade-kill bridge (5s pairing window): one row per valid
+      (death_event_key, trade_event_key) pair, using freeze-end-relative death and
+      trade-kill timings for windowing and trade lag. Grain is the PAIR, not the trade
+      kill: a killer dies at most once so death_event_key is unique per row, but a single
+      trade_event_key may appear on multiple rows when it avenged multiple teammate deaths.
+      Count traded deaths as count(distinct death_event_key) and trade kills as
+      count(distinct trade_event_key) — never raw count(*).
+    tests:
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold', 'dq']
+      - schema_contract:
+          config:
+            tags: ['gold', 'dq', 'schema_contract']
+          arguments:
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: trade_event_key, data_type: VARCHAR}
+              - {name: death_event_key, data_type: VARCHAR}
+              - {name: death_tick, data_type: BIGINT}
+              - {name: death_round_time_from_freeze_end, data_type: DOUBLE}
+              - {name: traded_player_steam_id, data_type: BIGINT}
+              - {name: traded_player_name, data_type: VARCHAR}
+              - {name: traded_player_team_id, data_type: INTEGER}
+              - {name: traded_player_side, data_type: VARCHAR}
+              - {name: traded_player_clan_name, data_type: VARCHAR}
+              - {name: traded_player_hltv_id, data_type: INTEGER}
+              - {name: traded_player_canonical_name, data_type: VARCHAR}
+              - {name: traded_player_identity_status, data_type: VARCHAR}
+              - {name: traded_player_team_hltv_id, data_type: INTEGER}
+              - {name: traded_player_team_canonical_name, data_type: VARCHAR}
+              - {name: original_killer_steam_id, data_type: BIGINT}
+              - {name: original_killer_name, data_type: VARCHAR}
+              - {name: original_killer_team_id, data_type: INTEGER}
+              - {name: original_killer_side, data_type: VARCHAR}
+              - {name: original_killer_clan_name, data_type: VARCHAR}
+              - {name: original_killer_hltv_id, data_type: INTEGER}
+              - {name: original_killer_canonical_name, data_type: VARCHAR}
+              - {name: original_killer_identity_status, data_type: VARCHAR}
+              - {name: original_killer_team_hltv_id, data_type: INTEGER}
+              - {name: original_killer_team_canonical_name, data_type: VARCHAR}
+              - {name: trade_kill_tick, data_type: BIGINT}
+              - {name: trade_kill_round_time_from_freeze_end, data_type: DOUBLE}
+              - {name: trade_killer_steam_id, data_type: BIGINT}
+              - {name: trade_killer_name, data_type: VARCHAR}
+              - {name: trade_killer_team_id, data_type: INTEGER}
+              - {name: trade_killer_side, data_type: VARCHAR}
+              - {name: trade_killer_clan_name, data_type: VARCHAR}
+              - {name: trade_killer_hltv_id, data_type: INTEGER}
+              - {name: trade_killer_canonical_name, data_type: VARCHAR}
+              - {name: trade_killer_identity_status, data_type: VARCHAR}
+              - {name: trade_killer_team_hltv_id, data_type: INTEGER}
+              - {name: trade_killer_team_canonical_name, data_type: VARCHAR}
+              - {name: trade_weapon, data_type: VARCHAR}
+              - {name: trade_is_headshot, data_type: BOOLEAN}
+              - {name: time_to_trade_seconds, data_type: DOUBLE}
+              - {name: trade_speed_bucket, data_type: VARCHAR}
+    columns:
+      - name: trade_event_key
+        description: Trade-kill identity. NOT unique at pair grain (a trade kill can avenge multiple deaths).
+        tests:
+          - not_null
+      - name: death_event_key
+        description: >
+          Traded teammate's death identity. The model dedups to one trade-kill per death
+          (death_dedup_rank=1), so this is unique per row in freshly-built data. Uniqueness is
+          asserted at the (trade_event_key, death_event_key) pair grain in the
+          gold_composite_unique_keys test. NOTE: data built before that dedup carries ~0.05%
+          duplicate death_event_key from duplicate silver kill_events (a known issue); the
+          column-level `unique` is therefore enforced at the pair grain, not here. Restore a
+          column-level `unique` here after the next full gold_trades rebuild.
+        tests:
+          - not_null
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: match_date
+        tests:
+          - not_null
+      - name: death_round_time_from_freeze_end
+        description: Traded player's death timing in seconds relative to the end of freeze time.
+      - name: trade_kill_round_time_from_freeze_end
+        description: Trade kill timing in seconds relative to the end of freeze time.
+      - name: time_to_trade_seconds
+        description: Difference between trade_kill_round_time_from_freeze_end and death_round_time_from_freeze_end.
+      - name: traded_player_side
+        description: Explicit side label for the player whose death was traded.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T', 'UNKNOWN']
+      - name: team1_hltv_id
+        description: Match-level HLTV team id of team 1 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: Match-level HLTV team id of team 2 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: traded_player_clan_name
+        description: Traded player display clan/team identity.
+      - name: traded_player_hltv_id
+        description: HLTV player id of the traded (killed) player, carried raw from the kill-event staging chain. Null when the kill event carried no hltv id; dangling ids are surfaced by dq_trades_actor_hltv_ids_in_dim_players (WARN), never silently dropped.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 92.7 / θ_dangling 5.09 — report §6/§4.2 T2 derivation basis for the traded-player actor id (measured player_hltv_id band 2.12–2.30% null / 0.08–0.09% dangling; band max = strictest bound, ±5pp MARGIN).
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 92.7
+                dangling_ceiling: 5.09
+                dim_ref: dim_players
+                dim_key: hltv_player_id
+      - name: traded_player_canonical_name
+        description: Canonical HLTV player name of the traded (killed) player, resolved via dim_players join on traded_player_hltv_id (never name-matching). Null when the hltv id is unmapped; traded_player_name retains the raw immutable name.
+      - name: traded_player_identity_status
+        description: Identity-resolver status of the traded player, carried from silver player_states. Null when the player had no resolved identity state in the window.
+      - name: traded_player_team_hltv_id
+        description: HLTV team id of the traded (killed) player's team, carried from silver player_states identity resolution. Null when the player had no resolved team identity in the window.
+      - name: traded_player_team_canonical_name
+        description: Canonical team display name of the traded player's team, resolved via dim_team join on traded_player_team_hltv_id (never name-matching). Null when the team hltv id is unmapped; traded_player_clan_name retains the raw immutable name.
+      - name: original_killer_side
+        description: Explicit side label for the original killer.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T', 'UNKNOWN']
+      - name: original_killer_clan_name
+        description: Original killer display clan/team identity.
+      - name: original_killer_hltv_id
+        description: HLTV player id of the player who got traded (the original killer), carried raw from the kill-event staging chain. Null when the kill event carried no hltv id; dangling ids are surfaced by dq_trades_actor_hltv_ids_in_dim_players (WARN), never silently dropped.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 92.7 / θ_dangling 5.09 — report §6/§4.2 T2 derivation basis for the original-killer actor id (measured player_hltv_id band 2.12–2.30% null / 0.08–0.09% dangling; band max = strictest bound, ±5pp MARGIN).
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 92.7
+                dangling_ceiling: 5.09
+                dim_ref: dim_players
+                dim_key: hltv_player_id
+      - name: original_killer_canonical_name
+        description: Canonical HLTV player name of the original killer, resolved via dim_players join on original_killer_hltv_id (never name-matching). Null when the hltv id is unmapped; original_killer_name retains the raw immutable name.
+      - name: original_killer_identity_status
+        description: Identity-resolver status of the original killer, carried from silver player_states. Null when the player had no resolved identity state in the window.
+      - name: original_killer_team_hltv_id
+        description: HLTV team id of the original killer's team, carried from silver player_states identity resolution. Null when the player had no resolved team identity in the window.
+      - name: original_killer_team_canonical_name
+        description: Canonical team display name of the original killer's team, resolved via dim_team join on original_killer_team_hltv_id (never name-matching). Null when the team hltv id is unmapped; original_killer_clan_name retains the raw immutable name.
+      - name: trade_killer_side
+        description: Explicit side label for the trade killer.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T', 'UNKNOWN']
+      - name: trade_killer_clan_name
+        description: Trade killer display clan/team identity.
+      - name: trade_killer_hltv_id
+        description: HLTV player id of the player who executed the trade kill, carried raw from the kill-event staging chain. Null when the kill event carried no hltv id; dangling ids are surfaced by dq_trades_actor_hltv_ids_in_dim_players (WARN), never silently dropped.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 92.7 / θ_dangling 5.09 — report §6/§4.2 T2 derivation basis for the trade-killer actor id (measured player_hltv_id band 2.12–2.30% null / 0.08–0.09% dangling; band max = strictest bound, ±5pp MARGIN).
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 92.7
+                dangling_ceiling: 5.09
+                dim_ref: dim_players
+                dim_key: hltv_player_id
+      - name: trade_killer_canonical_name
+        description: Canonical HLTV player name of the trade killer, resolved via dim_players join on trade_killer_hltv_id (never name-matching). Null when the hltv id is unmapped; trade_killer_name retains the raw immutable name.
+      - name: trade_killer_identity_status
+        description: Identity-resolver status of the trade killer, carried from silver player_states. Null when the player had no resolved identity state in the window.
+      - name: trade_killer_team_hltv_id
+        description: HLTV team id of the trade killer's team, carried from silver player_states identity resolution. Null when the player had no resolved team identity in the window.
+      - name: trade_killer_team_canonical_name
+        description: Canonical team display name of the trade killer's team, resolved via dim_team join on trade_killer_team_hltv_id (never name-matching). Null when the team hltv id is unmapped; trade_killer_clan_name retains the raw immutable name.
+      - name: trade_speed_bucket
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['instant', 'fast', 'late']
+
+  - name: gold_objective_events
+    description: Round-grain bomb plant and defuse lifecycle metrics using canonical objective tick names.
+    tests:
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold', 'dq']
+      - schema_contract:
+          config:
+            tags: ['gold', 'dq', 'schema_contract']
+          arguments:
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: plant_attempts, data_type: BIGINT}
+              - {name: successful_plants, data_type: BIGINT}
+              - {name: bomb_site, data_type: VARCHAR}
+              - {name: planting_clan_name, data_type: VARCHAR}
+              - {name: planting_actor_hltv_id, data_type: INTEGER}
+              - {name: planting_actor_canonical_name, data_type: VARCHAR}
+              - {name: planting_actor_identity_status, data_type: VARCHAR}
+              - {name: planting_actor_team_hltv_id, data_type: INTEGER}
+              - {name: planting_actor_team_canonical_name, data_type: VARCHAR}
+              - {name: plant_start_tick, data_type: BIGINT}
+              - {name: plant_end_tick, data_type: BIGINT}
+              - {name: successful_plant_round_time_from_freeze_end, data_type: DOUBLE}
+              - {name: defuse_attempts, data_type: BIGINT}
+              - {name: successful_defuses, data_type: BIGINT}
+              - {name: defusing_clan_name, data_type: VARCHAR}
+              - {name: defusing_actor_hltv_id, data_type: INTEGER}
+              - {name: defusing_actor_canonical_name, data_type: VARCHAR}
+              - {name: defusing_actor_identity_status, data_type: VARCHAR}
+              - {name: defusing_actor_team_hltv_id, data_type: INTEGER}
+              - {name: defusing_actor_team_canonical_name, data_type: VARCHAR}
+              - {name: defuse_start_tick, data_type: BIGINT}
+              - {name: defuse_end_tick, data_type: BIGINT}
+              - {name: successful_defuse_round_time_from_freeze_end, data_type: DOUBLE}
+              - {name: seconds_from_plant_to_successful_defuse, data_type: DOUBLE}
+              - {name: objective_outcome, data_type: VARCHAR}
+              - {name: round_end_reason_name, data_type: VARCHAR}
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: match_date
+        tests:
+          - not_null
+      - name: plant_start_tick
+        description: Earliest bomb plant lifecycle start tick observed in the round.
+      - name: plant_end_tick
+        description: Latest bomb plant lifecycle terminal tick observed in the round.
+      - name: defuse_start_tick
+        description: Earliest bomb defuse lifecycle start tick observed in the round.
+      - name: defuse_end_tick
+        description: Latest bomb defuse lifecycle terminal tick observed in the round.
+      - name: objective_outcome
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['defused', 'planted_no_defuse', 'plant_attempt_only', 'no_objective']
+      - name: bomb_site
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['A', 'B', 'UNKNOWN']
+      - name: team1_hltv_id
+        description: Match-level HLTV team id of team 1 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: Match-level HLTV team id of team 2 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: planting_actor_hltv_id
+        description: HLTV player id of the player who successfully planted (T-side-filtered), falling back to the actor of any T-side plant attempt when no successful plant is recorded — mirroring planting_clan_name semantics. Null when no T-side plant attempt carried an hltv id; dangling ids are surfaced by dq_objective_actor_hltv_ids_in_dim_players (WARN), never silently dropped.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 92.7 / θ_dangling 5.09 — report §6/§4.2 T2 derivation basis for the planting-actor id (measured player_hltv_id band 2.12–2.30% null / 0.08–0.09% dangling; band max = strictest bound, ±5pp MARGIN). Scoped to plant-attempted rows (report §3 Q19 / Section B measure planting display on attempted rows only) — unscoped, rows with no plant attempt dominate the null rate and would trip on healthy data.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 92.7
+                dangling_ceiling: 5.09
+                dim_ref: dim_players
+                dim_key: hltv_player_id
+                row_scope: "COALESCE(plant_attempts, 0) > 0 OR COALESCE(successful_plants, 0) > 0"
+      - name: planting_actor_canonical_name
+        description: Canonical HLTV player name of the planting actor, resolved via dim_players join on planting_actor_hltv_id (never name-matching). Null when the hltv id is unmapped; planting_clan_name retains the raw immutable name.
+      - name: planting_actor_identity_status
+        description: Identity-resolver status of the planting actor, carried from silver player_states. Null when the player had no resolved identity state in the window.
+      - name: planting_actor_team_hltv_id
+        description: HLTV team id of the planting actor's team, carried from silver player_states identity resolution. Null when the actor had no resolved team identity in the window.
+      - name: planting_actor_team_canonical_name
+        description: Canonical team display name of the planting actor's team, resolved via dim_team join on planting_actor_team_hltv_id (never name-matching). Null when the team hltv id is unmapped; planting_clan_name retains the raw immutable name.
+      - name: defusing_actor_hltv_id
+        description: HLTV player id of the player who successfully defused (falling back to the actor of any defuse attempt when no successful defuse is recorded), carried raw from the bomb-defuse staging chain. Null when no defuse attempt occurred or the defuse event carried no hltv id; dangling ids are surfaced by dq_objective_actor_hltv_ids_in_dim_players (WARN), never silently dropped.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 92.7 / θ_dangling 5.09 — report §6/§4.2 T2 derivation basis for the defusing-actor id (measured player_hltv_id band 2.12–2.30% null / 0.08–0.09% dangling; band max = strictest bound, ±5pp MARGIN). Scoped to defuse-attempted rows (report §3 Q19 / Section B measure defusing display on attempted rows only) — unscoped, rows with no defuse attempt dominate the null rate and would trip on healthy data.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 92.7
+                dangling_ceiling: 5.09
+                dim_ref: dim_players
+                dim_key: hltv_player_id
+                row_scope: "COALESCE(defuse_attempts, 0) > 0 OR COALESCE(successful_defuses, 0) > 0"
+      - name: defusing_actor_canonical_name
+        description: Canonical HLTV player name of the defusing actor, resolved via dim_players join on defusing_actor_hltv_id (never name-matching). Null when the hltv id is unmapped; defusing_clan_name retains the raw immutable name.
+      - name: defusing_actor_identity_status
+        description: Identity-resolver status of the defusing actor, carried from silver player_states. Null when the player had no resolved identity state in the window.
+      - name: defusing_actor_team_hltv_id
+        description: HLTV team id of the defusing actor's team, carried from silver player_states identity resolution. Null when the actor had no resolved team identity in the window.
+      - name: defusing_actor_team_canonical_name
+        description: Canonical team display name of the defusing actor's team, resolved via dim_team join on defusing_actor_team_hltv_id (never name-matching). Null when the team hltv id is unmapped; defusing_clan_name retains the raw immutable name.
+
+  - name: gold_round_timeline_summary
+    description: Round-grain timeline landmarks; event times are measured in seconds from freeze end while round_duration_seconds is the full round duration including freeze time.
+    tests:
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold', 'dq']
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: match_date
+        tests:
+          - not_null
+      - name: round_duration_seconds
+        description: Full silver round duration in seconds, including freeze time.
+      - name: bomb_plant_round_time_from_freeze_end
+        description: Bomb plant timing in seconds relative to the end of freeze time.
+      - name: first_damage_round_time_from_freeze_end
+        description: First damage timing in seconds relative to the end of freeze time.
+      - name: first_kill_round_time_from_freeze_end
+        description: First valid kill timing in seconds relative to the end of freeze time.
+      - name: round_timeline_profile
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['post_plant', 'combat_no_plant', 'slow_or_timeout']
+      - name: bomb_site
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['A', 'B', 'UNKNOWN']

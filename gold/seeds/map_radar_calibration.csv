@@ -1,0 +1,8 @@
+map_name,world_min_x,world_max_x,world_min_y,world_max_y,pos_x,pos_y,scale,img_size,radar_image
+ancient,-2301,1396,-2531,1772,-2953,2164,5.0,1024,de_ancient.png
+anubis,-1972,1804,-1804,3168,-2796,3328,5.22,1024,de_anubis.png
+dust,-2204,1788,-1164,3118,-2476,3239,4.4,1024,de_dust2.png
+inferno,-1731,2664,-767,3514,-2087,3870,4.9,1024,de_inferno.png
+mirage,-2656,1456,-2603,888,-3230,1713,5.0,1024,de_mirage.png
+nuke,-2992,3498,-2480,935,-3453,2887,7.0,1024,de_nuke.png
+overpass,-3960,16,-3493,1670,-4831,1781,5.2,1024,de_overpass.png

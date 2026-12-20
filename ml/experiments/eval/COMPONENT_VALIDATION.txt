@@ -1,0 +1,62 @@
+Per-Component Convergent/Discriminant Validation
+================================================================================
+Run date: 2026-06-29
+Config hash: 550312aa (v_player_strength_ratings_current)
+HLTV source: hltv_metadata_bronze.fact_player_metrics_snapshot
+
+Join n (deduped 1 row/player_hltv_id): 2440
+Rows with all HLTV buckets non-null (correlation n): 2370
+Dedup removed identity-flicker double-counts: 31 players appeared >1x in source view
+HLTV cross-section: 2927 rows / 2927 distinct players / max 1 row per player (TRUE single cross-section)
+HLTV null-bucket rows (uniform): 176 across 66 scrape dates (2026-01-26..2026-06-29)
+Uniqueness assertion: PASSED (exactly 1 row per player_hltv_id)
+
+FULL CORRELATION MATRIX (Spearman rho)
+Rows = our components; Columns = HLTV buckets; * = own bucket
+--------------------------------------------------------------------------------
+component    firepower  entrying   trading   opening clutching   sniping   utility
+combat         +0.620*   -0.080    +0.129    +0.359    +0.195    +0.233    +0.125 
+opening        +0.387    -0.177    +0.079    +0.355*   +0.216    +0.382    +0.133 
+trading        +0.220    -0.322    +0.283*   +0.028    +0.167    +0.199    +0.019 
+clutch         +0.295    +0.045    +0.092    +0.149    +0.278*   +0.014    +0.076 
+utility        +0.066    +0.003    -0.061    +0.048    +0.099    +0.021    +0.616*
+sniping        +0.030    -0.265    -0.053    +0.140    +0.109    +0.681*   +0.021 
+
+* = own (convergent) bucket
+
+CONVERGENT / DISCRIMINANT SUMMARY
+--------------------------------------------------------------------------------
+component    own_bucket    conv_rho  max_foreign max_for_bkt      flag
+combat       firepower       +0.620       +0.359 opening            ok
+opening      opening         +0.355       +0.387 firepower        FLAG
+trading      trading         +0.283       -0.322 entrying         FLAG
+clutch       clutching       +0.278       +0.295 firepower        FLAG
+utility      utility         +0.616       +0.099 clutching          ok
+sniping      sniping         +0.681       -0.265 entrying           ok
+
+FLAGGED: opening, trading, clutch
+  opening: conv=+0.355 < max_foreign=+0.387 (bucket: firepower)
+  trading: conv=+0.283 < max_foreign=-0.322 (bucket: entrying)
+  clutch: conv=+0.278 < max_foreign=+0.295 (bucket: firepower)
+
+SANITY: Spearman(our_component, HLTV last_3_months_rating)
+--------------------------------------------------------------------------------
+  combat       rho=+0.575  p=0.000  n=2370
+  opening      rho=+0.392  p=0.000  n=2370
+  trading      rho=+0.185  p=0.000  n=2370
+  clutch       rho=+0.307  p=0.000  n=2370
+  utility      rho=+0.085  p=0.000  n=2370
+  sniping      rho=-0.027  p=0.183  n=2370
+
+INTERPRETATION NOTES (numbers pulled from this run)
+--------------------------------------------------------------------------------
+combat:  conv +0.620 vs firepower; strongest convergent of all components. Best-validated.
+utility: conv +0.616 vs utility; well-isolated, low foreign loadings.
+sniping: conv +0.681 vs sniping; well-isolated despite 0-inflation (sniping=0 = non-snipers).
+opening: conv +0.355 vs opening, max foreign +0.387 vs firepower (delta -0.032); AWP openers are high-firepower -> partial firepower contamination, not mislabeling.
+trading: conv +0.283 vs trading, max foreign -0.322 vs entrying; the entrying anti-correlation is semantically coherent (entry vs trade are inverse roles). Weak convergence, not contamination.
+clutch:  conv +0.278 vs clutching, max foreign +0.295 vs firepower (delta -0.016); clutches require firepower -> expected overlap, marginal flag.
+
+OVERALL VERDICT
+--------------------------------------------------------------------------------
+combat, utility, sniping pass cleanly with strong convergent correlations. The flagged components (opening, trading, clutch) show moderate convergent validity with interpretable contamination consistent with overlapping game mechanics rather than systematic mislabeling. No component appears to label the wrong concept entirely. Held-out validity checks only; no model changes.

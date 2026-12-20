@@ -1,0 +1,47 @@
+config/airflow.cfg
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+.venv_wsl/
+# Environment
+.env
+*.env
+.env.sync
+# VPS stack secrets (compose --env-file); NOT covered by `.env`/`*.env` above.
+# Explicit name, not `.env.*`, so tracked templates (.env.example) stay
+# un-ignored.
+.env.vps
+venv/
+venv_windows/
+# Logs
+logs/
+*.log
+*.venv_windows
+scripts/gui_config.json
+
+# Airflow
+airflow.db
+airflow.cfg
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Temporary files
+*.tmp
+.pytest_tmp*/
+Dockerfile.map_overview
+.env
+
+# Disabled plugins
+_custom_xcom_backend.disabled/
+temp/
+
+# Local database files
+*.db

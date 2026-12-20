@@ -1,0 +1,417 @@
+{
+  "verified_at": "2026-07-24T15:37:31.605427+00:00",
+  "vacuum_orphans_baseline": "silver\\maintenance\\manifests\\vacuum_orphans_baseline.json",
+  "tables": {
+    "bomb_defuses": {
+      "table": "bomb_defuses",
+      "version": 247,
+      "physical_file_count": 154,
+      "physical_bytes": 10847637,
+      "active_file_count": 154,
+      "active_bytes": 10847637,
+      "delta_log_bytes": 968854,
+      "row_count": 107285,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-02-26/part-00000-f4c9cbfc-7502-47d7-ba40-de9ff44f75c1-c000.zstd.parquet",
+        "num_rows": 2983,
+        "num_row_groups": 1,
+        "max_row_group_rows": 2983,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "bomb_pickup_drop_events": {
+      "table": "bomb_pickup_drop_events",
+      "version": 247,
+      "physical_file_count": 154,
+      "physical_bytes": 63371115,
+      "active_file_count": 154,
+      "active_bytes": 63371115,
+      "delta_log_bytes": 820409,
+      "row_count": 1238929,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-02-26/part-00000-a81dc173-4ea7-471e-94be-c716e45817c3-c000.zstd.parquet",
+        "num_rows": 33419,
+        "num_row_groups": 1,
+        "max_row_group_rows": 33419,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "bomb_plant_events": {
+      "table": "bomb_plant_events",
+      "version": 247,
+      "physical_file_count": 154,
+      "physical_bytes": 25816435,
+      "active_file_count": 154,
+      "active_bytes": 25816435,
+      "delta_log_bytes": 952213,
+      "row_count": 326246,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-02-26/part-00000-2b8c0725-c14d-4205-8ff0-449f0785d1bf-c000.zstd.parquet",
+        "num_rows": 8890,
+        "num_row_groups": 1,
+        "max_row_group_rows": 8890,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "damage_events": {
+      "table": "damage_events",
+      "version": 338,
+      "physical_file_count": 154,
+      "physical_bytes": 503755456,
+      "active_file_count": 154,
+      "active_bytes": 503755456,
+      "delta_log_bytes": 973122,
+      "row_count": 6984060,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-02-26/part-00000-2bdd5448-d12f-4753-9f65-9867d913595b-c000.zstd.parquet",
+        "num_rows": 189116,
+        "num_row_groups": 1,
+        "max_row_group_rows": 189116,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "dq_rejected_maps": {
+      "table": "dq_rejected_maps",
+      "version": 9,
+      "physical_file_count": 23,
+      "physical_bytes": 30137,
+      "active_file_count": 23,
+      "active_bytes": 30137,
+      "delta_log_bytes": 68004,
+      "row_count": 397,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-02-26/part-00000-3aef6715-d746-4d12-9a38-4f08efb45e56-c000.zstd.parquet",
+        "num_rows": 54,
+        "num_row_groups": 1,
+        "max_row_group_rows": 54,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "economy_events": {
+      "table": "economy_events",
+      "version": 387,
+      "physical_file_count": 154,
+      "physical_bytes": 846746898,
+      "active_file_count": 154,
+      "active_bytes": 846746898,
+      "delta_log_bytes": 891673,
+      "row_count": 28367151,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-04-01/part-00000-e917c24d-ecd0-4a8a-af19-6bf31cd32701-c000.zstd.parquet",
+        "num_rows": 778797,
+        "num_row_groups": 1,
+        "max_row_group_rows": 778797,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "event_index": {
+      "table": "event_index",
+      "version": 148,
+      "physical_file_count": 105,
+      "physical_bytes": 215224944,
+      "active_file_count": 105,
+      "active_bytes": 215224944,
+      "delta_log_bytes": 494843,
+      "row_count": 7236648,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-04-01/part-00000-a3e11337-7c76-4457-adad-bbdf6ac00254-c000.zstd.parquet",
+        "num_rows": 185582,
+        "num_row_groups": 1,
+        "max_row_group_rows": 185582,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "event_state_availability": {
+      "table": "event_state_availability",
+      "version": 251,
+      "physical_file_count": 154,
+      "physical_bytes": 1085437,
+      "active_file_count": 154,
+      "active_bytes": 1085437,
+      "delta_log_bytes": 993848,
+      "row_count": 12006,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-04-02/part-00000-d3ff05a0-99a3-4319-a12a-74d4125550e9-c000.zstd.parquet",
+        "num_rows": 191,
+        "num_row_groups": 1,
+        "max_row_group_rows": 191,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "flash_events": {
+      "table": "flash_events",
+      "version": 68,
+      "physical_file_count": 154,
+      "physical_bytes": 218008406,
+      "active_file_count": 154,
+      "active_bytes": 218008406,
+      "delta_log_bytes": 1605552,
+      "row_count": 3076191,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-02-26/part-00000-8cf4bff4-8119-4a4b-8bd1-6a9e1c56ee77-c000.zstd.parquet",
+        "num_rows": 83766,
+        "num_row_groups": 1,
+        "max_row_group_rows": 83766,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "freeze_events": {
+      "table": "freeze_events",
+      "version": 59,
+      "physical_file_count": 154,
+      "physical_bytes": 13948151,
+      "active_file_count": 154,
+      "active_bytes": 13948151,
+      "delta_log_bytes": 906705,
+      "row_count": 532703,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-02-26/part-00000-70fc950d-dd09-4966-a40e-5145401878d7-c000.zstd.parquet",
+        "num_rows": 14083,
+        "num_row_groups": 1,
+        "max_row_group_rows": 14083,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "grenade_events": {
+      "table": "grenade_events",
+      "version": 68,
+      "physical_file_count": 154,
+      "physical_bytes": 553492749,
+      "active_file_count": 154,
+      "active_bytes": 553492749,
+      "delta_log_bytes": 1373008,
+      "row_count": 7111395,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-04-02/part-00000-f41fc012-3dbc-4c2c-8bc2-0350b7a2e5fd-c000.zstd.parquet",
+        "num_rows": 249933,
+        "num_row_groups": 1,
+        "max_row_group_rows": 249933,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "kill_events": {
+      "table": "kill_events",
+      "version": 339,
+      "physical_file_count": 154,
+      "physical_bytes": 234753205,
+      "active_file_count": 154,
+      "active_bytes": 234753205,
+      "delta_log_bytes": 1480776,
+      "row_count": 1891605,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-02-26/part-00000-62f638ae-53c7-40fb-b2b3-54327aa9129d-c000.zstd.parquet",
+        "num_rows": 54899,
+        "num_row_groups": 1,
+        "max_row_group_rows": 54899,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "match_metadata": {
+      "table": "match_metadata",
+      "version": 128,
+      "physical_file_count": 154,
+      "physical_bytes": 1292557,
+      "active_file_count": 154,
+      "active_bytes": 1292557,
+      "delta_log_bytes": 1853390,
+      "row_count": 12006,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-02-26/part-00000-d6ab4879-8fc2-4838-843f-340399b7ef16-c000.zstd.parquet",
+        "num_rows": 319,
+        "num_row_groups": 1,
+        "max_row_group_rows": 319,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "player_event_states": {
+      "table": "player_event_states",
+      "version": 475,
+      "physical_file_count": 105,
+      "physical_bytes": 3613548081,
+      "active_file_count": 105,
+      "active_bytes": 3613548081,
+      "delta_log_bytes": 2779437,
+      "row_count": 71830872,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-04-01/part-00000-9631bfd9-dbb7-4b09-ac2a-ecc0dd3e9640-c000.zstd.parquet",
+        "num_rows": 1806560,
+        "num_row_groups": 2,
+        "max_row_group_rows": 1000000,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "player_states": {
+      "table": "player_states",
+      "version": 11640,
+      "physical_file_count": 241,
+      "physical_bytes": 20200804386,
+      "active_file_count": 241,
+      "active_bytes": 20200804386,
+      "delta_log_bytes": 50792327,
+      "row_count": 560120078,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-03-18/part-00000-345a3aa0-0541-4c48-ab27-167851bff563-c000.zstd.parquet",
+        "num_rows": 4023780,
+        "num_row_groups": 5,
+        "max_row_group_rows": 1000000,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "round_events": {
+      "table": "round_events",
+      "version": 59,
+      "physical_file_count": 154,
+      "physical_bytes": 6620869,
+      "active_file_count": 154,
+      "active_bytes": 6620869,
+      "delta_log_bytes": 925675,
+      "row_count": 257344,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-02-26/part-00000-7b94e7d9-8fe3-4c17-a8d3-ef107f8c1908-c000.zstd.parquet",
+        "num_rows": 6903,
+        "num_row_groups": 1,
+        "max_row_group_rows": 6903,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "team_event_states": {
+      "table": "team_event_states",
+      "version": 150,
+      "physical_file_count": 105,
+      "physical_bytes": 367885287,
+      "active_file_count": 105,
+      "active_bytes": 367885287,
+      "delta_log_bytes": 726685,
+      "row_count": 14370275,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-04-01/part-00000-ccce83ea-416a-4726-ac40-44a0c345f1d1-c000.zstd.parquet",
+        "num_rows": 360847,
+        "num_row_groups": 1,
+        "max_row_group_rows": 360847,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "team_states": {
+      "table": "team_states",
+      "version": 247,
+      "physical_file_count": 154,
+      "physical_bytes": 2397323140,
+      "active_file_count": 154,
+      "active_bytes": 2397323140,
+      "delta_log_bytes": 613702,
+      "row_count": 113886282,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-02-26/part-00000-732b9cde-aa55-43ee-8e14-a862733a147a-c000.zstd.parquet",
+        "num_rows": 3741589,
+        "num_row_groups": 4,
+        "max_row_group_rows": 1000000,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    },
+    "weapon_fire_events": {
+      "table": "weapon_fire_events",
+      "version": 375,
+      "physical_file_count": 154,
+      "physical_bytes": 1481911458,
+      "active_file_count": 154,
+      "active_bytes": 1481911458,
+      "delta_log_bytes": 1069119,
+      "row_count": 28498765,
+      "orphan_bytes": 0,
+      "sample_file": {
+        "path": "match_date=2026-02-26/part-00000-0b35732e-637d-44e4-ab4f-31f044ed41a6-c000.zstd.parquet",
+        "num_rows": 821522,
+        "num_row_groups": 1,
+        "max_row_group_rows": 821522,
+        "codecs": [
+          "ZSTD"
+        ]
+      }
+    }
+  },
+  "ac5_probe": {
+    "n_rows": 4673119,
+    "distinct_steam": 267,
+    "avg_health": 76.91478924461371
+  },
+  "ac5_wallclock_seconds": [
+    0.11047330000019429,
+    0.08614910000005693
+  ],
+  "ac5_pre_wallclock_seconds": [
+    8.27704729999823,
+    0.3684602000066661
+  ],
+  "ac5_multiset_checksum": 2336830317318695,
+  "totals": {
+    "physical_bytes": 30756466348,
+    "physical_gib": 28.644191425293684
+  },
+  "checks": {
+    "row_parity_all_ok": true,
+    "row_count_mismatches": [],
+    "all_sampled_files_zstd": true,
+    "non_zstd_tables": [],
+    "player_states_max_row_group_rows": 1000000,
+    "player_states_file_count": 241,
+    "player_states_files_below_1000": true,
+    "physical_gib": 28.644191425293684,
+    "physical_le_26gib": false,
+    "ac5_values_match_baseline": true,
+    "ac5_checksum_matches_pre": true
+  }
+}

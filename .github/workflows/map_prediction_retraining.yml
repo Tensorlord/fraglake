@@ -1,0 +1,116 @@
+# RETIRED as the active scheduler.
+# Scheduled retraining now runs on the local Apache Airflow DAG
+# `map_prediction_retraining` (see airflow/dags/map_prediction_retraining_dag.py
+# and airflow/README.md). The weekly `schedule:` trigger has been removed; this
+# workflow remains ONLY as a manual `workflow_dispatch` break-glass path for when
+# the local Airflow stack is unavailable. Prefer the Airflow DAG.
+name: Map Prediction Retraining (RETIRED — break-glass only; use the Airflow DAG)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "V2 retraining target to run"
+        required: true
+        default: "all_v2"
+        type: choice
+        options:
+          - all_v2
+          - team_pick_unordered_v2
+          - team_pick_ordered_v2
+          - leftover_v2
+      trigger_reason:
+        description: "Operational reason for manual retraining"
+        required: true
+        default: "backfill"
+        type: choice
+        options:
+          - backfill
+          - map_pool_change
+          - incident
+      backfill_window_start_utc:
+        description: "Optional backfill start, UTC ISO-8601 (for example 2026-05-01T00:00:00Z)"
+        required: false
+        type: string
+      backfill_window_end_utc:
+        description: "Optional backfill end, UTC ISO-8601 (for example 2026-05-08T00:00:00Z)"
+        required: false
+        type: string
+      map_pool_change_id:
+        description: "Optional map-pool change reference"
+        required: false
+        type: string
+      incident_id:
+        description: "Optional incident identifier"
+        required: false
+        type: string
+      operator_note:
+        description: "Optional short operator note"
+        required: false
+        type: string
+
+defaults:
+  run:
+    working-directory: ml
+
+jobs:
+  retraining:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      MAP_MODEL_MLFLOW_TRACKING_URI: ${{ secrets.MAP_MODEL_MLFLOW_TRACKING_URI }}
+      MAP_MODEL_MLFLOW_REGISTRY_URI: ${{ secrets.MAP_MODEL_MLFLOW_REGISTRY_URI }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install retraining dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "$GITHUB_WORKSPACE/common"
+          pip install -r map_prediction_model/requirements.txt
+
+      - name: Validate registry runtime dependencies
+        run: |
+          python map_prediction_model/scripts/validate_runtime_dependencies.py \
+            --requirements map_prediction_model/requirements.txt \
+            --profile registry-runtime
+
+      - name: Run scheduled retraining job
+        env:
+          MAP_MODEL_TRAIN_DB_URL: ${{ secrets.MAP_MODEL_TRAIN_DB_URL }}
+          MAP_MODEL_TRAIN_DB_ROLE: map_model_train_rw
+          MAP_MODEL_ALLOW_LEGACY_DB_ENV: "false"
+          RETRAIN_TARGET: ${{ github.event_name == 'workflow_dispatch' && inputs.target || 'all_v2' }}
+          RETRAIN_TRIGGER_REASON: ${{ github.event_name == 'workflow_dispatch' && inputs.trigger_reason || 'scheduled' }}
+          RETRAIN_BACKFILL_WINDOW_START_UTC: ${{ github.event_name == 'workflow_dispatch' && inputs.backfill_window_start_utc || '' }}
+          RETRAIN_BACKFILL_WINDOW_END_UTC: ${{ github.event_name == 'workflow_dispatch' && inputs.backfill_window_end_utc || '' }}
+          RETRAIN_MAP_POOL_CHANGE_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.map_pool_change_id || '' }}
+          RETRAIN_INCIDENT_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.incident_id || '' }}
+          RETRAIN_OPERATOR_NOTE: ${{ github.event_name == 'workflow_dispatch' && inputs.operator_note || '' }}
+        run: |
+          python -m map_prediction_model.scripts.retrain_job \
+            --config map_prediction_model/config/retraining.yaml \
+            --target "$RETRAIN_TARGET" \
+            --trigger-reason "$RETRAIN_TRIGGER_REASON" \
+            --backfill-window-start-utc "$RETRAIN_BACKFILL_WINDOW_START_UTC" \
+            --backfill-window-end-utc "$RETRAIN_BACKFILL_WINDOW_END_UTC" \
+            --map-pool-change-id "$RETRAIN_MAP_POOL_CHANGE_ID" \
+            --incident-id "$RETRAIN_INCIDENT_ID" \
+            --operator-note "$RETRAIN_OPERATOR_NOTE"
+
+      - name: Upload retraining reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: map-prediction-retraining-reports
+          path: |
+            ml/map_prediction_model/reports/model_card.md
+            ml/map_prediction_model/reports/challenger_vs_prod.json
+            ml/map_prediction_model/reports/retraining_runs
+          if-no-files-found: warn

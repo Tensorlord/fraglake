@@ -1,0 +1,121 @@
+{
+  "team_pick_unordered_v2_request_example": {
+    "match_datetime": "2026-03-01 18:00:00",
+    "best_of": 3,
+    "match_format": "Online",
+    "team_x_hltv_id": 6665,
+    "team_y_hltv_id": 4608
+  },
+  "team_pick_unordered_v2_response_example": {
+    "request": {
+      "match_datetime": "2026-03-01 18:00:00",
+      "best_of": 3,
+      "match_format": "Online",
+      "team_x_hltv_id": 6665,
+      "team_y_hltv_id": 4608
+    },
+    "predictions": [
+      {"team_role": "team_x", "candidate_map": "Ancient", "probability": 0.44, "rank": 1},
+      {"team_role": "team_x", "candidate_map": "Nuke", "probability": 0.31, "rank": 2},
+      {"team_role": "team_y", "candidate_map": "Mirage", "probability": 0.48, "rank": 1},
+      {"team_role": "team_y", "candidate_map": "Inferno", "probability": 0.27, "rank": 2}
+    ],
+    "invariants": {
+      "rank_tie_break": "candidate_map_ascending_within_team_role"
+    }
+  },
+  "team_pick_ordered_v2_request_example": {
+    "match_datetime": "2026-03-01 18:00:00",
+    "best_of": 3,
+    "match_format": "Online",
+    "team_x_hltv_id": 6665,
+    "team_y_hltv_id": 4608,
+    "starting_team": "team_x"
+  },
+  "team_pick_ordered_v2_response_example": {
+    "request": {
+      "match_datetime": "2026-03-01 18:00:00",
+      "best_of": 3,
+      "match_format": "Online",
+      "team_x_hltv_id": 6665,
+      "team_y_hltv_id": 4608,
+      "starting_team": "team_x"
+    },
+    "predictions": [
+      {"team_role": "team_x", "candidate_map": "Ancient", "probability": 0.58, "rank": 1},
+      {"team_role": "team_x", "candidate_map": "Nuke", "probability": 0.42, "rank": 2},
+      {"team_role": "team_y", "candidate_map": "Mirage", "probability": 0.61, "rank": 1},
+      {"team_role": "team_y", "candidate_map": "Inferno", "probability": 0.39, "rank": 2}
+    ],
+    "invariants": {
+      "team_probability_sums": [
+        {"team_role": "team_x", "probability_sum": 1.0},
+        {"team_role": "team_y", "probability_sum": 1.0}
+      ],
+      "team_probability_sum_tolerance": 1e-06,
+      "rank_tie_break": "candidate_map_ascending_within_team_role"
+    }
+  },
+  "leftover_v2_request_example": {
+    "match_datetime": "2026-03-01 18:00:00",
+    "best_of": 3,
+    "match_format": "Online",
+    "team_x_hltv_id": 6665,
+    "team_y_hltv_id": 4608
+  },
+  "leftover_v2_response_example": {
+    "request": {
+      "match_datetime": "2026-03-01 18:00:00",
+      "best_of": 3,
+      "match_format": "Online",
+      "team_x_hltv_id": 6665,
+      "team_y_hltv_id": 4608
+    },
+    "predictions": [
+      {"candidate_map": "Ancient", "probability": 0.41, "rank": 1},
+      {"candidate_map": "Mirage", "probability": 0.34, "rank": 2},
+      {"candidate_map": "Nuke", "probability": 0.25, "rank": 3}
+    ],
+    "invariants": {
+      "probability_sum": 1.0,
+      "probability_sum_tolerance": 1e-06,
+      "rank_tie_break": "candidate_map_ascending"
+    }
+  },
+  "v2_error_examples": [
+    {
+      "error": {
+        "code": "invalid_input",
+        "message": "best_of=1 is not supported for this v2 team-pick target.",
+        "field": "best_of"
+      }
+    },
+    {
+      "error": {
+        "code": "invalid_input",
+        "message": "Missing required field.",
+        "field": "starting_team"
+      }
+    },
+    {
+      "error": {
+        "code": "invalid_output",
+        "message": "Team probabilities must sum to 1 within tolerance.",
+        "field": "predictions"
+      }
+    }
+  ],
+  "retired_family_error_example": {
+    "error": {
+      "code": "model_family_retired",
+      "message": "This model family is retired. Use the active v2 inference route or CLI mode.",
+      "details": {
+        "replacement_routes": [
+          "/predict/team-pick/unordered-v2",
+          "/predict/team-pick/ordered-v2",
+          "/predict/leftover-v2"
+        ]
+      }
+    }
+  }
+}

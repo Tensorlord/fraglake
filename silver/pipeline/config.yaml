@@ -1,0 +1,1264 @@
+# =============================================================================
+# CS2 Demo Parser - Silver Layer Pipeline Configuration
+# Platform: DuckDB (active production engine, Airflow cs2_silver_duckdb) writing
+# Delta Lake tables on the OVH lake. Legacy PySpark/Databricks engine (Auto Loader
+# below) is retained for compatibility; its local runner was removed.
+# =============================================================================
+
+pipeline:
+  name: "cs2_bronze_to_silver"
+  version: "1.0.0"
+  environment: "production"  # development, staging, production
+  sla_minutes: 120  # Target time from bronze availability to silver readiness
+  backfill_policy: "available_now_batch"  # e.g., available_now_batch, full_reload, merge_upsert
+  use_bronze_round_time: true  # Use bronze round_time_from_freeze_end if present
+
+# =============================================================================
+# DELTA LAKE CONFIGURATION
+# =============================================================================
+delta:
+  silver_schema: "silver"
+  catalog: "main"
+  silver_base_path: "s3://example-legacy-lake-bucket/silver"
+
+  # Delta table optimization
+  optimize_write: true
+  auto_optimize: true
+
+  # Time travel retention
+  vacuum_retention_hours: 168  # 7 days
+
+# =============================================================================
+# BRONZE LAYER CONFIGURATION (Source)
+# =============================================================================
+bronze:
+  catalog: "main"
+  schema: "bronze"
+  base_path: "s3://example-legacy-lake-bucket/bronze"
+
+  # Auto Loader configuration
+  autoloader:
+    cloud_files_schema_evolution: true
+    schema_location: "s3://example-legacy-lake-bucket/_pipelines/cs2_silver/schemas"
+    checkpoint_location: "s3://example-legacy-lake-bucket/_pipelines/cs2_silver/checkpoints"
+    include_existing_files: false
+    backfill:
+      enabled: false
+      checkpoint_suffix: "backfill"
+      schema_suffix: "backfill"
+      run_id: null
+      include_existing_files: true
+      use_available_now: true
+
+# =============================================================================
+# CHANGE DATA FEED (CDF) CONFIGURATION
+# =============================================================================
+cdf:
+  enabled: true
+  offsets_catalog: "main"
+  offsets_schema: "logs"
+  offsets_table: "cdf_offsets"
+  starting_version: 0
+  change_types: ["insert", "update_postimage"]
+
+# =============================================================================
+# POSTGRESQL ENRICHMENT CONFIGURATION
+# =============================================================================
+postgres:
+  enabled: false
+
+  # JDBC connectionurl -i http://localhost:8081/api/v1/version
+  jdbc_url: "jdbc:postgresql://your-neon-postgres-host:5432/cs_platform"
+  database: "cs_platform"
+  secret_scope: "postgres-scope"
+  user_secret_key: "username"
+  password_secret_key: "password"
+
+  # Table names
+  schema: "hltv_metadata_bronze"
+  match_table: "dim_matches"
+  player_table: "dim_players"
+  event_table: "dim_events"
+
+  # Enrichment settings
+  enrich_with_match_metadata: false
+  enrich_with_player_metadata: false
+  cache_reference_data: true
+
+  # Nickname matching settings
+  nickname_matching:
+    enabled: true
+    fuzzy_threshold: 0.85  # Levenshtein similarity threshold
+    log_failures: true
+    fallback_to_clan_name: true  # Try clan name if nickname match fails
+    logging:
+      enabled: true
+      catalog: "main"
+      schema: "logs"
+      table_name: "nickname_audit"
+      partition_columns: ["run_date", "entity_name", "nickname_source"]
+
+# =============================================================================
+# IDENTITY RESOLUTION CONFIGURATION
+# =============================================================================
+identity_resolution:
+  enabled: true
+  strict: true
+  source_layer: "silver_backfill"
+  resolver_version: "v1"
+  # Hold a match back (silver.deferred_match_maps) while one of its players has no HLTV identity. It needs the
+  # HLTV metadata database; a deployment without one sets false and publishes such players with a NULL id.
+  defer_unresolved_matches: true
+  postgres_dsn_env: "IDENTITY_RESOLUTION_POSTGRES_DSN"
+  shared_package_path_env: "CS_IDENTITY_PACKAGE_PATH"
+  apply_to_entities:
+    - bomb_events
+    - bomb_defuses
+    - bomb_pickup_drop_events
+    - bomb_plant_events
+    - economy_events
+    - kill_events
+    - damage_events
+    - flash_events
+    - grenade_events
+    - event_index
+    - player_event_states
+    - team_event_states
+    - player_states
+    - team_states
+    - weapon_fire_events
+
+# =============================================================================
+# DATA QUALITY CONFIGURATION
+# =============================================================================
+data_quality:
+  # Framework settings
+  enable_framework: true  # Use data_quality_framework classes
+  enable_notebook_filters: true  # Use filters from browse_parquet.ipynb
+
+  # Clan name consistency
+  clan_name_cleaning:
+    enabled: true
+    auto_clean: true  # Relabel minority clan records with the player's majority clan
+    detection_only: false  # If true, only flag but don't clean
+    log_cleaning_stats: true
+    scope_columns: ["match_id", "map_partition"]
+
+  # Quality thresholds
+  thresholds:
+    max_outlier_percentage: 5.0  # Max % of data flagged as outliers
+    min_completeness: 0.95  # Min completeness ratio
+    max_null_percentage: 10.0  # Max % of null values allowed
+
+  # Action on quality failures
+  on_quality_failure: "flag"  # "flag", "drop", "fail"
+
+  # Boundary-row guard: the run fails when one map loses more boundary events
+  # (round_start, freeze_time_start, freeze_time_end, round_end of live rounds) to a DQ
+  # filter or to round-instance voiding than this. One event counts once, whatever its row
+  # count. Tune it from the stats["boundary_rows"] of a clean run; see silver/README.md.
+  # accepted_maps: maps a person has checked, each with its own limit
+  # (max_removed_events, above the threshold) and the evidence (reason). The rows are still
+  # removed; the entry only lets the run pass. Keep config.yaml and config_local.yaml equal.
+  boundary_row_guard:
+    max_removed_events_per_map: 10
+    accepted_maps:
+      - {match_id: 2395342, map_partition: 1, max_removed_events: 14, reason: "Investigation of the 2026-06-21 match: 5 against 5, not a team imbalance. Bronze labels one player with the opposing team's side from round 10 freeze end, while the player's kills and deaths in rounds 10-17 are all against that team's players; the stale start rows make that team alive 6 at round_start and freeze_time_start of rounds 11-17, which valid_nullable_alive_players rightly removes (14 events). Accepted so the window still builds: the guard runs before dq_rejected_maps, which rejects the map as mislabelled_player_side (manually_rejected_maps), so gold excludes it"}
+
+  # Durable data quality logging
+  logging:
+    enabled: true
+    catalog: "main"
+    schema: "logs"
+    table_name: "silver_dq_events"
+    partition_columns: ["match_date", "match_id", "map_partition"]
+  # Schema validation (optional but recommended for production)
+  schema_validation:
+    enabled: true
+    mode: "warn"  # "warn" or "fail"
+    required_columns: ["match_id"]
+
+# =============================================================================
+# ENTITY-SPECIFIC CONFIGURATION
+# =============================================================================
+entities:
+  player_states:
+    enabled: true
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "steam_id_64"]
+    merge_keys: ["match_id", "map_partition", "round_num", "tick", "steam_id_64"]
+    merge_sequence_by: "tick"
+    dedup_tiebreak: ["__deterministic_content_hash__"]
+    repartition_columns: ["match_id", "map_partition", "round_num"]
+
+    data_quality:
+      filters:
+        - name: "logical_consistency"
+          condition: |
+            NOT (
+              health < 1 AND
+              (is_alive = true OR is_ducking = true OR is_scoped = true OR
+               is_planting = true OR is_defusing = true)
+            )
+
+        - name: "not_defusing_and_planting"
+          condition: "NOT (is_defusing = true AND is_planting = true)"
+
+        - name: "valid_equipment_value"
+          condition: "equipment_value BETWEEN 0 AND 8900"
+
+        - name: "valid_money"
+          condition: "money BETWEEN 0 AND 16000"
+
+        - name: "valid_view_angles"
+          condition: "view_x BETWEEN -180 AND 180 AND view_y BETWEEN -90 AND 90"
+
+        - name: "valid_health_armor"
+          condition: "health BETWEEN 0 AND 100 AND armor BETWEEN 0 AND 100"
+
+      outlier_detection:
+        enabled: true
+        columns: ["equipment_value", "money"]
+      schema_validation:
+        required_columns:
+          - tick
+          - game_time
+          - match_id
+          - round_num
+          - round_time_from_freeze_end
+          - round_time_from_freeze_end_source
+          - steam_id_64
+          - player_name
+          - team
+          - clan_name
+          - player_last_place_name
+          - position
+          - view_x
+          - view_y
+          - health
+          - armor
+          - armor_type
+          - has_helmet
+          - has_defuse_kit
+          - money
+          - equipment_value
+          - active_weapon
+          - is_alive
+          - is_ducking
+          - is_scoped
+          - is_walking
+          - is_defusing
+          - is_planting
+          - inventory
+          - map_name
+          - map_partition
+
+    transformations:
+      - enum_mappings:
+          - team
+
+    enrichment:
+      player_columns: ["player_name"]
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # TEAM STATES
+  # --------------------------------------------------------------------------  # --------------------------------------------------------------------------
+  # MATCH METADATA
+  # --------------------------------------------------------------------------
+  match_metadata:
+    enabled: true
+    bronze_source_name: "round_events"
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition"]
+    merge_keys: ["match_id", "map_partition"]
+    merge_sequence_by: "match_datetime"
+
+    data_quality:
+      filters:
+        - name: "valid_match_partition"
+          condition: "match_id IS NOT NULL AND map_partition IS NOT NULL AND match_date IS NOT NULL"
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # EVENT INDEX
+  # --------------------------------------------------------------------------
+  # event_id is in-game event/snapshot identity. event_key/event_name are
+  # tournament metadata and must not be used as gameplay event identifiers.
+  event_index:
+    enabled: true
+    bronze_source_name: "event_index"
+    grain: "one row per match_id, map_partition, and event_id"
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "event_id"]
+    merge_keys: ["match_id", "map_partition", "event_id"]
+    merge_sequence_by: "tick"
+    repartition_columns: ["match_id", "map_partition", "round_num"]
+
+    data_quality:
+      filters:
+        - name: "valid_event_context"
+          condition: "event_id IS NOT NULL AND match_id IS NOT NULL AND map_partition IS NOT NULL AND match_date IS NOT NULL"
+      schema_validation:
+        required_columns:
+          - event_id
+          - match_id
+          - map_partition
+          - match_date
+          - round_num
+          - tick
+          - game_time
+          - event_type
+          - event_subtype
+          - source_table
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # PLAYER EVENT STATES
+  # --------------------------------------------------------------------------
+  player_event_states:
+    enabled: true
+    bronze_source_name: "player_event_states"
+    grain: "one row per event_id and steam_id_64"
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "event_id", "steam_id_64"]
+    merge_keys: ["match_id", "map_partition", "event_id", "steam_id_64"]
+    merge_sequence_by: "tick"
+    # Deterministic tie-break: partition key + tick do not uniquely order physical
+    # duplicate rows, so resolve the surviving representative by full row content.
+    dedup_tiebreak: ["__deterministic_content_hash__"]
+    repartition_columns: ["match_id", "map_partition", "round_num"]
+
+    data_quality:
+      filters:
+        - name: "valid_event_player_key"
+          condition: "event_id IS NOT NULL AND steam_id_64 IS NOT NULL"
+
+        - name: "valid_nullable_health_armor"
+          condition: "(health IS NULL OR health BETWEEN 0 AND 100) AND (armor IS NULL OR armor BETWEEN 0 AND 100)"
+
+        - name: "valid_nullable_money"
+          condition: "money IS NULL OR money BETWEEN 0 AND 16000"
+
+        - name: "valid_nullable_equipment_value"
+          condition: "equipment_value IS NULL OR equipment_value BETWEEN 0 AND 8900"
+
+      schema_validation:
+        required_columns:
+          - event_id
+          - steam_id_64
+          - match_id
+          - map_partition
+          - match_date
+          - round_num
+          - tick
+          - game_time
+          - event_type
+          - event_subtype
+          - source_table
+          - player_name
+          - team
+          - inventory
+
+    transformations:
+      - enum_mappings:
+          - team
+
+    enrichment:
+      player_columns: ["player_name"]
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # TEAM EVENT STATES
+  # --------------------------------------------------------------------------
+  team_event_states:
+    enabled: true
+    bronze_source_name: "team_event_states"
+    grain: "one row per event_id and team"
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "event_id", "team"]
+    merge_keys: ["match_id", "map_partition", "event_id", "team"]
+    merge_sequence_by: "tick"
+    # Deterministic tie-break: partition key + tick do not uniquely order physical
+    # duplicate rows, so resolve the surviving representative by full row content.
+    dedup_tiebreak: ["__deterministic_content_hash__"]
+    repartition_columns: ["match_id", "map_partition", "round_num"]
+
+    data_quality:
+      filters:
+        - name: "valid_event_team_key"
+          condition: "event_id IS NOT NULL AND team IS NOT NULL"
+
+        - name: "valid_nullable_equipment_value"
+          condition: "equipment_value IS NULL OR equipment_value BETWEEN 0 AND 44500"
+
+        - name: "valid_nullable_money"
+          condition: "money IS NULL OR money BETWEEN 0 AND 80000"
+
+        - name: "valid_nullable_alive_players"
+          condition: "alive_players IS NULL OR alive_players BETWEEN 0 AND 5"
+
+      schema_validation:
+        required_columns:
+          - event_id
+          - team
+          - match_id
+          - map_partition
+          - match_date
+          - round_num
+          - tick
+          - game_time
+          - event_type
+          - event_subtype
+          - source_table
+
+    transformations:
+      - enum_mappings:
+          - team
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # EVENT STATE AVAILABILITY
+  # --------------------------------------------------------------------------
+  event_state_availability:
+    enabled: true
+    bronze_source_name: "round_events"
+    grain: "one row per match_id, map_partition, and match_date"
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "match_date"]
+    merge_keys: ["match_id", "map_partition", "match_date"]
+    merge_sequence_by: "match_date"
+    dedup_tiebreak: ["__deterministic_content_hash__"]
+
+    data_quality:
+      event_state_capture:
+        mode: "fail"
+        recent_match_date_start: "2026-04-01"
+        min_recent_event_index_coverage_pct: 100.0
+        min_recent_player_event_id_coverage_pct: 95.0
+        min_recent_team_event_id_coverage_pct: 95.0
+      schema_validation:
+        required_columns:
+          - match_id
+          - map_partition
+          - match_date
+          - has_event_index
+          - has_player_event_states
+          - has_team_event_states
+          - event_index_coverage_pct
+          - player_event_id_coverage_pct
+          - team_event_id_coverage_pct
+          - event_state_capture_status
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # KILL EVENTS
+  # --------------------------------------------------------------------------
+  kill_events:
+    enabled: true
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "killer_steam_id", "victim_steam_id"]
+    merge_keys: ["match_id", "map_partition", "round_num", "tick", "killer_steam_id", "victim_steam_id"]
+    merge_sequence_by: "tick"
+    # Deterministic tie-break: partition key + tick do not uniquely order physical
+    # duplicate rows, so resolve the surviving representative by full row content.
+    dedup_tiebreak: ["__deterministic_content_hash__"]
+    repartition_columns: ["match_id", "map_partition", "round_num"]
+
+    data_quality:
+      filters:
+        # Filter from notebook cell 6
+        - name: "valid_kills"
+          condition: |
+            (
+              -- Knife kills within 3 units
+              (weapon_type = 405 AND distance <= 3) OR
+              -- Exclude these weapons
+              weapon_type NOT IN (406, 407, 402, 403, 408, 0) OR
+              -- No headshots with grenades or knives
+              NOT (weapon_class IN (5, 6) AND is_headshot = true)
+            )
+
+      outlier_detection:
+        enabled: true
+        columns: ["distance", "health_remaining"]
+      schema_validation:
+        required_columns:
+          - tick
+          - match_id
+          - round_num
+          - game_time
+          - round_start_tick
+          - round_time_from_freeze_start
+          - round_time_from_freeze_end
+          - round_time_from_freeze_end_source
+          - is_bomb_planted
+          - bomb_plant_tick
+          - bomb_time_remaining
+          - bomb_time_since_plant
+          - killer_steam_id
+          - killer_name
+          - killer_team
+          - killer_clan_name
+          - killer_last_place_name
+          - killer_armor
+          - killer_has_helmet
+          - killer_has_defuse_kit
+          - killer_armor_type
+          - killer_pos
+          - killer_view_x
+          - killer_view_y
+          - victim_steam_id
+          - victim_name
+          - victim_team
+          - victim_clan_name
+          - victim_last_place_name
+          - victim_armor
+          - victim_has_helmet
+          - victim_has_defuse_kit
+          - victim_armor_type
+          - victim_pos
+          - victim_view_x
+          - victim_view_y
+          - assister_steam_id
+          - assister_name
+          - assister_last_place_name
+          - killer_inventory_snapshot
+          - victim_inventory_snapshot
+          - weapon_type
+          - weapon
+          - weapon_class
+          - is_headshot
+          - no_scope
+          - through_smoke
+          - assisted_flash
+          - attacker_blind
+          - penetrated_objects
+          - distance
+          - map_name
+          - map_partition
+
+    transformations:
+      - enum_mappings:
+          - killer_team
+          - victim_team
+          - weapon_class
+
+      - calculated_fields:
+          - field: "is_wallbang"
+            expression: "penetrated_objects > 0"
+
+          - field: "attacker_team"
+            expression: "CASE WHEN killer_team = 2 THEN 'T' WHEN killer_team = 3 THEN 'CT' ELSE 'Unassigned' END"
+
+          - field: "victim_team"
+            expression: "CASE WHEN victim_team = 2 THEN 'T' WHEN victim_team = 3 THEN 'CT' ELSE 'Unassigned' END"
+
+    enrichment:
+      player_columns: ["killer_name", "victim_name"]
+
+    error_handling: "best_effort"  # "fail_fast", "best_effort"
+
+  # --------------------------------------------------------------------------
+  # DAMAGE EVENTS
+  # --------------------------------------------------------------------------
+  damage_events:
+    enabled: true
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "attacker_steam_id", "victim_steam_id", "weapon_type", "hit_group", "health_damage", "armor_damage", "health_remaining", "armor_remaining"]
+    merge_keys: ["match_id", "map_partition", "round_num", "tick", "attacker_steam_id", "victim_steam_id", "weapon_type"]
+    merge_sequence_by: "tick"
+    # Deterministic tie-break: partition key + tick do not uniquely order physical
+    # duplicate rows, so resolve the surviving representative by full row content.
+    dedup_tiebreak: ["__deterministic_content_hash__"]
+    repartition_columns: ["match_id", "map_partition", "round_num"]
+
+    data_quality:
+      filters:
+        - name: "valid_damage_ranges"
+          condition: "health_damage BETWEEN 0 AND 100 AND armor_damage BETWEEN 0 AND 100"
+
+        - name: "valid_weapons"
+          condition: "weapon_type NOT IN (0)"
+
+        - name: "valid_weapon_classes"
+          condition: '~((col("weapon_class") == 5) & col("round_num").isin([0, 1]))'
+
+      outlier_detection:
+        enabled: true
+        columns: ["health_damage", "armor_damage"]
+      schema_validation:
+        required_columns:
+          - tick
+          - match_id
+          - round_num
+          - game_time
+          - round_start_tick
+          - round_time_from_freeze_start
+          - round_time_from_freeze_end
+          - round_time_from_freeze_end_source
+          - is_bomb_planted
+          - bomb_plant_tick
+          - bomb_time_remaining
+          - bomb_time_since_plant
+          - attacker_steam_id
+          - attacker_name
+          - attacker_team
+          - attacker_clan_name
+          - attacker_last_place_name
+          - attacker_pos
+          - victim_steam_id
+          - victim_name
+          - victim_team
+          - victim_clan_name
+          - victim_last_place_name
+          - victim_pos
+          - weapon_type
+          - weapon
+          - weapon_class
+          - health_damage
+          - armor_damage
+          - health_remaining
+          - armor_remaining
+          - hit_group
+          - map_name
+          - map_partition
+
+    transformations:
+      - enum_mappings:
+          - attacker_team
+          - victim_team
+          - hit_group
+          - weapon_type
+          - weapon_class
+
+      - calculated_fields:
+          - field: "is_team_damage"
+            expression: "attacker_team = victim_team"
+
+          - field: "is_self_damage"
+            expression: "attacker_steam_id = victim_steam_id"
+
+          - field: "is_world_damage"
+            expression: "attacker_steam_id IS NULL"
+
+    enrichment:
+      player_columns: ["attacker_name", "victim_name"]
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # FLASH EVENTS
+  # --------------------------------------------------------------------------
+  flash_events:
+    enabled: true
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "flasher_steam_id", "flashed_steam_id", "flash_duration_raw"]
+    merge_keys: ["match_id", "map_partition", "round_num", "tick", "flasher_steam_id", "flashed_steam_id"]
+    merge_sequence_by: "tick"
+    dedup_tiebreak: ["__deterministic_content_hash__"]
+    repartition_columns: ["match_id", "map_partition", "round_num"]
+
+    data_quality:
+      filters:
+        # Filter from notebook cell 10
+        - name: "valid_flash_duration"
+          condition: "flash_duration_raw > 0"
+
+        - name: "exclude_self_flash_different_pos"
+          condition: |
+            NOT (
+              flasher_name = flashed_name AND
+              (flasher_pos.x != flashed_pos.x OR
+               flasher_pos.y != flashed_pos.y OR
+               flasher_pos.z != flashed_pos.z)
+              )
+
+      schema_validation:
+        required_columns:
+          - tick
+          - match_id
+          - round_num
+          - game_time
+          - round_start_tick
+          - round_time_from_freeze_start
+          - round_time_from_freeze_end
+          - round_time_from_freeze_end_source
+          - is_bomb_planted
+          - bomb_plant_tick
+          - bomb_time_remaining
+          - bomb_time_since_plant
+          - flasher_steam_id
+          - flasher_name
+          - flasher_team
+          - flasher_clan_name
+          - flasher_last_place_name
+          - flasher_pos
+          - flashed_steam_id
+          - flashed_name
+          - flashed_team
+          - flashed_clan_name
+          - flashed_last_place_name
+          - flashed_pos
+          - flash_duration_raw
+          - map_name
+          - map_partition
+
+    transformations:
+      - enum_mappings:
+          - flasher_team
+          - flashed_team
+
+      - calculated_fields:
+          - field: "flash_duration_seconds"
+            expression: "flash_duration_raw"
+
+          - field: "is_team_flash"
+            expression: "flasher_team_id = flashed_team_id AND flasher_team_id IN (2, 3) AND flashed_team_id IN (2, 3) AND flash_duration_raw >= 2.0"
+
+    enrichment:
+      player_columns: ["flasher_name", "flashed_name"]
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # GRENADE EVENTS
+  # --------------------------------------------------------------------------
+  grenade_events:
+    enabled: true
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "projectile_id", "thrower_steam_id"]
+    merge_keys: ["match_id", "map_partition", "round_num", "tick", "projectile_id"]
+    merge_sequence_by: "tick"
+    dedup_tiebreak: ["__deterministic_content_hash__"]
+    repartition_columns: ["match_id", "map_partition", "round_num"]
+
+    data_quality:
+      filters:
+        # Filter from notebook cell 11
+        - name: "grenade_moved"
+          condition: |
+            NOT (
+              throw_position.x = explode_position.x AND
+              throw_position.y = explode_position.y AND
+              throw_position.z = explode_position.z
+            )
+
+      schema_validation:
+        required_columns:
+          - tick
+          - match_id
+          - round_num
+          - game_time
+          - round_start_tick
+          - round_time_from_freeze_start
+          - round_time_from_freeze_end
+          - round_time_from_freeze_end_source
+          - is_bomb_planted
+          - bomb_plant_tick
+          - bomb_time_remaining
+          - bomb_time_since_plant
+          - projectile_id
+          - entity_id
+          - thrower_steam_id
+          - thrower_name
+          - thrower_team
+          - thrower_clan_name
+          - thrower_last_place_name
+          - throw_position
+          - grenade_type
+          - explode_position
+          - explode_tick
+          - start_tick
+          - end_tick
+          - trajectory
+          - damage_ticks
+          - map_partition
+          - map_name
+
+    transformations:
+      - enum_mappings:
+          - thrower_team
+          - grenade_type
+
+    enrichment:
+      player_columns: ["thrower_name"]
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # WEAPON FIRE EVENTS
+  # --------------------------------------------------------------------------
+  weapon_fire_events:
+    enabled: true
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "shooter_steam_id", "weapon_type", "ammo_in_clip", "ammo_reserve"]
+    merge_keys: ["match_id", "map_partition", "round_num", "tick", "shooter_steam_id", "weapon_type"]
+    merge_sequence_by: "tick"
+    # Deterministic tie-break: partition key + tick do not uniquely order physical
+    # duplicate rows, so resolve the surviving representative by full row content.
+    dedup_tiebreak: ["__deterministic_content_hash__"]
+    repartition_columns: ["match_id", "map_partition", "round_num"]
+
+    data_quality:
+      filters:
+        - name: "valid_view_angles"
+          condition: "shooter_view_x BETWEEN -180 AND 180 AND shooter_view_y BETWEEN -90 AND 90"
+
+        - name: "valid_ammo"
+          condition: "ammo_in_clip BETWEEN 0 AND 50 AND ammo_reserve BETWEEN 0 AND 250"
+
+        - name: "valid_weapon_classes"
+          condition: "weapon_class NOT IN (5, 6)"
+
+      schema_validation:
+        required_columns:
+          - tick
+          - match_id
+          - round_num
+          - game_time
+          - round_start_tick
+          - round_time_from_freeze_start
+          - round_time_from_freeze_end
+          - round_time_from_freeze_end_source
+          - is_bomb_planted
+          - bomb_plant_tick
+          - bomb_time_remaining
+          - bomb_time_since_plant
+          - shooter_steam_id
+          - shooter_name
+          - shooter_team
+          - shooter_clan_name
+          - shooter_last_place_name
+          - shooter_pos
+          - shooter_view_x
+          - shooter_view_y
+          - weapon_type
+          - weapon_class
+          - weapon
+          - ammo_in_clip
+          - ammo_reserve
+          - map_name
+          - map_partition
+
+    transformations:
+      - enum_mappings:
+          - shooter_team
+          - weapon_type
+          - weapon_class
+
+    enrichment:
+      player_columns: ["shooter_name"]
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # ECONOMY EVENTS
+  # --------------------------------------------------------------------------
+  economy_events:
+    enabled: true
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "player_steam_id", "event_type", "item_type"]
+    merge_keys: ["match_id", "map_partition", "round_num", "tick", "player_steam_id", "event_type", "item_type"]
+    merge_sequence_by: "tick"
+    dedup_tiebreak: ["__deterministic_content_hash__"]
+    repartition_columns: ["match_id", "map_partition", "round_num"]
+
+    data_quality:
+      filters:
+        - name: "valid_items"
+          condition: "item_type NOT IN (404, 405, 407, 0)"
+
+      schema_validation:
+        required_columns:
+          - tick
+          - match_id
+          - round_num
+          - game_time
+          - round_start_tick
+          - round_time_from_freeze_start
+          - round_time_from_freeze_end
+          - round_time_from_freeze_end_source
+          - player_steam_id
+          - player_name
+          - player_team
+          - player_clan_name
+          - player_last_place_name
+          - event_type
+          - item_type
+          - item_class
+          - inventory_snapshot
+          - map_name
+          - map_partition
+
+    transformations:
+      - enum_mappings:
+          - player_team
+          - item_class
+
+    enrichment:
+      player_columns: ["player_name"]
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # PLAYER STATES
+  # --------------------------------------------------------------------------
+  team_states:
+    enabled: true
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "team"]
+    merge_keys: ["match_id", "map_partition", "round_num", "tick", "team"]
+    merge_sequence_by: "tick"
+    dedup_tiebreak: ["__deterministic_content_hash__"]
+    repartition_columns: ["match_id", "map_partition", "round_num"]
+
+    data_quality:
+      filters:
+        - name: "valid_equipment_value"
+          condition: "equipment_value BETWEEN 0 AND 44500"  # 8900 * 5 players
+
+        - name: "valid_money"
+          condition: "money BETWEEN 0 AND 80000"  # 16000 * 5 players
+
+        - name: "valid_alive_players"
+          condition: "alive_players BETWEEN 0 AND 5"
+
+      outlier_detection:
+        enabled: true
+        columns: ["equipment_value", "money"]
+      schema_validation:
+        required_columns:
+          - tick
+          - game_time
+          - match_id
+          - round_num
+          - round_start_tick
+          - round_time_from_freeze_start
+          - round_time_from_freeze_end
+          - round_time_from_freeze_end_source
+          - team
+          - score
+          - money
+          - equipment_value
+          - clan_name
+          - alive_players
+          - map_name
+          - map_partition
+
+    transformations:
+      - enum_mappings:
+          - team
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # BOMB EVENTS
+  # --------------------------------------------------------------------------
+  bomb_events:
+    enabled: true
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "event_type", "player_steam_id", "bomb_site_code", "start_tick", "end_tick"]
+    merge_keys: ["match_id", "map_partition", "round_num", "tick", "event_type", "player_steam_id", "plant_attempt_id"]
+    merge_sequence_by: "tick"
+    dedup_tiebreak: ["__deterministic_content_hash__"]
+    repartition_columns: ["match_id", "map_partition", "round_num"]
+
+    data_quality:
+      filters:
+        # Filter from notebook cell 15
+        - name: "valid_tick_logic"
+          condition: |
+            (start_tick IS NULL OR end_tick IS NULL OR
+             (start_tick IS NOT NULL AND end_tick IS NOT NULL AND start_tick < end_tick))
+
+        - name: "valid_bomb_time"
+          condition: "bomb_time_remaining < 41 OR bomb_time_remaining IS NULL"
+
+        - name: "valid_bomb_time_since_plant"
+          condition: "bomb_time_since_plant < 41 OR bomb_time_since_plant IS NULL"
+
+        - name: "not_planted_and_pickup"
+          condition: "NOT (is_bomb_planted = true AND event_type = 'pickup')"
+
+      schema_validation:
+        required_columns:
+          - tick
+          - match_id
+          - round_num
+          - game_time
+          - round_start_tick
+          - round_time_from_freeze_start
+          - round_time_from_freeze_end
+          - round_time_from_freeze_end_source
+          - is_bomb_planted
+          - bomb_plant_tick
+          - bomb_time_remaining
+          - bomb_time_since_plant
+          - event_type
+          - plant_attempt_id
+          - player_steam_id
+          - player_name
+          - player_team
+          - player_clan_name
+          - player_last_place_name
+          - position
+          - bomb_site_code
+          - start_tick
+          - end_tick
+          - map_name
+          - map_partition
+
+    transformations:
+      - enum_mappings:
+          - player_team
+          - bomb_site_code
+
+      - calculated_fields:
+          - field: "bomb_site"
+            expression: |
+              CASE bomb_site_code
+                WHEN 65 THEN 'A'
+                WHEN 66 THEN 'B'
+                ELSE 'Unknown'
+              END
+
+    enrichment:
+      player_columns: ["player_name"]
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # ROUND EVENTS
+  # --------------------------------------------------------------------------
+  round_events:
+    enabled: true
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "round_num"]
+    merge_keys: ["match_id", "map_partition", "round_num"]
+    merge_sequence_by: "round_num"
+    # Survivor among conflicting copies of a round: score sum equals the round number,
+    # then the latest start, then the content hash.
+    dedup_tiebreak: ["__round_score_matches_round_num__", "start_tick DESC NULLS LAST", "__deterministic_content_hash__"]
+    repartition_columns: ["match_id", "map_partition"]
+
+    data_quality:
+      filters:
+        - name: "valid_round_num"
+          condition: "round_num > 0"
+      schema_validation:
+        required_columns:
+          - match_id
+          - round_num
+          - start_tick
+          - end_tick
+          - winner_team
+          - round_winner
+          - round_end_reason
+          - ct_score
+          - t_score
+          - ct_clan_name
+          - t_clan_name
+          - objective
+          - map_name
+          - map_partition
+
+    transformations:
+      - enum_mappings:
+          - winner_team
+          - round_end_reason
+
+      - calculated_fields:
+          - field: "round_duration_seconds"
+            expression: "((end_tick - start_tick) / 64.0)"
+
+          - field: "winner_clan_name"
+            expression: |
+              CASE winner_team_id
+                WHEN 2 THEN t_clan_name
+                WHEN 3 THEN ct_clan_name
+                ELSE NULL
+              END
+
+          - field: "round_end_reason_name"
+            expression: |
+              CASE round_end_reason
+                WHEN 1 THEN 'TargetBombed'
+                WHEN 7 THEN 'BombDefused'
+                WHEN 8 THEN 'CTWin'
+                WHEN 9 THEN 'TWin'
+                WHEN 12 THEN 'TerroristsSurrender'
+                ELSE 'Unknown'
+              END
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # FREEZE EVENTS
+  # --------------------------------------------------------------------------
+  freeze_events:
+    enabled: true
+    bronze_source_name: "freeze_time_changed_events"
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "old_is_freezetime", "new_is_freezetime"]
+    merge_keys: ["match_id", "map_partition", "round_num", "tick"]
+    merge_sequence_by: "tick"
+    dedup_tiebreak: ["__deterministic_content_hash__"]
+    repartition_columns: ["match_id", "map_partition", "round_num"]
+
+    data_quality:
+      filters:
+        - name: "valid_freeze_state_change"
+          condition: "old_is_freezetime != new_is_freezetime"
+      schema_validation:
+        required_columns:
+          - tick
+          - match_id
+          - round_num
+          - game_time
+          - round_start_tick
+          - round_time_from_freeze_start
+          - round_time_from_freeze_end
+          - round_time_from_freeze_end_source
+          - old_is_freezetime
+          - new_is_freezetime
+          - map_name
+          - map_partition
+
+    transformations:
+      - calculated_fields:
+          - field: "freeze_state_change"
+            expression: |
+              CASE
+                WHEN new_is_freezetime = true THEN 'started'
+                WHEN new_is_freezetime = false THEN 'ended'
+                ELSE 'unknown'
+              END
+
+          - field: "round_time"
+            expression: "coalesce(round_time_from_freeze_end, ((tick - round_start_tick) / 64.0))"
+          - field: "is_tactical_pause"
+            expression: "is_tactical_pause"  # Computed in freeze_events.py after de-duping
+
+    enrichment:
+      player_columns: []  # No player columns - only match metadata enrichment
+
+    error_handling: "best_effort"
+
+  # --------------------------------------------------------------------------
+  # DQ REJECTED MAPS — MUST BE LAST
+  # Grain: DISTINCT (match_id, map_partition, match_date, rejection_reason)
+  # Reads the SILVER event tables; writes once per silver run to
+  # s3://example-legacy-lake-bucket/silver/dq_rejected_maps (Delta, partitioned by match_date).
+  # Detection: blank clan identity in any of the 15 canonical source columns
+  # (see pipeline/rejected_maps_dq.py CLAN_IDENTITY_SOURCE_COLUMNS).
+  # Run order: this reads the silver outputs of every event entity above, so it
+  # must execute AFTER all of them. Run order follows config insertion order, so
+  # this block is placed last; the runner ALSO force-appends it (duckdb_runner.py)
+  # as a belt-and-braces guarantee regardless of config position.
+  # --------------------------------------------------------------------------
+  dq_rejected_maps:
+    enabled: true
+    partition_columns: ["match_date"]
+    deduplication_keys: ["match_id", "map_partition", "match_date", "rejection_reason"]
+    merge_keys: ["match_id", "map_partition", "match_date", "rejection_reason"]
+    merge_sequence_by: "match_date"
+
+    data_quality:
+      schema_validation:
+        required_columns:
+          - match_id
+          - map_partition
+          - match_date
+          - rejection_reason
+      manually_rejected_maps:
+        # Maps a person has checked, with their verdict (rejection_reason) and its evidence (reason).
+        # foreign_demo: the demo is not the match it is filed under; rejected and purged.
+        - {match_id: 2391602, map_partition: 1, match_date: "2026-03-13", rejection_reason: foreign_demo, reason: "Investigation: the archived demo is a different match (other teams and final score), not HLTV match 2391602"}
+        # mislabelled_map_name: a real game of the match under a wrong map name or map number, not flagged by the kill
+        # layout; rows kept, gold excludes the map until its name and number are repaired.
+        - {match_id: 2392569, map_partition: 2, match_date: "2026-03-28", rejection_reason: mislabelled_map_name, reason: "HLTV per-map K-D matching (player_map_performances): the demo is HLTV map 1 Anubis (10 of 10 players within 2 K+D, 10 exact), filed as map 2 mirage; swap partner not flagged by the kill layout"}
+        - {match_id: 2392719, map_partition: 4, match_date: "2026-03-29", rejection_reason: mislabelled_map_name, reason: "HLTV per-map K-D matching (player_map_performances): the demo is HLTV map 3 Ancient (9 of 9 players within 2 K+D, 9 exact), filed as map 4; name right, number wrong; swap partner not flagged by the kill layout"}
+        - {match_id: 2392341, map_partition: 2, match_date: "2026-04-01", rejection_reason: mislabelled_map_name, reason: "HLTV per-map K-D matching (player_map_performances): the demo is HLTV map 2 Dust (10 of 10 players within 2 K+D, 7 exact), named anubis; wrong name the kill layout does not flag"}
+        - {match_id: 2393061, map_partition: 2, match_date: "2026-04-05", rejection_reason: mislabelled_map_name, reason: "HLTV per-map K-D matching (player_map_performances): the demo is HLTV map 2 Anubis (10 of 10 players within 2 K+D, 9 exact), named ancient; wrong name the kill layout does not flag"}
+        - {match_id: 2393303, map_partition: 2, match_date: "2026-04-21", rejection_reason: mislabelled_map_name, reason: "HLTV per-map K-D matching (player_map_performances): the demo is HLTV map 3 Dust (10 of 10 players within 2 K+D, 7 exact), filed as map 2 anubis; swap partner not flagged by the kill layout"}
+        - {match_id: 2393589, map_partition: 2, match_date: "2026-04-29", rejection_reason: mislabelled_map_name, reason: "HLTV per-map K-D matching (player_map_performances): the demo is HLTV map 2 Nuke (10 of 10 players within 2 K+D, 9 exact), named mirage; wrong name the kill layout does not flag"}
+        - {match_id: 2393825, map_partition: 3, match_date: "2026-05-10", rejection_reason: mislabelled_map_name, reason: "HLTV per-map K-D matching (player_map_performances): the demo is HLTV map 3 Dust (10 of 10 players within 2 K+D, 7 exact), named anubis; wrong name the kill layout does not flag"}
+        - {match_id: 2395783, map_partition: 1, match_date: "2026-07-17", rejection_reason: mislabelled_map_name, reason: "HLTV per-map K-D matching (player_map_performances): the demo is HLTV map 3 Nuke (10 of 10 players within 2 K+D, 10 exact), filed as map 1 mirage; partner of the three-way rotation 2395783/2, /3 not flagged by the kill layout"}
+        - {match_id: 2396723, map_partition: 1, match_date: "2026-08-26", rejection_reason: mislabelled_map_name, reason: "HLTV per-map K-D matching (player_map_performances): the demo is HLTV map 1 Anubis (10 of 10 players within 2 K+D, 8 exact), named dust; wrong name the kill layout does not flag"}
+        - {match_id: 2397376, map_partition: 2, match_date: "2026-08-30", rejection_reason: mislabelled_map_name, reason: "HLTV per-map K-D matching (player_map_performances): the demo is HLTV map 3 Anubis (10 of 10 players within 2 K+D, 6 exact), filed as map 2 cache; swap partner not flagged by the kill layout"}
+        - {match_id: 2397550, map_partition: 3, match_date: "2026-09-04", rejection_reason: mislabelled_map_name, reason: "HLTV per-map K-D matching (player_map_performances): the demo is HLTV map 3 Anubis (10 of 10 players within 2 K+D, 8 exact), named cache; wrong name the kill layout does not flag"}
+        # mislabelled_player_side: the right game, but bronze labels a player with the opposing side for part of
+        # the map, so per-team and side-attributed rows are wrong; rows kept, gold excludes the map.
+        - {match_id: 2395342, map_partition: 1, match_date: "2026-06-21", rejection_reason: mislabelled_player_side, reason: "Investigation of the 2026-06-21 match: 5 against 5, not a team imbalance. Bronze labels one player with the opposing team's side from round 10 freeze end, while the player's kills and deaths in rounds 10-17 are all against that team's players; the team rows of rounds 10-17 (alive, money) and the side of the player's kills are wrong on both sides, so the map leaves gold (user decision 2026-12-05). Its 14 alive-6 start events, removed by valid_nullable_alive_players, are accepted by boundary_row_guard.accepted_maps so the window still builds"}
+
+    error_handling: "best_effort"
+
+# =============================================================================
+# LOGGING CONFIGURATION
+# =============================================================================
+logging:
+  level: "INFO"  # DEBUG, INFO, WARNING, ERROR, CRITICAL
+  format: "json"  # json, text
+
+  # Log to Delta table
+  delta_table:
+    enabled: true
+    catalog: "main"
+    schema: "logs"
+    table_name: "silver_pipeline_logs"
+    partition_columns: ["match_date", "match_id", "map_partition"]
+# =============================================================================
+# MONITORING CONFIGURATION
+# =============================================================================
+monitoring:
+  # Metrics collection
+  enable_metrics: false
+
+  # Record count logging (can be expensive on large tables)
+  track_metrics: false
+
+  # Performance tracking
+  track_performance: true
+
+
+  # Quality trend tracking
+  track_quality_trends: false
+
+  # Alert thresholds
+  alerts:
+    max_failure_rate: 5.0  # % of failed records
+    max_quality_degradation: 10.0  # % degradation from baseline
+    max_processing_time_minutes: 60
+
+# =============================================================================
+# ADVANCED CONFIGURATION
+# =============================================================================
+advanced:
+  # Parallel processing
+  max_parallel_entities: 5  # Process up to 5 entities in parallel
+
+  # Spark configuration
+  spark_conf:
+    "spark.sql.adaptive.enabled": "true"
+    "spark.sql.adaptive.coalescePartitions.enabled": "true"
+    "spark.sql.shuffle.partitions": "200"
+
+  # Cache settings
+  cache_intermediate_results: false
+
+  # Retry logic
+  retry:
+    max_retries: 3
+    retry_delay_seconds: 60
+    exponential_backoff: true
+
+
+
+

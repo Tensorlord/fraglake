@@ -1,0 +1,104 @@
+{
+  "scheduler": {
+    "platform": "github_actions",
+    "cron_utc": "0 4 * * 1",
+    "timezone": "UTC",
+    "blackout_windows_utc": [],
+    "notes": "Materialized experiment matrix for reproducible challenger sweeps."
+  },
+  "training": {
+    "args": {
+      "train_view": "hltv_ml.v_map_prediction_training_features",
+      "targets": "leftover_v2,team_pick_ordered_v2,team_pick_unordered_v2",
+      "models": "logit,rf,gbt",
+      "test_fraction": 0.2,
+      "min_test_matches": 100,
+      "random_state": 42,
+      "data_quality_config": "map_prediction_model/config/data_quality_thresholds.yaml",
+      "mlflow_config": "map_prediction_model/config/mlflow.yaml",
+      "backtest_train_window_matches": 600,
+      "backtest_test_window_matches": 120,
+      "backtest_stride_matches": 120,
+      "backtest_min_train_matches": 300,
+      "backtest_min_test_matches": 60,
+      "slice_min_samples": 50,
+      "calibration_bins": 10
+    },
+    "env": {
+      "MAP_MODEL_MLFLOW_EXPERIMENT_NAME": "cs_map_prediction_format_transfer_experiments",
+      "MAP_MODEL_MLFLOW_RUN_TAGS_JSON": "{\"task_lineage\":\"map-prediction-format-transfer\",\"task_scope\":\"format_transfer_experiments\",\"source_train_view\":\"hltv_ml.v_map_prediction_training_features\",\"source_inference_required\":\"team1_hltv_id,team2_hltv_id,best_of\",\"source_inference_optional\":\"match_format\"}"
+    }
+  },
+  "reports": {
+    "run_history_dir": "map_prediction_model/reports/retraining_runs",
+    "experiment_matrix_summary_path": "map_prediction_model/reports/experiment_matrix_summary.json"
+  },
+  "experiment_matrix": {
+    "enabled": true,
+    "max_combinations": 60,
+    "targets": [
+      "leftover_v2",
+      "team_pick_ordered_v2",
+      "team_pick_unordered_v2"
+    ],
+    "models": [
+      "logit",
+      "rf",
+      "gbt"
+    ],
+    "feature_profiles": [
+      {
+        "name": "full",
+        "feature_profile": "full"
+      },
+      {
+        "name": "no_match_format",
+        "feature_profile": "no_match_format"
+      }
+    ],
+    "weighting_regimes": [
+      "uniform",
+      "balanced_best_of"
+    ],
+    "hyperparameter_sets": {
+      "logit": [
+        {
+          "name": "baseline",
+          "params": {}
+        },
+        {
+          "name": "ridge-lite",
+          "params": {
+            "C": 0.5,
+            "tol": 0.0005
+          }
+        }
+      ],
+      "rf": [
+        {
+          "name": "baseline",
+          "params": {}
+        },
+        {
+          "name": "shallower",
+          "params": {
+            "n_estimators": 300,
+            "max_depth": 10,
+            "min_samples_leaf": 5
+          }
+        }
+      ],
+      "gbt": [
+        {
+          "name": "baseline",
+          "params": {
+            "learning_rate": 0.05,
+            "max_depth": 6,
+            "max_iter": 300,
+            "min_samples_leaf": 20
+          }
+        }
+      ]
+    }
+  }
+}

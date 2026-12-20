@@ -1,0 +1,142 @@
+version: 1
+kind: catalog_target
+target:
+  name: fact_match_team
+  relation: warehouse/gold_v2/fact_match_team
+  kind: fact
+  build_layer: L4  # refs fact_team_round + dim_team_identity + fact_opening_duel + dim_team_rank_asof, PLUS direct silver bomb reads via mart-local scoped ints (08-18 resolution)
+  spec_card: gold/models/marts/gold_v2/specs/fact_match_team.md
+  description: >-
+    One row per real-team side stint (stints end on EVERY side swap, incl. the
+    round-28 OT swap). Home of the C6 canonical win-after-opening-kill atoms and
+    the C7 team trade-share population.
+grain:
+  statement: One row per (match_id, map_partition, team_identity_key, team_side, side_stint_number); halves are NOT stint boundaries.
+  key_columns: [match_id, map_partition, team_identity_key, team_side, side_stint_number]
+  partition_key: match_date
+defaults:
+  identity_policy: strict_hltv  # C8 per-grain default: team/role measures
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: map, column: map_name, type: categorical, filter_key_allowed: true}
+  - {name: event, column: event_key, type: categorical, filter_key_allowed: true}
+  - {name: team, column: team_hltv_id, type: identity, filter_key_allowed: true, note: "DD7 passthrough from dim_team_identity; never re-derived here"}
+  - {name: team_identity_key, column: team_identity_key, type: identity, filter_key_allowed: true, note: "grain key; formula owned by dim_team_identity (DD7 SSOT)"}
+  - {name: team_canonical_name, column: team_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: team_identity_status, column: team_identity_status, type: identity_status, filter_key_allowed: false, note: "DD7 passthrough"}
+  - {name: side, column: team_side, type: categorical, filter_key_allowed: true, values: ['CT', 'T']}
+  - {name: team_tier, column: team_tier, type: graduated_band, as_of: team_tier, filter_key_allowed: false, provenance: team_rank_asof_bake, note: "R12; DD4 bake on team_hltv_id + match_date"}
+  - {name: team_world_rank, column: team_world_rank, type: non_additive_attribute, filter_key_allowed: false, provenance: team_rank_asof_bake}
+  - {name: team_clan_name, column: team_clan_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+
+measures:
+  - {name: rounds_played, column: rounds_played, agg: sum, additivity: additive, sparse: false, note: "DQ: rounds_won + rounds_lost = rounds_played; rounds_played <= end_round_num - start_round_num + 1"}
+  - {name: rounds_won, column: rounds_won, agg: sum, additivity: additive, sparse: false}
+  - {name: rounds_lost, column: rounds_lost, agg: sum, additivity: additive, sparse: false}
+  - {name: kills, column: kills, agg: sum, additivity: additive, sparse: false}
+  - {name: deaths, column: deaths, agg: sum, additivity: additive, sparse: false}
+  - {name: trade_kills, column: trade_kills, agg: sum, additivity: distinct_count_at_source, sparse: false, note: "5s window (DD11); distinct-count class upstream"}
+  - {name: traded_deaths, column: traded_deaths, agg: sum, additivity: distinct_count_at_source, sparse: false, note: "DD11 separate-measures convention; NEW at this grain (old summary carried only trade_kills)"}
+  - {name: damage_dealt, column: damage_dealt, agg: sum, additivity: additive, sparse: false}
+  - {name: team_damage, column: team_damage, agg: sum, additivity: additive, sparse: false}
+  - {name: opening_kills, column: opening_kills, agg: sum, additivity: additive, sparse: true, note: "SUM of the round-row opening_kill_for_team flag"}
+  - {name: rounds_won_after_opening_kill, column: rounds_won_after_opening_kill, agg: sum, additivity: additive, sparse: true, note: "SUM(round_won WHERE opening_kill_for_team = 1) — C6 CANONICAL SOURCE (V2 precomputed)"}
+  - {name: opening_kills_from_events, column: opening_kills_from_events, agg: sum, additivity: additive, sparse: true, note: "documented dual-source legacy: recount from fact_opening_duel; consumers pick per catalog (C2/C6)"}
+  - {name: eco_rounds, column: eco_rounds, agg: sum, additivity: additive, sparse: false, note: "CASE sums over own_buy_type (C3 equipment-state axis; documented rename from old buy_type, not a definition change)"}
+  - {name: eco_round_wins, column: eco_round_wins, agg: sum, additivity: additive, sparse: false}
+  - {name: force_rounds, column: force_rounds, agg: sum, additivity: additive, sparse: false}
+  - {name: force_round_wins, column: force_round_wins, agg: sum, additivity: additive, sparse: false}
+  - {name: full_rounds, column: full_rounds, agg: sum, additivity: additive, sparse: false}
+  - {name: full_round_wins, column: full_round_wins, agg: sum, additivity: additive, sparse: false}
+  - {name: multikill_players, column: multikill_players, agg: sum, additivity: additive, sparse: false, note: "N3 max->count split preserved upstream"}
+  - {name: plants_attempted, column: plants_attempted, agg: sum, additivity: additive, sparse: false, note: "NEW at this grain; concat-key dedup per attempt (gold_objective_events.py:74-81 lineage)"}
+  - {name: plants, column: plants, agg: sum, additivity: additive, sparse: false, note: "plant_event_status = 'planted'; DQ: plants <= plants_attempted"}
+  - {name: defuse_attempts, column: defuse_attempts, agg: sum, additivity: additive, sparse: false}
+  - {name: successful_defuses, column: successful_defuses, agg: sum, additivity: additive, sparse: false, note: "defuse_status = 'defused'; DQ: successful_defuses <= defuse_attempts"}
+  # Stint bounds are grain attributes (start_round_num / end_round_num), not measures.
+
+metrics:
+  - name: win_after_opening_kill
+    family: ratio
+    expression: sum(rounds_won_after_opening_kill) / nullif(sum(opening_kills), 0)
+    measures: [rounds_won_after_opening_kill, opening_kills]
+    filter_scope: team_basic
+    status: canonical
+    ledger_ref: [C6]
+    note: >-
+      C6 CANONICAL (user 08-17, "simpler"): match-summary precomputed — these
+      atoms ARE the canonical source; used by both legacy team pages
+      (team-opening.md:99-105, team-form.md:49-50). Absorbs the old
+      opening_kill_conversion_rate (same formula,
+      gold_match_team_summary.py:193-198). The duel-grain outcome-gated variant
+      is the named legacy win_after_opener_round_outcome on
+      fact_opening_duel.yaml.
+  - name: trade_kill_share_team
+    family: ratio
+    expression: sum(trade_kills) / nullif(sum(kills), 0)  # over stint rows
+    measures: [trade_kills, kills]
+    filter_scope: team_basic
+    status: canonical
+    ledger_ref: [C7]
+    note: "C7 team share (cohesion/style; team-combat-trade.md:59 lineage): includes avenged-teammate kills over the unfiltered stint population. Distinct by design from trade_kill_share_player (fact_trade.yaml) — both named, never merged."
+  - name: trade_efficiency
+    family: ratio
+    expression: sum(trade_kills) / nullif(sum(deaths), 0)
+    measures: [trade_kills, deaths]
+    filter_scope: team_basic
+    status: canonical
+    ledger_ref: [C3]
+    deviations:
+      - ref: C3
+        description: >-
+          Legacy trade_efficiency stored column used a deaths=0 -> trade_kills
+          passthrough special case. v2 computes the ratio catalog-side with
+          NULLIF(sum(deaths), 0), returning NULL for zero-denominator stints.
+    note: "DD2 drop from the old stored column."
+  - name: round_win_rate
+    family: ratio
+    expression: sum(rounds_won) / nullif(sum(rounds_played), 0)
+    measures: [rounds_won, rounds_played]
+    filter_scope: team_basic
+    status: canonical
+    note: "DD2 drop; legacy ELSE 0.0 branch removed in favor of NULLIF."
+  - name: eco_round_win_rate
+    family: ratio
+    expression: sum(eco_round_wins) / nullif(sum(eco_rounds), 0)
+    measures: [eco_round_wins, eco_rounds]
+    filter_scope: team_basic
+    status: canonical
+    ledger_ref: [C3]
+  - name: force_round_win_rate
+    family: ratio
+    expression: sum(force_round_wins) / nullif(sum(force_rounds), 0)
+    measures: [force_round_wins, force_rounds]
+    filter_scope: team_basic
+    status: canonical
+    ledger_ref: [C3]
+  - name: full_round_win_rate
+    family: ratio
+    expression: sum(full_round_wins) / nullif(sum(full_rounds), 0)
+    measures: [full_round_wins, full_rounds]
+    filter_scope: team_basic
+    status: canonical
+    ledger_ref: [C3]
+  - name: defuse_success_rate
+    family: ratio
+    expression: sum(successful_defuses) / nullif(sum(defuse_attempts), 0)
+    measures: [successful_defuses, defuse_attempts]
+    filter_scope: team_basic
+    status: canonical
+  - name: plant_success_rate
+    family: ratio
+    expression: sum(plants) / nullif(sum(plants_attempted), 0)
+    measures: [plants, plants_attempted]
+    filter_scope: team_basic
+    status: canonical
+
+caveats:
+  - "Policy-neutral (DD3): unmapped teams KEPT (clan-derived identity keys stay); strict_hltv default declared per measure."
+  - "Definitional change (documented): the old objective-events GATING is REMOVED — plant/defuse atoms derive DIRECTLY from silver bomb tables (08-18 resolution); v2 numbers can exceed old-gold on previously-zeroed rounds (M4.3 classification: definition change)."
+  - "Cross-mart reconciliation DQ: stint sums of fact_team_round.plants / defuse_attempts / successful_defuses must equal this mart's direct-silver atoms per window — a mismatch is a build bug, not a population delta."
+  - "identity_canonical_coverage floors re-derived from the first full-history v2 build (legacy reference 95.0/5.0 documented, not copied)."

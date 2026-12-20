@@ -1,0 +1,167 @@
+name: Agent Release
+
+# Tag-triggered ONLY. Deliberately NO `paths:` filter -- the
+# `tags:` + `paths:` combination is a known footgun (see
+# bronze-parser-release.yml's `v*` trigger for the precedent this workflow
+# does NOT repeat): a tag push's diff is computed against the tag's own
+# history, which can make a `paths:` filter silently skip the run entirely on
+# a tag that legitimately should publish. A release trigger must never be
+# conditional on which files changed.
+on:
+  push:
+    tags:
+      - "agent-v*"
+
+# Explicit and minimal: `contents: read` for checkout,
+# `packages: write` for the GHCR push. Template: bronze-parser-release.yml:17-19.
+permissions:
+  contents: read
+  packages: write
+
+defaults:
+  run:
+    working-directory: agent
+
+jobs:
+  release:
+    name: Build, gate, and publish the agent image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Full history: generate_release --check recomputes each
+          # distribution's PATCH from `git rev-list --count HEAD -- <src
+          # tree>`, which a shallow checkout would corrupt.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Lockfile check (committed release state is current)
+        # The same gate agent-ci.yml's `release-gates` job runs. Stdlib-only
+        # (release_lib.py), so no install step. A tag on a commit whose five
+        # committed versions/pins are stale must not publish an image.
+        run: |
+          python -m scripts.release.generate_release --check
+
+      - name: Resolve version from the committed release state
+        id: resolve-version
+        shell: bash
+        # The version is NOT derived from the tag: each of
+        # the five distributions carries a generated, committed
+        # MAJOR.MINOR.PATCH. The image is named after the agent
+        # (cs2-analytics-agent) version, read through generate_release
+        # --print-committed-version (release_lib.read_committed_versions) --
+        # the same source of truth Dockerfile.agent's `--stamp-only` step
+        # stamps into the wheels. tests/test_agent_release_workflow.py runs
+        # this exact command.
+        run: |
+          set -euo pipefail
+          version="$(python -m scripts.release.generate_release --print-committed-version cs2-analytics-agent)"
+          echo "Resolved version: ${version}"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+      - name: Tag gate -- the tag must name exactly the committed agent version
+        shell: bash
+        # Fails closed on a tag that is not `agent-v<bare x.y.z>` or that
+        # disagrees with the committed agent version (e.g. `agent-v1.2.03`,
+        # a pre-release tag, or a tag cut before `generate_release --write`).
+        run: |
+          set -euo pipefail
+          version="${{ steps.resolve-version.outputs.version }}"
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::committed agent version '${version}' is not a bare x.y.z release triple"
+            exit 1
+          fi
+          if [[ "${GITHUB_REF_NAME}" != "agent-v${version}" ]]; then
+            echo "::error::tag '${GITHUB_REF_NAME}' does not match the committed agent version (expected 'agent-v${version}')"
+            exit 1
+          fi
+
+      - name: Resolve container image tags
+        id: container-image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image_repo="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/${image_repo}/cs2-analytics-agent"
+          version="${{ steps.resolve-version.outputs.version }}"
+          {
+            echo "image=${image}"
+            echo "version_tag=${image}:${version}"
+            echo "latest_tag=${image}:latest"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build agent image
+        uses: docker/build-push-action@v6
+        with:
+          # Deliberately ONE build path, the same
+          # Dockerfile `docker compose up --build` uses -- never a separate
+          # COPY-a-prebuilt-wheel image. The builder stage builds all five
+          # wheels from this commit.
+          context: agent
+          file: agent/deploy/Dockerfile.agent
+          # Dockerfile.agent does `COPY --from=common .
+          # /common`, and the agent/ context cannot reach the repo-root
+          # common/. This is the buildx equivalent of compose's
+          # `build.additional_contexts: common: ../../common` and of
+          # `--build-context common=./common`; without it the build fails
+          # ("pull access denied ... common:latest").
+          build-contexts: |
+            common=./common
+          load: true
+          tags: |
+            ${{ steps.container-image.outputs.version_tag }}
+            ${{ steps.container-image.outputs.latest_tag }}
+          # BUILD_SHA is the only build arg Dockerfile.agent declares; the
+          # version is stamped from the committed pyprojects, not passed in.
+          build-args: |
+            BUILD_SHA=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.resolve-version.outputs.version }}
+
+      - name: Verify built image reports the expected released version
+        shell: bash
+        # Exercises the SAME runtime resolver `interfaces/api.py` /health
+        # will surface (`resolve_app_version`, which is wired into the
+        # /health surface) -- not a re-derived ad hoc check. Fails the
+        # workflow if the built image cannot report exactly the gated
+        # version with provenance "released".
+        run: |
+          set -euo pipefail
+          expected="${{ steps.resolve-version.outputs.version }}"
+          actual_line="$(
+            docker run --rm --entrypoint python \
+              "${{ steps.container-image.outputs.version_tag }}" \
+              -c "from cs2_analytics_agent.logging_config import resolve_app_version as r; av = r(); print(f'{av.version} {av.provenance}')"
+          )"
+          echo "Built image reports: ${actual_line}"
+          actual_version="$(printf '%s' "${actual_line}" | cut -d' ' -f1)"
+          actual_provenance="$(printf '%s' "${actual_line}" | cut -d' ' -f2)"
+          if [[ "${actual_version}" != "${expected}" || "${actual_provenance}" != "released" ]]; then
+            echo "::error::built image reports version '${actual_version}' provenance '${actual_provenance}', expected version '${expected}' provenance 'released'"
+            exit 1
+          fi
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push agent image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker push "${{ steps.container-image.outputs.version_tag }}"
+          docker push "${{ steps.container-image.outputs.latest_tag }}"

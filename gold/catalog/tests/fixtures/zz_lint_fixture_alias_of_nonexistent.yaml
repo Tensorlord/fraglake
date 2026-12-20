@@ -1,0 +1,24 @@
+# NEGATIVE CONTROL: seeded R12 violation.
+# The measure declares an alias_of target that does not resolve to any
+# existing catalog atom. Everything else is deliberately valid so the ONLY
+# rule that fires is R12.
+version: 1
+kind: catalog_target
+target:
+  name: zz_lint_fixture_alias_of_nonexistent
+  relation: warehouse/gold_v2/zz_lint_fixture_alias_of_nonexistent
+  kind: fact
+grain:
+  statement: Seeded negative-control fixture for R12 alias_of nonexistent atom.
+  key_columns: [match_id, map_partition]
+defaults:
+  identity_policy: synthetic_fallback
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+measures:
+  - name: kills
+    column: kills
+    agg: sum
+    additivity: additive
+    sparse: false
+    alias_of: nonexistent_atom

@@ -1,0 +1,68 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cs-platform-common"
+version = "0.5.23"
+description = "Shared CS platform primitives: object-storage (lake) access settings and helpers"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "CS Platform Maintainers" }]
+# No hard dependencies: every consumer already pins its own duckdb/boto3 and
+# must not have common widen or narrow them. The extras exist for common's own
+# CI (and for a consumer that has no pin of its own); the delta-rs request tests skip
+# without the deltalake extra.
+dependencies = []
+
+[project.optional-dependencies]
+duckdb = [
+  "duckdb>=1.1,<2.0",
+]
+boto3 = [
+  "boto3>=1.34,<2.0",
+]
+# Used by the delta-rs request tests. gold/requirements-dbt.txt pins its own exact version.
+deltalake = [
+  "deltalake>=1.5.1,<2.0",
+]
+
+[dependency-groups]
+dev = [
+  "mypy>=1.11,<2.0",
+  "pytest>=8.3,<9.0",
+  "ruff>=0.6,<1.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cs_platform_common"]
+
+# The agent release pipeline stamps a gitignored _build_info.py before
+# `pip wheel`; hatchling's VCS-aware selection would silently exclude it.
+artifacts = ["**/_build_info.py"]
+
+[tool.pytest.ini_options]
+addopts = "-p no:cacheprovider"
+testpaths = ["tests"]
+# No `pythonpath`: the tests must import the INSTALLED package (src layout),
+# so a broken install fails the suite instead of being masked.
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src"
+packages = ["cs_platform_common"]
+
+# boto3 and duckdb are optional extras that the default gate may not install.
+[[tool.mypy.overrides]]
+module = ["boto3", "boto3.*", "botocore", "botocore.*", "duckdb", "duckdb.*"]
+ignore_missing_imports = true

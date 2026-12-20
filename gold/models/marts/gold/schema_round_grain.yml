@@ -1,0 +1,541 @@
+version: 2
+
+models:
+  - name: gold_player_round_stats
+    description: Player-round combat, damage, utility, KAST, and opening kill metrics from staged silver events.
+    tests:
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold', 'dq']
+      - schema_contract:
+          config:
+            tags: ['gold', 'dq', 'schema_contract']
+          arguments:
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: player_steam_id, data_type: BIGINT}
+              - {name: player_hltv_id, data_type: INTEGER}
+              - {name: player_canonical_name, data_type: VARCHAR}
+              - {name: player_team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: player_identity_status, data_type: VARCHAR}
+              - {name: player_name, data_type: VARCHAR}
+              - {name: player_raw_name, data_type: VARCHAR}
+              - {name: player_team_id, data_type: INTEGER}
+              - {name: player_side, data_type: VARCHAR}
+              - {name: clan_name, data_type: VARCHAR}
+              - {name: player_clan_name, data_type: VARCHAR}
+              - {name: kills, data_type: BIGINT}
+              - {name: deaths, data_type: BIGINT}
+              - {name: assists, data_type: BIGINT}
+              - {name: damage_dealt, data_type: BIGINT}
+              - {name: damage_taken, data_type: BIGINT}
+              - {name: team_damage_dealt, data_type: BIGINT}
+              - {name: team_damage_taken, data_type: BIGINT}
+              - {name: flashes_thrown, data_type: BIGINT}
+              - {name: enemy_flashes, data_type: BIGINT}
+              - {name: enemy_flash_duration_seconds, data_type: DOUBLE}
+              - {name: grenade_damage, data_type: BIGINT}
+              - {name: has_kill, data_type: INTEGER}
+              - {name: has_assist, data_type: INTEGER}
+              - {name: survived, data_type: INTEGER}
+              - {name: got_traded, data_type: INTEGER}
+              - {name: kast_round, data_type: INTEGER}
+              - {name: opening_kill, data_type: INTEGER}
+              - {name: opening_death, data_type: INTEGER}
+              - {name: multikill_class, data_type: VARCHAR}
+              - {name: start_money, data_type: DOUBLE}
+              - {name: start_equipment_value, data_type: DOUBLE}
+              - {name: end_money, data_type: DOUBLE}
+              - {name: end_equipment_value, data_type: DOUBLE}
+              - {name: is_alive_end, data_type: BOOLEAN}
+              - {name: event_state_capture_status, data_type: VARCHAR}
+              - {name: start_state_source, data_type: VARCHAR}
+              - {name: start_state_event_id, data_type: VARCHAR}
+              - {name: start_state_tick, data_type: BIGINT}
+              - {name: start_state_tick_delta, data_type: BIGINT}
+              - {name: end_state_source, data_type: VARCHAR}
+              - {name: end_state_event_id, data_type: VARCHAR}
+              - {name: end_state_tick, data_type: BIGINT}
+              - {name: end_state_tick_delta, data_type: BIGINT}
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: player_steam_id
+        tests:
+          - not_null
+      - name: match_date
+        tests:
+          - not_null
+      - name: player_side
+        description: Explicit player side label for the round, expected to be CT or T when known.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T', 'Unassigned', 'Spectator']
+      - name: clan_name
+        description: Legacy player display clan/team name. Use player_clan_name in new consumers.
+      - name: player_clan_name
+        description: Player display clan/team identity sourced from clan_name lineage when available.
+      - name: player_hltv_id
+        description: Canonical HLTV player identifier from silver identity resolution, falling back to event role HLTV IDs when player-state identity is unavailable.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 92.82 / θ_dangling 5.09 — report §6 (measured 2.18% null / 0.09% dangling, ±5pp MARGIN); rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 92.82
+                dangling_ceiling: 5.09
+                dim_ref: dim_players
+                dim_key: hltv_player_id
+      - name: player_canonical_name
+        description: Canonical player display name from silver identity resolution. Raw parser aliases remain in player_name.
+      - name: player_team_hltv_id
+        description: Canonical HLTV team identifier associated with the resolved player identity when available.
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 85.68 / θ_dangling 5.0 — report §6 (measured 9.32% null / 0.0% dangling, ±5pp MARGIN); per-row team resolution is the weakest canonical link (§4.1), rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 85.68
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: team_canonical_name
+        description: Canonical team display name of the player's team, resolved via dim_team join on player_team_hltv_id (never name-matching). Null when the team hltv id is unmapped; player_clan_name / clan_name retain the raw immutable names.
+      - name: player_identity_status
+        description: Silver identity resolution status for the player-round identity.
+      - name: team1_hltv_id
+        description: Match-level HLTV team id of team 1 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: Match-level HLTV team id of team 2 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: damage_taken
+        description: Enemy-only health damage taken by the player. Team damage taken is exposed separately in team_damage_taken.
+      - name: team_damage_dealt
+        description: Health damage dealt by the player to teammates.
+      - name: team_damage_taken
+        description: Health damage taken by the player from teammates.
+      - name: flashes_thrown
+        description: Distinct hit-producing flash instances by match, map, round, tick, and flasher.
+      - name: enemy_flashes
+        description: Enemy player-flash rows from valid opposite-team flash hits, not the inverse of silver is_team_flash.
+      - name: multikill_class
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['0k', '1k', '2k', '3k', '4k', '5k']
+      - name: start_money
+        description: Exact round-start player money from silver.player_event_states on captured match-maps; null when player event-state capture is unavailable.
+      - name: start_equipment_value
+        description: Exact round-start player equipment value from silver.player_event_states on captured match-maps; null when player event-state capture is unavailable.
+      - name: end_money
+        description: Exact round-end player money from silver.player_event_states on captured match-maps; null when player event-state capture is unavailable.
+      - name: end_equipment_value
+        description: Exact round-end player equipment value from silver.player_event_states on captured match-maps; null when player event-state capture is unavailable.
+      - name: is_alive_end
+        description: Exact round-end alive flag from silver.player_event_states on captured match-maps; null when player event-state capture is unavailable.
+      - name: event_state_capture_status
+        description: Match-map event-state capture availability contract applied to the player round boundary fields.
+      - name: start_state_source
+        description: Boundary-state source chosen for player start fields, including unavailable or missing exact-state diagnostics.
+      - name: start_state_event_id
+        description: Exact round-start player event identifier when the start snapshot comes from player_event_states.
+      - name: start_state_tick
+        description: Selected round-start player boundary tick.
+      - name: start_state_tick_delta
+        description: Tick delta between the selected round-start boundary row and the intended player boundary event; exact event-state selections are zero.
+      - name: end_state_source
+        description: Boundary-state source chosen for player end fields, including unavailable or missing exact-state diagnostics.
+      - name: end_state_event_id
+        description: Exact round-end player event identifier when the end snapshot comes from player_event_states.
+      - name: end_state_tick
+        description: Selected round-end player boundary tick.
+      - name: end_state_tick_delta
+        description: Tick delta between the selected round-end boundary row and the intended player boundary event; exact event-state selections are zero.
+
+  - name: gold_team_round_stats
+    description: Team-round combat, objective lifecycle, economy buy type, and round outcome metrics.
+    tests:
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold', 'dq']
+      - schema_contract:
+          config:
+            tags: ['gold', 'dq', 'schema_contract']
+          arguments:
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: team_id, data_type: INTEGER}
+              - {name: team_side, data_type: VARCHAR}
+              - {name: clan_name, data_type: VARCHAR}
+              - {name: team_clan_name, data_type: VARCHAR}
+              - {name: team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: team_identity_status, data_type: VARCHAR}
+              - {name: event_state_capture_status, data_type: VARCHAR}
+              - {name: start_state_source, data_type: VARCHAR}
+              - {name: start_state_event_id, data_type: VARCHAR}
+              - {name: start_state_tick, data_type: BIGINT}
+              - {name: start_state_tick_delta, data_type: BIGINT}
+              - {name: start_money, data_type: INTEGER}
+              - {name: start_equipment_value, data_type: INTEGER}
+              - {name: kills, data_type: BIGINT}
+              - {name: deaths, data_type: BIGINT}
+              - {name: trade_kills, data_type: BIGINT}
+              - {name: damage_dealt, data_type: BIGINT}
+              - {name: team_damage, data_type: BIGINT}
+              - {name: plants, data_type: BIGINT}
+              - {name: defuse_attempts, data_type: BIGINT}
+              - {name: successful_defuses, data_type: BIGINT}
+              - {name: winner_team_id, data_type: INTEGER}
+              - {name: round_won, data_type: INTEGER}
+              - {name: round_end_reason_name, data_type: VARCHAR}
+              - {name: objective, data_type: VARCHAR}
+              - {name: ct_score, data_type: INTEGER}
+              - {name: t_score, data_type: INTEGER}
+              - {name: opening_kill_team_id, data_type: INTEGER}
+              - {name: opening_kill_for_team, data_type: INTEGER}
+              - {name: buy_type, data_type: VARCHAR}
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: team_id
+        tests:
+          - not_null
+      - name: match_date
+        tests:
+          - not_null
+      - name: team_side
+        description: Explicit team side label for the round, expected to be CT or T when known.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T']
+      - name: clan_name
+        description: Legacy team display clan/team name. Use team_clan_name in new consumers.
+      - name: team_clan_name
+        description: Team display clan/team identity sourced from clan_name lineage when available.
+      - name: team_hltv_id
+        description: Canonical HLTV team identifier from silver team identity resolution.
+      - name: team_canonical_name
+        description: Canonical team display name from silver identity resolution. Raw parser aliases remain in clan_name and team_clan_name.
+      - name: team_identity_status
+        description: Silver identity resolution status for the team-round identity.
+      - name: freeze_start_tick
+        description: Real freeze-start boundary tick from silver freeze events, falling back to the round start tick when no marker is available.
+      - name: freeze_end_tick
+        description: Real freeze-end boundary tick from silver freeze events, falling back to the round start tick when no marker is available.
+      - name: approximated_freeze_start_team_state_tick
+        description: Sampled team-state tick selected for the freeze-start snapshot using future-first, previous-fallback semantics within the bounded lookup window.
+      - name: approximated_freeze_end_team_state_tick
+        description: Sampled team-state tick selected for the freeze-end snapshot using future-first, previous-fallback semantics within the bounded lookup window.
+      - name: purchase_events
+        description: Count of deduped freeze-window equip and pickup economy events used as purchase proxies.
+      - name: event_state_capture_status
+        description: Match-map availability verdict used to choose exact event-state or sampled team-state tactical start snapshots.
+      - name: start_state_source
+        description: Tactical start snapshot lineage for the team-round row.
+      - name: start_state_event_id
+        description: Exact freeze-end team event identifier when the tactical start snapshot comes from team_event_states.
+      - name: start_state_tick
+        description: Tick chosen for the tactical start team snapshot.
+      - name: start_state_tick_delta
+        description: Tick delta between the sampled tactical start snapshot and the freeze-end target marker, or zero for exact event-state rows.
+      - name: start_money
+        description: Team money captured for the tactical start snapshot used by this team-round row.
+      - name: start_equipment_value
+        description: Team equipment value captured for the tactical start snapshot used by buy_type derivation.
+      - name: buy_type
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['eco', 'force', 'full']
+  - name: gold_economy_round
+    description: Team-round freeze-start, freeze-end, and purchase summary economy metrics.
+    tests:
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold', 'dq']
+      - schema_contract:
+          config:
+            tags: ['gold', 'dq', 'schema_contract']
+          arguments:
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: team_id, data_type: INTEGER}
+              - {name: team, data_type: VARCHAR}
+              - {name: clan_name, data_type: VARCHAR}
+              - {name: team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: team_identity_status, data_type: VARCHAR}
+              - {name: event_state_capture_status, data_type: VARCHAR}
+              - {name: start_state_source, data_type: VARCHAR}
+              - {name: start_state_event_id, data_type: VARCHAR}
+              - {name: start_state_tick, data_type: BIGINT}
+              - {name: start_state_tick_delta, data_type: BIGINT}
+              - {name: end_state_source, data_type: VARCHAR}
+              - {name: end_state_event_id, data_type: VARCHAR}
+              - {name: end_state_tick, data_type: BIGINT}
+              - {name: end_state_tick_delta, data_type: BIGINT}
+              - {name: freeze_start_tick, data_type: BIGINT}
+              - {name: approximated_freeze_start_team_state_tick, data_type: BIGINT}
+              - {name: approximated_freeze_end_team_state_tick, data_type: BIGINT}
+              - {name: freeze_start_money, data_type: INTEGER}
+              - {name: freeze_start_equipment_value, data_type: INTEGER}
+              - {name: freeze_end_money, data_type: INTEGER}
+              - {name: freeze_end_equipment_value, data_type: INTEGER}
+              - {name: total_item_value, data_type: BIGINT}
+              - {name: purchase_events, data_type: BIGINT}
+              - {name: buy_type, data_type: VARCHAR}
+    columns:
+      - name: match_id
+        tests:
+          - not_null
+      - name: map_partition
+        tests:
+          - not_null
+      - name: round_num
+        tests:
+          - not_null
+      - name: team_id
+        tests:
+          - not_null
+      - name: match_date
+        tests:
+          - not_null
+      - name: team
+        description: Team side label for the economy snapshot (CT or T when known). Raw parser team field; use team_side alias in consumers that join to gold_team_round_stats.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T']
+      - name: team1_hltv_id
+        description: Match-level HLTV team id of team 1 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: Match-level HLTV team id of team 2 (per-match metadata; not per-stint resolution — report §3 limitation note).
+        tests:
+          - identity_canonical_coverage:
+              description: θ_nonnull 95.0 / θ_dangling 5.0 — report §6 (measured 0.0% null / 0.0% dangling, ±5pp MARGIN); match-metadata ids, rate floor/ceiling, never row-count pinning.
+              config:
+                tags: ['gold', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: dim_team
+                dim_key: hltv_team_id
+      - name: clan_name
+        description: Team display clan/team name from the selected team-state snapshot.
+      - name: team_hltv_id
+        description: >
+          Canonical HLTV team identifier of the economy row's team, derived from
+          silver team_states per (match, map, round, team_id) under the TICK-MODE
+          conflict policy: when team_states carries both
+          match team ids for one team-round (measured 170 of 3742 economy rows,
+          4.5%, in the dev window), the id held by the MAJORITY of team_states
+          ticks wins, and an exact tie goes to the id with the EARLIER first tick
+          (deterministic; no ties observed in the dev window). Null when
+          team_states carried no hltv id for the team-round. Rows picked under
+          conflict are tagged team_identity_status = 'conflict_tick_mode'.
+      - name: team_canonical_name
+        description: >
+          Canonical team display name of the economy row's team, resolved via
+          dim_team join on team_hltv_id (never name-matching) with the
+          silver team_states canonical of the tick-mode winner as fallback. Null
+          when neither source mapped the team; clan_name retains the raw immutable
+          name (which may be the OPPONENT's spelling on the 4.5% conflict rows —
+          filter team_identity_status = 'conflict_tick_mode').
+      - name: team_identity_status
+        description: >
+          Identity-resolution status of the economy row's team.
+          'conflict_tick_mode' when silver team_states carried >1 distinct
+          team_hltv_id for the team-round and the tick-majority pick was applied
+          (measured 170 team-rounds / 4.5% of rows in the dev window); otherwise
+          the silver team_states status ('auto_confident' / 'confirmed'). Null when
+          no team-state identity row exists for the team-round. This is a distinct
+          signal value — no accepted_values contract constrains this column, so the
+          new value is additive; consumers should treat 'conflict_tick_mode' values
+          as conflict-flagged (possibly-opponent id) and filter accordingly.
+      - name: event_state_capture_status
+        description: Match-map availability verdict used to choose exact team_event_states or sampled team_states economy snapshots.
+      - name: start_state_source
+        description: Freeze-start snapshot lineage for the economy round row.
+      - name: start_state_event_id
+        description: Exact team event identifier used for the freeze-start snapshot when the row comes from team_event_states.
+      - name: start_state_tick
+        description: Tick chosen for the freeze-start team snapshot.
+      - name: start_state_tick_delta
+        description: Tick delta between the selected freeze-start snapshot and the effective freeze-start boundary target.
+      - name: end_state_source
+        description: Freeze-end snapshot lineage for the economy round row.
+      - name: end_state_event_id
+        description: Exact team event identifier used for the freeze-end snapshot when the row comes from team_event_states.
+      - name: end_state_tick
+        description: Tick chosen for the freeze-end team snapshot.
+      - name: end_state_tick_delta
+        description: Tick delta between the selected freeze-end snapshot and the effective freeze-end boundary target.
+      - name: buy_type
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['eco', 'force', 'full']
+
+  - name: gold_player_position_samples
+    description: >
+      Lean player-round position samples at fixed 10, 25, and 40 second post-freeze offsets for occupancy and pathing analysis.
+      Grain is one row per match_id, map_partition, round_num, player_steam_id, and sample_offset_seconds.
+      This base fact intentionally stores only sample keys, timing fields, player side/team context, and player_last_place_name;
+      kills, deaths, opening flags, and round_won remain owned by existing gold combat/outcome facts and are joined only in semantic views or representative queries.
+    columns:
+      - name: match_id
+        description: Match identifier in the declared position-sample grain.
+        tests:
+          - not_null
+      - name: map_partition
+        description: Map partition in the declared position-sample grain.
+        tests:
+          - not_null
+      - name: round_num
+        description: Round number in the declared position-sample grain.
+        tests:
+          - not_null
+      - name: match_date
+        description: Match date carried for bounded model builds and downstream query filters.
+        tests:
+          - not_null
+      - name: player_steam_id
+        description: Player Steam identifier in the declared position-sample grain.
+        tests:
+          - not_null
+      - name: player_team_id
+        description: Team identifier from the selected player-state snapshot.
+      - name: player_side
+        description: Player side label from the selected player-state snapshot.
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T', 'Unassigned', 'Spectator']
+      - name: sample_offset_seconds
+        description: Requested post-freeze sample offset in seconds; accepted contract values are 10, 25, and 40 only.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [10, 25, 40]
+              quote: false
+      - name: target_round_time_from_freeze_end
+        description: Target post-freeze round time for the sample.
+        tests:
+          - not_null
+      - name: sampled_tick
+        description: Tick of the selected player-state row.
+        tests:
+          - not_null
+      - name: sampled_game_time
+        description: Game time of the selected player-state row.
+      - name: sampled_round_time_from_freeze_end
+        description: Actual post-freeze round time of the selected player-state row.
+        tests:
+          - not_null
+      - name: sample_time_delta_seconds
+        description: Signed difference between sampled and target post-freeze round time.
+        tests:
+          - not_null
+      - name: sample_selection_method
+        description: Future-first nearest sample method, with previous-state fallback inside the bounded window.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['nearest_at_or_after', 'nearest_before']
+      - name: player_last_place_name
+        description: Nonblank named map place from the selected player-state snapshot.
+        tests:
+          - not_null

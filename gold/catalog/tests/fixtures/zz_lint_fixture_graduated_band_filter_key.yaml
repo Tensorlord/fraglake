@@ -1,0 +1,24 @@
+# NEGATIVE CONTROL: seeded R10 violation.
+# A graduated_band dimension declared with filter_key_allowed: true on a target
+# that is NOT the dim owning the band. Since decision (a) the band IS filterable,
+# but only on policies.yaml graduated_bands.<band>.source_relation
+# (dim_team_rank_asof); this fixture is a different target, so R10 must fire.
+# The positive counterpart (the owning dim accepted) is asserted against the real
+# catalog in test_lint.py::GraduatedBandFilterKeyAmendmentTest.
+# Everything else is deliberately valid so the ONLY rule that fires is R10.
+version: 1
+kind: catalog_target
+target:
+  name: zz_lint_fixture_graduated_band_filter_key
+  relation: warehouse/gold_v2/zz_lint_fixture_graduated_band_filter_key
+  kind: fact
+grain:
+  statement: Seeded negative-control fixture; not a real mart.
+  key_columns: [match_id, map_partition]
+defaults:
+  identity_policy: strict_hltv
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: team_tier, column: team_tier, type: graduated_band, as_of: team_tier, filter_key_allowed: true}
+measures:
+  - {name: rounds_played, column: rounds_played, agg: sum, additivity: additive, sparse: false}

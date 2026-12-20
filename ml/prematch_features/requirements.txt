@@ -1,0 +1,12 @@
+numpy
+pandas>=2.3,<3
+scipy
+duckdb>=1.1,<2.0
+pyarrow
+PyYAML
+psycopg[binary]
+torch
+# The feature modules import the sibling packages team_rating, player_duel_rating (strength history, duel run; it
+# needs torch) and map_round_projection (decided-map rules) from ml/ on the path.
+# cs-platform-common is installed editable from the repository, not from here:
+# python -m pip install -e "<repo>/common" (see common/README.md; a relative -e path in this file would break).

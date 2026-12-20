@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+# The Airflow image of the platform's stack. The stack's compose file is not part of the public
+# repository (platform_release takes the compose file from the stack definition of the release).
+#
+# Airflow 3.0.2 plus the pinned Python dependencies of the DAGs. The image holds
+# no repository code and no secret: DAGs and the packages they import come from
+# the mounted release tree, secrets from env files and mounts at run time.
+#
+# Build context: pipeline/ (COPY paths are relative to it). platform_release
+# builds it per commit as cs-airflow:<commit12>; by hand, from the repository root:
+#   docker build -t cs-airflow:dev -f pipeline/docker/Dockerfile.airflow pipeline
+
+FROM apache/airflow:3.0.2
+
+# The scheduler runs `lake_runs`, which needs the Docker CLI (it launches the
+# lake run containers through the host's socket) and flock(1). The base image
+# already ships both: docker-ce-cli from Docker's Debian repository and
+# util-linux. Fail the build if a base image change ever drops one of them.
+RUN docker --version && flock --version
+
+COPY --chown=airflow:0 docker/airflow-requirements.txt /opt/airflow/airflow-requirements.txt
+
+RUN pip install --no-cache-dir -r /opt/airflow/airflow-requirements.txt \
+    && pip check
+
+# Every requirement imports (module names differ from distribution names).
+RUN python -c "import airflow, argon2, boto3, cffi, Crypto, deltalake, arro3.core, duckdb, minio, pandas, psycopg2, pyarrow, requests; \
+import airflow.providers.amazon, airflow.providers.common.sql, airflow.providers.docker, \
+airflow.providers.microsoft.azure, airflow.providers.postgres, airflow.providers.standard; \
+print('airflow', airflow.__version__, 'deltalake', deltalake.__version__, 'duckdb', duckdb.__version__)"

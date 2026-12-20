@@ -1,0 +1,62 @@
+weapon_id,silver_name,lookup_key,status,price_usd,game_data_key,source_file,source_version_date,last_price_change,cross_check,unpriced_reason
+1,P2000,p2000,priced,200,weapon_hkp2000,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+2,Glock-18,glock-18,priced,200,weapon_glock,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+3,P250,p250,priced,300,weapon_p250,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+4,Desert Eagle,desert eagle,priced,700,weapon_deagle,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+5,Five-SeveN,five-seven,priced,500,weapon_fiveseven,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+6,Dual Berettas,dual berettas,priced,300,weapon_elite,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+7,Tec-9,tec-9,priced,500,weapon_tec9,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+8,CZ75 Auto,cz75 auto,priced,500,weapon_cz75a,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+9,USP-S,usp-s,priced,200,weapon_usp_silencer,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+10,R8 Revolver,r8 revolver,priced,600,weapon_revolver,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+101,MP7,mp7,priced,1400,weapon_mp7,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,2026-01-21,Valve release notes 2026-01-21 (gid 1822556746157780): price reduced by 100,
+102,MP9,mp9,priced,1250,weapon_mp9,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+103,PP-Bizon,pp-bizon,priced,1300,weapon_bizon,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,2026-01-21,Valve release notes 2026-01-21 (gid 1822556746157780): price reduced by 100,
+104,MAC-10,mac-10,priced,1050,weapon_mac10,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+105,UMP-45,ump-45,priced,1200,weapon_ump45,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+106,P90,p90,priced,2350,weapon_p90,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+107,MP5-SD,mp5-sd,priced,1400,weapon_mp5sd,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,2026-01-21,Valve release notes 2026-01-21 (gid 1822556746157780): price reduced by 100,
+201,Sawed-Off,sawed-off,priced,1100,weapon_sawedoff,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+202,Nova,nova,priced,1050,weapon_nova,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+203,MAG-7,mag-7,priced,1300,weapon_mag7,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+204,XM1014,xm1014,priced,2000,weapon_xm1014,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+205,M249,m249,priced,5200,weapon_m249,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+206,Negev,negev,priced,1700,weapon_negev,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+301,Galil AR,galil ar,priced,1800,weapon_galilar,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+302,FAMAS,famas,priced,1950,weapon_famas,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,2025-01-28,Valve release notes 2025-01-28 (gid 1790214123031344): price reduced to 1950,
+303,AK-47,ak-47,priced,2700,weapon_ak47,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+304,M4A4,m4a4,priced,2900,weapon_m4a1,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,2025-01-28,Valve release notes 2025-01-28 (gid 1790214123031344): price reduced to 2900,
+305,M4A1,m4a1,priced,2900,weapon_m4a1_silencer,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+306,SSG 08,ssg 08,priced,1700,weapon_ssg08,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+307,SG 553,sg 553,priced,3000,weapon_sg556,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+308,AUG,aug,priced,3300,weapon_aug,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+309,AWP,awp,priced,4750,weapon_awp,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+310,SCAR-20,scar-20,priced,5000,weapon_scar20,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+311,G3SG1,g3sg1,priced,5000,weapon_g3sg1,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+401,Zeus x27,zeus x27,priced,200,weapon_taser,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+402,Kevlar Vest,kevlar vest,priced,650,item_kevlar,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),items_game.txt in game price 650,
+403,Kevlar + Helmet,kevlar + helmet,priced,1000,item_assaultsuit,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),items_game.txt in game price 1000,
+404,C4,c4,unpriced,,weapon_c4,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,,,"Bomb, not purchasable; vdata price 0."
+405,Knife,knife,unpriced,,weapon_knife,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,,,"Knife, every player owns one; vdata price 0."
+406,Defuse Kit,defuse kit,priced,400,item_defuser,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),items_game.txt in game price 400,
+407,World,world,unpriced,,,game/csgo/pak01_dir/scripts/weapons.vdata (no entry),2026-11-02,,,"World damage (fall, void, trigger_hurt), not an item."
+408,Zone Repulsor,zone repulsor,unpriced,,,game/csgo/pak01_dir/scripts/weapons.vdata (no entry),2026-11-02,,,Danger Zone Zone Repulsor: mode removed from CS2 buy menu; weapon_zone_repulsor price entry deleted from weapons.vdata on 2025-03-31 (last value 0).
+409,Shield,shield,unpriced,,,game/csgo/pak01_dir/scripts/weapons.vdata (no entry),2026-11-02,,,Danger Zone Shield: not in CS2 competitive buy menu; weapon_shield (1100) deleted from weapons.vdata on 2025-03-31.
+410,Heavy Assault Suit,heavy assault suit,unpriced,,item_heavyassaultsuit,items_game: game/csgo/pak01_dir/scripts/items/items_game.txt,2026-11-02,,,Danger Zone Heavy Assault Suit: vdata/items_game price 6000 exists but the item is not in the competitive buy menu; keep unpriced.
+411,Night Vision,night vision,unpriced,,,game/csgo/pak01_dir/scripts/weapons.vdata (no entry),2026-11-02,,,Night vision goggles: no price in game data (item_nvg has none); not purchasable.
+412,Health Shot,health shot,unpriced,,weapon_healthshot,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,,,Health Shot: vdata m_nPrice 0 and no in game price in items_game; not in the competitive buy menu (Danger Zone item).
+413,Tactical Awareness Grenade,tactical awareness grenade,unpriced,,,game/csgo/pak01_dir/scripts/weapons.vdata (no entry),2026-11-02,,,Tactical Awareness Grenade: Danger Zone; weapon_tagrenade (100) deleted from weapons.vdata on 2025-03-31.
+414,Fists,fists,unpriced,,,game/csgo/pak01_dir/scripts/weapons.vdata (no entry),2026-11-02,,,"Fists: melee, no price in game data."
+415,Breach Charge,breach charge,unpriced,,,game/csgo/pak01_dir/scripts/weapons.vdata (no entry),2026-11-02,,,Breach Charge: Danger Zone; weapon_breachcharge (300) deleted from weapons.vdata on 2025-03-31.
+416,Tablet,tablet,unpriced,,,game/csgo/pak01_dir/scripts/weapons.vdata (no entry),2026-11-02,,,Tablet: Danger Zone; weapon_tablet (300) deleted from weapons.vdata on 2025-03-31.
+417,Axe,axe,unpriced,,,game/csgo/pak01_dir/scripts/weapons.vdata (no entry),2026-11-02,,,"Axe: melee (spawnable melee weapon), no buy price."
+418,Hammer,hammer,unpriced,,,game/csgo/pak01_dir/scripts/weapons.vdata (no entry),2026-11-02,,,"Hammer: melee (spawnable melee weapon), no buy price."
+419,Wrench,wrench,unpriced,,,game/csgo/pak01_dir/scripts/weapons.vdata (no entry),2026-11-02,,,"Wrench: melee (spawnable melee weapon), no buy price."
+420,Snowball,snowball,unpriced,,,game/csgo/pak01_dir/scripts/weapons.vdata (no entry),2026-11-02,,,"Snowball: event item, no buy price."
+421,Bump Mine,bump mine,unpriced,,,game/csgo/pak01_dir/scripts/weapons.vdata (no entry),2026-11-02,,,Bump Mine: Danger Zone; weapon_bumpmine (300) deleted from weapons.vdata on 2025-03-31.
+501,Decoy Grenade,decoy grenade,priced,50,weapon_decoy,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+502,Molotov,molotov,priced,400,weapon_molotov,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+503,Incendiary Grenade,incendiary grenade,priced,500,weapon_incgrenade,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,2024-05-23,Valve release notes 2024-05-23 (gid 5741605105608520854): price reduced 600 to 500,
+504,Flashbang,flashbang,priced,200,weapon_flashbang,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+505,Smoke Grenade,smoke grenade,priced,300,weapon_smokegrenade,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,
+506,HE Grenade,he grenade,priced,300,weapon_hegrenade,game/csgo/pak01_dir/scripts/weapons.vdata,2026-11-02,unchanged since 2024-05-03 (earliest tracked),,

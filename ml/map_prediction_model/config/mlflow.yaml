@@ -1,0 +1,29 @@
+{
+  "enabled": true,
+  "tracking_uri": "http://mlflow:5000",
+  "registry_uri": "http://mlflow:5000",
+  "experiment_name": "cs_map_prediction_training",
+  "run_name_prefix": "map_prediction_train",
+  "active_registered_model_targets": [
+    "team_pick_unordered_v2",
+    "team_pick_ordered_v2",
+    "leftover_v2"
+  ],
+  "retired_registered_model_note": "occurrence, decider, and ordered_matrix are retained only for compatibility-window history; active defaults and promotion use v2 targets.",
+  "registered_models": {
+    "occurrence": "cs_map_prediction_occurrence",
+    "decider": "cs_map_prediction_decider",
+    "ordered_matrix": "cs_map_prediction_ordered_matrix",
+    "team_pick_unordered_v2": "cs_map_prediction_team_pick_unordered_v2",
+    "team_pick_ordered_v2": "cs_map_prediction_team_pick_ordered_v2",
+    "leftover_v2": "cs_map_prediction_leftover_v2"
+  },
+  "post_registration": {
+    "stage": "Staging",
+    "aliases": {}
+  },
+  "run_tags": {
+    "project": "cs_map_prediction",
+    "component": "training"
+  }
+}

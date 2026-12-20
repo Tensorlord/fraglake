@@ -1,0 +1,85 @@
+name: Lake Runs CI
+
+# Tests of the lake run environment: the lake_runs and platform_release packages, the silver window
+# entrypoint and the replay's HLTV export. The two silver files are listed one by one: this workflow
+# never collects all of silver/tests.
+on:
+  pull_request:
+    paths:
+      - "lake_runs/**"
+      - "platform_release/**"
+      - "deploy/hosts/**"
+      - "common/**"
+      - ".github/workflows/lake-runs.yml"
+      # Silver: the code under test, its package imports and the checked-in configs the tests read.
+      - "silver/__init__.py"
+      - "silver/pipeline/**"
+      - "silver/docker/**"
+      - "silver/groundtruth_replay/**"
+      - "silver/tests/conftest.py"
+      - "silver/tests/test_run_silver_window_output_root.py"
+      - "silver/tests/test_groundtruth_replay_hltv_export.py"
+      # Gold files that the supervisor tests read: profile, path helpers and gold_v2 write targets.
+      - "gold/profiles.yml.example"
+      - "gold/gold_pipeline/**"
+      - "gold/models/marts/gold_v2/**"
+      # The delivery test checks these files, and the line endings, in the git archive of the commit.
+      - "gold/scripts/with_lake_secrets.sh"
+      - "pipeline/docker/Dockerfile.gold-dbt"
+      - "silver/.gitattributes"
+  push:
+    branches:
+      - main
+    paths:
+      - "lake_runs/**"
+      - "platform_release/**"
+      - "deploy/hosts/**"
+      - "common/**"
+      - ".github/workflows/lake-runs.yml"
+      # Silver: the code under test, its package imports and the checked-in configs the tests read.
+      - "silver/__init__.py"
+      - "silver/pipeline/**"
+      - "silver/docker/**"
+      - "silver/groundtruth_replay/**"
+      - "silver/tests/conftest.py"
+      - "silver/tests/test_run_silver_window_output_root.py"
+      - "silver/tests/test_groundtruth_replay_hltv_export.py"
+      # Gold files that the supervisor tests read: profile, path helpers and gold_v2 write targets.
+      - "gold/profiles.yml.example"
+      - "gold/gold_pipeline/**"
+      - "gold/models/marts/gold_v2/**"
+      # The delivery test checks these files, and the line endings, in the git archive of the commit.
+      - "gold/scripts/with_lake_secrets.sh"
+      - "pipeline/docker/Dockerfile.gold-dbt"
+      - "silver/.gitattributes"
+  workflow_dispatch:
+
+jobs:
+  lake-runs-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          # The run images (silver/docker/Dockerfile, pipeline/docker/Dockerfile.gold-dbt) are 3.12.
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "$GITHUB_WORKSPACE/common[duckdb]"
+          python -m pip install "pytest>=8.3,<9.0" "pyyaml>=6.0,<7.0"
+
+      - name: Test gate
+        run: |
+          python -m pytest -q -rs \
+            lake_runs/tests \
+            platform_release/tests \
+            silver/tests/test_run_silver_window_output_root.py \
+            silver/tests/test_groundtruth_replay_hltv_export.py

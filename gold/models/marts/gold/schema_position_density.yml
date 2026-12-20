@@ -1,0 +1,119 @@
+version: 2
+
+models:
+  - name: gold_player_position_density
+    description: >
+      Per-player spatial density counts binned to a 256x256 grid per map, aggregated
+      from ~2s position samples (alive players only, FLOOR(round_time_from_freeze_end/2)
+      dedup bucket). Grain is one row per (team_hltv_id, player_steam_id, map_name,
+      side, match_date, x_bin, y_bin). Incremental append partitioned by match_date;
+      window vars required on every build (window_start_date, window_end_date).
+    columns:
+      - name: team_hltv_id
+        description: Canonical HLTV team identifier; primary grain key for team dimension.
+        tests:
+          - not_null
+      - name: player_steam_id
+        description: Player Steam identifier; grain key for player dimension.
+        tests:
+          - not_null
+      - name: map_name
+        description: Canonical map name; grain key for map dimension.
+        tests:
+          - not_null
+      - name: side
+        description: >
+          Player side; grain key for side dimension. Only CT and T occur because density
+          positions are sampled while alive and in-round — a tighter canary than the
+          coverage sibling, which pools samples that could include edge states.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T']
+      - name: match_date
+        description: Match date; grain key for temporal partition. Drives the incremental
+          partition and the pre_hook window DELETE.
+        tests:
+          - not_null
+      - name: x_bin
+        description: 256-grid X bin [0, 255] mapped from world_x via seed bbox.
+        tests:
+          - not_null
+      - name: y_bin
+        description: 256-grid Y bin [0, 255] mapped from world_y via seed bbox.
+        tests:
+          - not_null
+      - name: samples
+        description: Count of ~2s position samples in this grid cell for the given
+          player/team/map/side/match_date.
+        tests:
+          - not_null
+      - name: player_name
+        description: >
+          Display player name resolved as MAX(COALESCE(player_canonical_name, player_name))
+          — deterministic across alias variants.
+      - name: team_name
+        description: >
+          Display team name derived from gold_match_player_summary team1/team2 name
+          columns for the player's team_hltv_id.
+
+  - name: gold_player_position_density_total
+    description: >
+      Serving rollup of gold_player_position_density across all match_dates to produce
+      a lifetime per-player heatmap. Grain is one row per (team_hltv_id, player_steam_id,
+      map_name, side, x_bin, y_bin). density is normalized to [0, 1] per
+      (team_hltv_id, player_steam_id, map_name, side) so the hottest bin = 1.0.
+      Plain table — rebuilt from scratch on every run. Reads the density mart's
+      on-disk Delta table via delta_scan (full committed history), not the
+      window-scoped session ref() relation, so a windowed daily build
+      recomputes the same lifetime rollup as a full-history rebuild.
+    columns:
+      - name: team_hltv_id
+        description: Canonical HLTV team identifier; primary grain key for team dimension.
+        tests:
+          - not_null
+      - name: player_steam_id
+        description: Player Steam identifier; grain key for player dimension.
+        tests:
+          - not_null
+      - name: map_name
+        description: Canonical map name; grain key for map dimension.
+        tests:
+          - not_null
+      - name: side
+        description: >
+          Player side; grain key for side dimension. Only CT and T occur because density
+          positions are sampled while alive and in-round — a tighter canary than the
+          coverage sibling, which pools samples that could include edge states.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['CT', 'T']
+      - name: x_bin
+        description: 256-grid X bin [0, 255]; grain key.
+        tests:
+          - not_null
+      - name: y_bin
+        description: 256-grid Y bin [0, 255]; grain key.
+        tests:
+          - not_null
+      - name: total_samples
+        description: >
+          Sum of samples across all match_dates for this player/team/map/side/bin cell.
+        tests:
+          - not_null
+      - name: density
+        description: >
+          total_samples / MAX(total_samples) OVER (PARTITION BY team_hltv_id,
+          player_steam_id, map_name, side). Normalized to [0, 1]; hottest bin = 1.0.
+          Used by downstream rendering (Evidence ECharts heatmap).
+        tests:
+          - not_null
+      - name: player_name
+        description: >
+          Display player name resolved as MAX(COALESCE(player_canonical_name, player_name)).
+      - name: team_name
+        description: >
+          Display team name derived from the density mart team_name column.

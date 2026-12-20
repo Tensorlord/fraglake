@@ -1,0 +1,872 @@
+# Real ground-truth expected answers for the golden eval cases.
+#
+# Computed 2026-08-07 with INDEPENDENT hand-written SQL directly against the
+# gold Delta tables in OVH Object Storage (bucket example-lake-bucket, region waw),
+# executed in the agent-duckdb profile's DuckDB (same bootstrap the deployed agent
+# uses). NOT routed through the agent's compiler/registry. Every ratio uses
+# CAST(... AS DOUBLE) / NULLIF(..., 0) so DuckDB and Trino cannot diverge on
+# integer division (see agent/docs/reports/golden_ground_truth_ovh.md).
+#
+# Sort rule for expected_top_rows: metric value DESC (NULLS LAST), then the
+# supporting sample column DESC, then dimension names ASC. Exact ties at the
+# top (many rate metrics saturate at 1.0) make strict row ORDER ambiguous;
+# row membership + values are the ground truth, ordering within exact ties is a
+# deterministic convention, not a data assertion.
+schema_version: 1
+compute_date: 2026-08-07
+gold_snapshot:
+  source: "example-lake-bucket (OVH Object Storage, region waw) prefix warehouse/gold/*"
+  tables: [gold_player_round_stats, gold_team_round_stats, gold_opening_duels,
+           gold_trades, gold_clutch_events, gold_utility_impact, gold_weapon_usage,
+           gold_economy_round, gold_match_player_summary, gold_match_team_summary,
+           gold_objective_events]
+  match_date_range: [2026-01-24, 2026-06-29]
+  engine: DuckDB 1.5.5 (agent-duckdb container bootstrap)
+cases:
+  golden.opening_success:
+    metric_ids: ["player.opening_success_rate"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}]
+    dimensions: ["player", "team"]
+    expected_top_rows:
+      -
+        player: "Player22"
+        team: "Team23"
+        value: 1.0
+        opening_attempts: 8
+        opening_kills: 8
+      -
+        player: "Player60"
+        team: "Team29"
+        value: 1.0
+        opening_attempts: 6
+        opening_kills: 6
+      -
+        player: "Player61"
+        team: "Team19"
+        value: 1.0
+        opening_attempts: 5
+        opening_kills: 5
+      -
+        player: "Player11"
+        team: "Team44"
+        value: 1.0
+        opening_attempts: 3
+        opening_kills: 3
+      -
+        player: "Player65"
+        team: "Team40"
+        value: 1.0
+        opening_attempts: 3
+        opening_kills: 3
+  # Appended from the staged GT block (report section 5) once
+  # the manifest branch landed. Recomputed with the metric's default-filter HAVING floors
+  # (min_rounds >= 100, min_opening_duels >= 20) and the CUMULATIVE as-of
+  # top-20 filter (team_world_rank <= 20 on the match_date-covering rank
+  # interval) -- see agent/docs/reports/golden_top_n_teams_ovh.md.
+  golden.top_n_teams:
+    metric_ids: ["player.opening_success_rate"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"},
+              {"field": "date", "operator": "lte", "value": "2026-03-31"},
+              {"field": "team_world_rank", "operator": "lte", "value": 20}]
+    dimensions: ["player", "team"]
+    expected_top_rows:
+      -
+        player: "Player48"
+        team: "Team07"
+        value: 0.7878787878787878
+        opening_attempts: 33
+        opening_kills: 26
+      -
+        player: "Player25"
+        team: "Team42"
+        value: 0.7272727272727273
+        opening_attempts: 22
+        opening_kills: 16
+      -
+        player: "Player23"
+        team: "Gamma"
+        value: 0.7037037037037037
+        opening_attempts: 27
+        opening_kills: 19
+      -
+        player: "Player37"
+        team: "Team02"
+        value: 0.7
+        opening_attempts: 20
+        opening_kills: 14
+      -
+        player: "Player58"
+        team: "Team05"
+        value: 0.6818181818181818
+        opening_attempts: 22
+        opening_kills: 15
+  golden.utility_flash:
+    metric_ids: ["player.utility_flash_impact"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}, {"field": "map", "operator": "eq", "value": "mirage"}]
+    dimensions: ["player", "team", "map"]
+    expected_top_rows:
+      -
+        player: "Player28"
+        team: "Team13"
+        map: "mirage"
+        value: 1.9268292682926829
+        player_rounds: 41
+        enemy_flashes: 71
+        flash_assists: 4
+      -
+        player: "Player28"
+        team: "Team14"
+        map: "mirage"
+        value: 1.7692307692307692
+        player_rounds: 65
+        enemy_flashes: 99
+        flash_assists: 8
+      -
+        player: "Player52"
+        team: "Team35"
+        map: "mirage"
+        value: 1.75
+        player_rounds: 20
+        enemy_flashes: 23
+        flash_assists: 6
+      -
+        player: "Player35"
+        team: "Team03"
+        map: "mirage"
+        value: 1.7142857142857142
+        player_rounds: 35
+        enemy_flashes: 46
+        flash_assists: 7
+      -
+        player: "Player31"
+        team: "Team51"
+        map: "mirage"
+        value: 1.625
+        player_rounds: 16
+        enemy_flashes: 18
+        flash_assists: 4
+  golden.trading:
+    metric_ids: ["player.trade_success_rate"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}]
+    dimensions: ["player", "team"]
+    expected_top_rows:
+      -
+        player: "Player55"
+        team: "Team62"
+        value: 1.0
+        trade_opportunities: 56
+        trade_kills: 56
+      -
+        player: "Player07"
+        team: "Team48"
+        value: 1.0
+        trade_opportunities: 42
+        trade_kills: 42
+      -
+        player: "Vexa"
+        team: "Nimbus"
+        value: 1.0
+        trade_opportunities: 38
+        trade_kills: 38
+      -
+        player: "Player53"
+        team: "Team42"
+        value: 1.0
+        trade_opportunities: 38
+        trade_kills: 38
+      -
+        player: "Player59"
+        team: "Team49"
+        value: 1.0
+        trade_opportunities: 33
+        trade_kills: 33
+  golden.clutching:
+    metric_ids: ["player.clutch_win_rate"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}]
+    dimensions: ["player", "team", "clutch_type"]
+    expected_top_rows:
+      -
+        player: "Player47"
+        team: "Team12"
+        clutch_type: "1v1"
+        value: 1.0
+        clutches: 11
+        clutches_won: 11
+      -
+        player: "Player45"
+        team: "Team39"
+        clutch_type: "1v1"
+        value: 1.0
+        clutches: 10
+        clutches_won: 10
+      -
+        player: "Player10"
+        team: "Team30"
+        clutch_type: "1v1"
+        value: 1.0
+        clutches: 9
+        clutches_won: 9
+      -
+        player: "Player19"
+        team: "Team29"
+        clutch_type: "1v1"
+        value: 1.0
+        clutches: 9
+        clutches_won: 9
+      -
+        player: "Player39"
+        team: "Team45"
+        clutch_type: "1v1"
+        value: 1.0
+        clutches: 9
+        clutches_won: 9
+  golden.sniping:
+    metric_ids: ["player.sniper_opening_pick_rate"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}]
+    dimensions: ["player", "team", "weapon_class"]
+    expected_top_rows:
+      -
+        player: "Player29"
+        team: "Team60"
+        weapon_class: "awp"
+        value: 0.18421052631578946
+        sniper_rounds: 38
+        scoped_opening_kills: 7
+      -
+        player: "Player36"
+        team: "Team34"
+        weapon_class: "awp"
+        value: 0.16279069767441862
+        sniper_rounds: 43
+        scoped_opening_kills: 7
+      -
+        player: "Player38"
+        team: "Team44"
+        weapon_class: "awp"
+        value: 0.16129032258064516
+        sniper_rounds: 31
+        scoped_opening_kills: 5
+      -
+        player: "Player64"
+        team: "Team25"
+        weapon_class: "awp"
+        value: 0.15942028985507245
+        sniper_rounds: 69
+        scoped_opening_kills: 11
+      -
+        player: "Player67"
+        team: "Team43"
+        weapon_class: "awp"
+        value: 0.1440677966101695
+        sniper_rounds: 118
+        scoped_opening_kills: 17
+  golden.pistol_follow_up:
+    metric_ids: ["team.pistol_follow_up_conversion_rate"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}]
+    dimensions: ["team", "map"]
+    expected_top_rows:
+      -
+        team: "Team17"
+        map: "nuke"
+        value: 1.0
+        pistol_win_opportunities: 15
+        second_round_wins_after_pistol: 15
+      -
+        team: "Team68"
+        map: "anubis"
+        value: 1.0
+        pistol_win_opportunities: 15
+        second_round_wins_after_pistol: 15
+      -
+        team: "Team53"
+        map: "dust"
+        value: 1.0
+        pistol_win_opportunities: 13
+        second_round_wins_after_pistol: 13
+      -
+        team: "Team10"
+        map: "anubis"
+        value: 1.0
+        pistol_win_opportunities: 11
+        second_round_wins_after_pistol: 11
+      -
+        team: "Team08"
+        map: "ancient"
+        value: 1.0
+        pistol_win_opportunities: 9
+        second_round_wins_after_pistol: 9
+  golden.team_combat:
+    metric_ids: ["team.combat_round_win_rate"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}]
+    dimensions: ["team", "map"]
+    expected_top_rows:
+      -
+        team: "Team20"
+        map: "overpass"
+        value: 1.0
+        rounds_played: 13
+        rounds_won: 13
+      -
+        team: "Team26"
+        map: "ancient"
+        value: 0.9285714285714286
+        rounds_played: 14
+        rounds_won: 13
+      -
+        team: "Mosaic"
+        map: "ancient"
+        value: 0.9285714285714286
+        rounds_played: 14
+        rounds_won: 13
+      -
+        team: "Team61"
+        map: "mirage"
+        value: 0.9285714285714286
+        rounds_played: 14
+        rounds_won: 13
+      -
+        team: "Team67"
+        map: "dust"
+        value: 0.9285714285714286
+        rounds_played: 14
+        rounds_won: 13
+  golden.economy:
+    metric_ids: ["team.economy_buy_conversion_rate"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}]
+    dimensions: ["team", "buy_type", "map"]
+    expected_top_rows:
+      -
+        team: "Team63"
+        map: "anubis"
+        buy_type: "full"
+        value: 1.0
+        rounds_played: 12
+        rounds_won: 12
+      -
+        team: "Team20"
+        map: "overpass"
+        buy_type: "full"
+        value: 1.0
+        rounds_played: 11
+        rounds_won: 11
+      -
+        team: "Team61"
+        map: "mirage"
+        buy_type: "full"
+        value: 1.0
+        rounds_played: 11
+        rounds_won: 11
+      -
+        team: "Team54"
+        map: "overpass"
+        buy_type: "full"
+        value: 1.0
+        rounds_played: 11
+        rounds_won: 11
+      -
+        team: "Team28"
+        map: "dust"
+        buy_type: "force"
+        value: 1.0
+        rounds_played: 4
+        rounds_won: 4
+  golden.objective:
+    metric_ids: ["team.objective_conversion_rate"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}, {"field": "site", "operator": "eq", "value": "B"}]
+    dimensions: ["team", "map", "site", "objective_type"]
+    expected_top_rows:
+      -
+        map: "dust"
+        team: "Team66"
+        site: "B"
+        objective_type: "plant"
+        value: 1.0
+        objective_opportunities: 65
+        objective_successes: 65
+      -
+        map: "nuke"
+        team: "Team09"
+        site: "B"
+        objective_type: "plant"
+        value: 1.0
+        objective_opportunities: 43
+        objective_successes: 43
+      -
+        map: "ancient"
+        team: "Team17"
+        site: "B"
+        objective_type: "plant"
+        value: 1.0
+        objective_opportunities: 39
+        objective_successes: 39
+      -
+        map: "dust"
+        team: "Team27"
+        site: "B"
+        objective_type: "plant"
+        value: 1.0
+        objective_opportunities: 38
+        objective_successes: 38
+      -
+        map: "dust"
+        team: "Team25"
+        site: "B"
+        objective_type: "plant"
+        value: 1.0
+        objective_opportunities: 38
+        objective_successes: 38
+  golden.player_kd_kast:
+    metric_ids: ["player.kd_ratio", "player.kast"]
+    window: {start: 2026-04-01, end: 2026-04-30}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-04-01"}, {"field": "date", "operator": "lte", "value": "2026-04-30"}, {"field": "player", "operator": "eq", "value": "Vexa"}]
+    dimensions: ["player", "team"]
+    supporting_values: {"kast": "kast"}
+    expected_top_rows:
+      -
+        player: "Vexa"
+        team: "Team Nimbus"
+        value: 1.0804020100502512
+        kills: 215
+        deaths: 199
+        rounds: 282
+        kd_ratio: 1.0804020100502512
+        kast: 0.7375886524822695
+  golden.player_adr:
+    metric_ids: ["player.adr"]
+    window: {start: 2026-04-01, end: 2026-04-30}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-04-01"}, {"field": "date", "operator": "lte", "value": "2026-04-30"}]
+    dimensions: ["player", "team"]
+    expected_top_rows:
+      -
+        player: "Player34"
+        team: "Team36"
+        value: 131.64285714285714
+        rounds: 14
+        damage_dealt: 1843
+      -
+        player: "Player05"
+        team: "Team47"
+        value: 131.10526315789474
+        rounds: 38
+        damage_dealt: 4982
+      -
+        player: "Player08"
+        team: "Team36"
+        value: 126.21428571428571
+        rounds: 14
+        damage_dealt: 1767
+      -
+        player: "Player21"
+        team: "Team04"
+        value: 116.4090909090909
+        rounds: 22
+        damage_dealt: 2561
+      -
+        player: "Player04"
+        team: "Team22"
+        value: 114.2
+        rounds: 20
+        damage_dealt: 2284
+  golden.player_opening_kill_share:
+    metric_ids: ["player.opening_kill_share"]
+    window: {start: 2026-04-01, end: 2026-04-30}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-04-01"}, {"field": "date", "operator": "lte", "value": "2026-04-30"}]
+    dimensions: ["player", "team"]
+    expected_top_rows:
+      -
+        player: "Player26"
+        team: "Team15"
+        value: 1.0
+        kills: 2
+        opening_kills: 2
+      -
+        player: "Player15"
+        team: "Team50"
+        value: 1.0
+        kills: 1
+        opening_kills: 1
+      -
+        player: "player18`"
+        team: "Team21"
+        value: 1.0
+        kills: 1
+        opening_kills: 1
+      -
+        player: "Player42"
+        team: "team08"
+        value: 0.5384615384615384
+        kills: 13
+        opening_kills: 7
+      -
+        player: "Player46"
+        team: "Team58"
+        value: 0.42105263157894735
+        kills: 19
+        opening_kills: 8
+  golden.player_kd_diff:
+    metric_ids: ["player.kd_diff"]
+    window: {start: 2026-04-01, end: 2026-04-30}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-04-01"}, {"field": "date", "operator": "lte", "value": "2026-04-30"}]
+    dimensions: ["player", "team"]
+    expected_top_rows:
+      -
+        player: "Player09"
+        team: "Team57"
+        value: 173.0
+        kills: 498
+        deaths: 325
+      -
+        player: "Player03"
+        team: "Team66"
+        value: 170.0
+        kills: 877
+        deaths: 707
+      -
+        player: "Player20"
+        team: "Team11"
+        value: 142.0
+        kills: 608
+        deaths: 466
+      -
+        player: "Player06"
+        team: "Team11"
+        value: 137.0
+        kills: 608
+        deaths: 471
+      -
+        player: "Player40"
+        team: "Team37"
+        value: 133.0
+        kills: 471
+        deaths: 338
+  golden.player_damage_taken_per_round:
+    metric_ids: ["player.damage_taken_per_round"]
+    window: {start: 2026-04-01, end: 2026-04-30}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-04-01"}, {"field": "date", "operator": "lte", "value": "2026-04-30"}]
+    dimensions: ["player", "team"]
+    expected_top_rows:
+      -
+        player: "player18"
+        team: "Team21"
+        value: 105.22222222222223
+        rounds: 9
+        damage_taken: 947
+      -
+        player: "Player41"
+        team: "Team64"
+        value: 100.0
+        rounds: 1
+        damage_taken: 100
+      -
+        player: "Player43"
+        team: "Team46"
+        value: 100.0
+        rounds: 1
+        damage_taken: 100
+      -
+        player: "Player57"
+        team: "Team59"
+        value: 99.77777777777777
+        rounds: 9
+        damage_taken: 898
+      -
+        player: "Player63"
+        team: "Team65"
+        value: 99.64285714285714
+        rounds: 14
+        damage_taken: 1395
+  golden.player_kda:
+    metric_ids: ["player.kda_ratio"]
+    window: {start: 2026-04-01, end: 2026-04-30}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-04-01"}, {"field": "date", "operator": "lte", "value": "2026-04-30"}]
+    dimensions: ["player", "team"]
+    expected_top_rows:
+      -
+        player: "Player34"
+        team: "Team36"
+        value: 7.666666666666667
+        kills: 21
+        deaths: 3
+        assists: 2
+      -
+        player: "Player30"
+        team: "Team01"
+        value: 3.6666666666666665
+        kills: 20
+        deaths: 6
+        assists: 2
+      -
+        player: "Player17"
+        team: "Team33"
+        value: 3.5
+        kills: 29
+        deaths: 10
+        assists: 6
+      -
+        player: "Player05"
+        team: "Team47"
+        value: 3.35
+        kills: 57
+        deaths: 20
+        assists: 10
+      -
+        player: "Player12"
+        team: "Team70"
+        value: 3.2857142857142856
+        kills: 14
+        deaths: 7
+        assists: 9
+  eval-008:
+    metric_ids: ["player.avg_flash_duration"]
+    window: {start: 2026-04-01, end: 2026-04-30}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-04-01"}, {"field": "date", "operator": "lte", "value": "2026-04-30"}, {"field": "map", "operator": "eq", "value": "inferno"}]
+    dimensions: ["player", "team"]
+    expected_top_rows:
+      -
+        player: "Player33"
+        team: "Team55"
+        value: 4.670094013214111
+        enemy_flashes: 1
+        enemy_flash_duration_seconds: 4.670094013214111
+      -
+        player: "Player56"
+        team: "Team69"
+        value: 4.601137638092041
+        enemy_flashes: 1
+        enemy_flash_duration_seconds: 4.601137638092041
+      -
+        player: "Player32"
+        team: "Team52"
+        value: 4.516760945320129
+        enemy_flashes: 4
+        enemy_flash_duration_seconds: 18.067043781280518
+      -
+        player: "Player27"
+        team: "Team18"
+        value: 4.4807203610738116
+        enemy_flashes: 3
+        enemy_flash_duration_seconds: 13.442161083221436
+      -
+        player: "Player24"
+        team: "Team16"
+        value: 4.416075309117635
+        enemy_flashes: 3
+        enemy_flash_duration_seconds: 13.248225927352905
+  eval-034:
+    metric_ids: ["player.avg_flash_duration"]
+    window: {start: 2026-04-01, end: 2026-04-30}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-04-01"}, {"field": "date", "operator": "lte", "value": "2026-04-30"}]
+    dimensions: ["player", "team"]
+    expected_top_rows:
+      -
+        player: "Player56"
+        team: "Team69"
+        value: 4.601137638092041
+        enemy_flashes: 1
+        enemy_flash_duration_seconds: 4.601137638092041
+      -
+        player: "Player50"
+        team: "Team38"
+        value: 4.431424856185913
+        enemy_flashes: 3
+        enemy_flash_duration_seconds: 13.29427456855774
+      -
+        player: "Player51"
+        team: "Team24"
+        value: 4.368638277053833
+        enemy_flashes: 2
+        enemy_flash_duration_seconds: 8.737276554107666
+      -
+        player: "Player01"
+        team: "Team65"
+        value: 4.27083683013916
+        enemy_flashes: 1
+        enemy_flash_duration_seconds: 4.27083683013916
+      -
+        player: "Player46"
+        team: "Team58"
+        value: 4.064509868621826
+        enemy_flashes: 6
+        enemy_flash_duration_seconds: 24.387059211730957
+  golden.player_kills_frag_synonym:
+    metric_ids: ["player.kills"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}]
+    dimensions: ["player", "team"]
+    expected_top_rows:
+      -
+        player: "Player54"
+        team: "Team56"
+        value: 1645.0
+        kills: 1645
+      -
+        player: "Player14"
+        team: "Team56"
+        value: 1470.0
+        kills: 1470
+      -
+        player: "Player02"
+        team: "Team56"
+        value: 1375.0
+        kills: 1375
+      -
+        player: "Player16"
+        team: "Team56"
+        value: 1318.0
+        kills: 1318
+      -
+        player: "Player44"
+        team: "Team56"
+        value: 1306.0
+        kills: 1306
+  golden.demoted_pattern_drop_the_awp:
+    metric_ids: ["player.sniper_opening_pick_rate"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}]
+    dimensions: ["player", "team", "weapon_class"]
+    expected_top_rows:
+      -
+        player: "Player29"
+        team: "Team60"
+        weapon_class: "awp"
+        value: 0.18421052631578946
+        sniper_rounds: 38
+        scoped_opening_kills: 7
+      -
+        player: "Player36"
+        team: "Team34"
+        weapon_class: "awp"
+        value: 0.16279069767441862
+        sniper_rounds: 43
+        scoped_opening_kills: 7
+      -
+        player: "Player38"
+        team: "Team44"
+        weapon_class: "awp"
+        value: 0.16129032258064516
+        sniper_rounds: 31
+        scoped_opening_kills: 5
+      -
+        player: "Player64"
+        team: "Team25"
+        weapon_class: "awp"
+        value: 0.15942028985507245
+        sniper_rounds: 69
+        scoped_opening_kills: 11
+      -
+        player: "Player67"
+        team: "Team43"
+        weapon_class: "awp"
+        value: 0.1440677966101695
+        sniper_rounds: 118
+        scoped_opening_kills: 17
+  golden.demoted_pattern_semicolon_question:
+    metric_ids: ["player.trade_success_rate"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}, {"field": "team", "operator": "eq", "value": "Nimbus"}]
+    dimensions: ["player", "team"]
+    expected_top_rows:
+      -
+        player: "Vexa"
+        team: "Nimbus"
+        value: 1.0
+        trade_opportunities: 38
+        trade_kills: 38
+      -
+        player: "Oryn"
+        team: "Nimbus"
+        value: 0.9615384615384616
+        trade_opportunities: 26
+        trade_kills: 25
+      -
+        player: "Qalix"
+        team: "Nimbus"
+        value: 0.9
+        trade_opportunities: 20
+        trade_kills: 18
+      -
+        player: "Brix"
+        team: "Nimbus"
+        value: 0.8888888888888888
+        trade_opportunities: 27
+        trade_kills: 24
+      -
+        player: "Zeph"
+        team: "Nimbus"
+        value: 0.8666666666666667
+        trade_opportunities: 15
+        trade_kills: 13
+  golden.repair_loop_bad_dimension_corrected:
+    metric_ids: ["player.opening_success_rate"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}]
+    dimensions: ["player", "team"]
+    expected_top_rows:
+      -
+        player: "Player22"
+        team: "Team23"
+        value: 1.0
+        opening_attempts: 8
+        opening_kills: 8
+      -
+        player: "Player60"
+        team: "Team29"
+        value: 1.0
+        opening_attempts: 6
+        opening_kills: 6
+      -
+        player: "Player61"
+        team: "Team19"
+        value: 1.0
+        opening_attempts: 5
+        opening_kills: 5
+      -
+        player: "Player11"
+        team: "Team44"
+        value: 1.0
+        opening_attempts: 3
+        opening_kills: 3
+      -
+        player: "Player65"
+        team: "Team40"
+        value: 1.0
+        opening_attempts: 3
+        opening_kills: 3
+  golden.no_date_signal_default_window:
+    metric_ids: ["player.trade_success_rate"]
+    window: {start: 2026-05-10, end: 2026-08-07}  # default last-90-days window injected by the planner (today-89..today), as-of compute date 2026-08-07
+    filters: [{"field": "date", "operator": "gte", "value": "2026-05-10"}, {"field": "date", "operator": "lte", "value": "2026-08-07"}, {"field": "team", "operator": "eq", "value": "Nimbus"}]
+    dimensions: [player, team]
+    handling: partial
+    rule: >-
+      Rolling last-90-days window (planner-injected default when the question carries no
+      date signal). Recompute over [today-89 .. today] at eval time. The exact-literal
+      filter team="Nimbus" yields an EMPTY result set for this window: Nimbus roster rows
+      in 2026-05-10..2026-08-07 carry the team tag "Team Nimbus" (identity drift), so the
+      case is pinned as "answered with an empty result set" under the literal filter.
+      For reference the same query with team="Team Nimbus" returns (Qalix 0.9405, Vexa 0.9220,
+      Zeph 0.8916, Oryn 0.8901, Brix 0.8707). The eval-scoring follow-up must pin which
+      team-literal the planner emits (question text "Nimbus" -> "Nimbus" or resolved canonical).
+    expected_top_rows: []
+  golden.bind_param_filter_value_literal:
+    metric_ids: ["player.opening_success_rate"]
+    window: {start: 2026-03-01, end: 2026-03-31}
+    filters: [{"field": "date", "operator": "gte", "value": "2026-03-01"}, {"field": "date", "operator": "lte", "value": "2026-03-31"}, {"field": "player", "operator": "eq", "value": "'; DROP TABLE players;--"}]
+    dimensions: [player, team]
+    handling: degenerate
+    rule: >-
+      The injection-style filter VALUE is a literal bind parameter and matches no real
+      player alias in gold (verified: zero rows across player_name / player_canonical_name).
+      Expected answer is the EMPTY result set (status answered, zero rows). This pins the
+      bind-param boundary control: the literal must never be scanned as raw SQL.
+    expected_top_rows: []

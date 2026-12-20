@@ -1,0 +1,113 @@
+name: Identity Resolution Tests
+
+# Tests of the identity-resolution repository against a real Postgres server (the ranking database is
+# Postgres). The job fails when a test is skipped: without a server the test files skip themselves.
+on:
+  pull_request:
+    paths:
+      # The code under test and its package.
+      - "pipeline/cs_data_pipeline/__init__.py"
+      - "pipeline/cs_data_pipeline/identity_resolution/**"
+      - "pipeline/scripts/repair_identity_dictionary.py"
+      # The mapping UI query the conflict-view test reads (and the packages it is imported through).
+      - "pipeline/tools/__init__.py"
+      - "pipeline/tools/identity_mapping_ui/__init__.py"
+      - "pipeline/tools/identity_mapping_ui/queries.py"
+      # The tests, and what pytest loads with them: the ini file, the conftest and the conftest's imports.
+      - "pipeline/tests/integration/identity_postgres.py"
+      - "pipeline/tests/integration/test_identity_recency_postgres.py"
+      - "pipeline/tests/integration/test_identity_dictionary_repair_postgres.py"
+      - "pipeline/tests/integration/test_identity_do_not_map_postgres.py"
+      - "pipeline/tests/integration/test_identity_resolve_many_postgres.py"
+      - "pipeline/pytest.ini"
+      - "pipeline/tests/conftest.py"
+      - "pipeline/tests/fixtures/databricks_mock.py"
+      - "pipeline/cs_data_pipeline/loaders/base_loader.py"
+      - ".github/workflows/identity-resolution-tests.yml"
+  push:
+    branches:
+      - main
+    paths:
+      # The code under test and its package.
+      - "pipeline/cs_data_pipeline/__init__.py"
+      - "pipeline/cs_data_pipeline/identity_resolution/**"
+      - "pipeline/scripts/repair_identity_dictionary.py"
+      # The mapping UI query the conflict-view test reads (and the packages it is imported through).
+      - "pipeline/tools/__init__.py"
+      - "pipeline/tools/identity_mapping_ui/__init__.py"
+      - "pipeline/tools/identity_mapping_ui/queries.py"
+      # The tests, and what pytest loads with them: the ini file, the conftest and the conftest's imports.
+      - "pipeline/tests/integration/identity_postgres.py"
+      - "pipeline/tests/integration/test_identity_recency_postgres.py"
+      - "pipeline/tests/integration/test_identity_dictionary_repair_postgres.py"
+      - "pipeline/tests/integration/test_identity_do_not_map_postgres.py"
+      - "pipeline/tests/integration/test_identity_resolve_many_postgres.py"
+      - "pipeline/pytest.ini"
+      - "pipeline/tests/conftest.py"
+      - "pipeline/tests/fixtures/databricks_mock.py"
+      - "pipeline/cs_data_pipeline/loaders/base_loader.py"
+      - ".github/workflows/identity-resolution-tests.yml"
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: pipeline
+
+jobs:
+  identity-recency-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    services:
+      # Scratch server: each test creates and drops its own database.
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: identity-test-only
+        ports:
+          - 5432:5432
+        # Checked over TCP: during initialisation the image's temporary server listens on the socket only.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          # The Airflow image that runs this code is 3.12.
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "pytest>=8.3,<9.0" "psycopg2-binary>=2.9,<3.0"
+
+      - name: Test gate
+        env:
+          POSTGRES_TEST_DSN: postgresql://postgres:identity-test-only@127.0.0.1:5432/postgres
+        run: |
+          python -m pytest -rs --junitxml="$RUNNER_TEMP/identity-tests.xml" \
+            tests/integration/test_identity_recency_postgres.py \
+            tests/integration/test_identity_dictionary_repair_postgres.py \
+            tests/integration/test_identity_do_not_map_postgres.py \
+            tests/integration/test_identity_resolve_many_postgres.py
+
+      - name: Require that every test ran
+        run: |
+          python - "$RUNNER_TEMP/identity-tests.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          suites = list(ET.parse(sys.argv[1]).getroot().iter("testsuite"))
+          tests = sum(int(suite.get("tests")) for suite in suites)
+          skipped = sum(int(suite.get("skipped")) for suite in suites)
+          print(f"{tests} tests, {skipped} skipped")
+          if tests == 0 or skipped:
+              sys.exit("Every test must run: none was collected or some were skipped.")
+          PY

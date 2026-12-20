@@ -1,0 +1,7 @@
+{
+  "OVH_S3_ENDPOINT_URL": "https://127.0.0.1:1",
+  "OVH_S3_ACCESS_KEY_ID": "test-access",
+  "OVH_S3_SECRET_ACCESS_KEY": "test-secret",
+  "OVH_S3_BUCKET": "test-lake",
+  "OVH_S3_REGION": "waw"
+}

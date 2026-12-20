@@ -1,0 +1,464 @@
+{
+  "_provenance": {
+    "artifact": "AC-Observable-Outcome evidence: report returned by the SCHEDULED cs2_silver_delta_maintenance DAG run.",
+    "dag_id": "cs2_silver_delta_maintenance",
+    "dag_run_id": "scheduled__2026-07-25T02:30:00+00:00",
+    "run_type": "scheduled",
+    "dag_run_state": "success",
+    "logical_date": "2026-07-25T02:30:00Z",
+    "dag_run_start": "2026-07-25T12:34:56.476156+00:00",
+    "dag_run_end": "2026-07-25T12:35:51.503707+00:00",
+    "xcom_pushed_at": "2026-07-25T12:35:48.833552Z",
+    "how_obtained": "GET /api/v2/dags/cs2_silver_delta_maintenance/dagRuns/scheduled__2026-07-25T02:30:00+00:00/taskInstances/run_silver_maintenance/xcomEntries/return_value",
+    "why_not_written_by_the_dag": "pipeline/docker-compose.yaml mounts ../silver read-only into the worker, so the DAG deliberately cannot write into its own source tree; only the CLI stage wrapper writes maintenance_run_result.json."
+  },
+  "target": "minio",
+  "executed_at": "2026-07-25T12:35:48.697861+00:00",
+  "failed_tables": [],
+  "retention_hours": 168,
+  "retention_floor_hours": 168,
+  "writer_quiet_period_minutes": 30,
+  "last_delta_log_commits_at_start": {
+    "event_index": "2026-07-25T11:46:43.237000+00:00",
+    "kill_events": "2026-07-25T11:46:00.194000+00:00",
+    "team_states": "2026-07-25T11:46:41.731000+00:00",
+    "bomb_defuses": "2026-07-25T11:46:44.005000+00:00",
+    "flash_events": "2026-07-25T11:46:09.480000+00:00",
+    "round_events": "2026-07-25T11:46:44.960000+00:00",
+    "damage_events": "2026-07-25T11:46:01.928000+00:00",
+    "freeze_events": "2026-07-25T11:46:45.955000+00:00",
+    "player_states": "2026-07-25T11:46:23.013000+00:00",
+    "economy_events": "2026-07-25T11:45:29.209000+00:00",
+    "grenade_events": "2026-07-25T11:46:14.163000+00:00",
+    "match_metadata": "2026-07-25T11:45:58.505000+00:00",
+    "dq_rejected_maps": "2026-07-25T09:12:45.386000+00:00",
+    "bomb_plant_events": "2026-07-25T11:46:43.918000+00:00",
+    "team_event_states": "2026-07-25T11:46:42.177000+00:00",
+    "weapon_fire_events": "2026-07-25T11:46:16.993000+00:00",
+    "player_event_states": "2026-07-25T11:46:28.982000+00:00",
+    "bomb_pickup_drop_events": "2026-07-25T11:46:43.830000+00:00",
+    "event_state_availability": "2026-07-25T11:46:41.236000+00:00"
+  },
+  "writer_quiet_period_min_minutes": 5,
+  "writer_quiet_period_default_minutes": 30,
+  "tables": {
+    "bomb_defuses": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 107285,
+        "rows_before": 107285,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 107285,
+        "rows_before": 107285,
+        "version_after": 253,
+        "version_before": 253
+      }
+    },
+    "bomb_pickup_drop_events": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 1238929,
+        "rows_before": 1238929,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 1238929,
+        "rows_before": 1238929,
+        "version_after": 253,
+        "version_before": 253
+      }
+    },
+    "bomb_plant_events": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 326246,
+        "rows_before": 326246,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 326246,
+        "rows_before": 326246,
+        "version_after": 253,
+        "version_before": 253
+      }
+    },
+    "damage_events": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 6984060,
+        "rows_before": 6984060,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 6984060,
+        "rows_before": 6984060,
+        "version_after": 344,
+        "version_before": 344
+      }
+    },
+    "dq_rejected_maps": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 397,
+        "rows_before": 397,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 23, 'totalFilesSkipped': 23, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 397,
+        "rows_before": 397,
+        "version_after": 10,
+        "version_before": 10
+      }
+    },
+    "economy_events": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 28367151,
+        "rows_before": 28367151,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 28367151,
+        "rows_before": 28367151,
+        "version_after": 393,
+        "version_before": 393
+      }
+    },
+    "event_index": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 7236648,
+        "rows_before": 7236648,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 105, 'totalFilesSkipped': 105, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 7236648,
+        "rows_before": 7236648,
+        "version_after": 154,
+        "version_before": 154
+      }
+    },
+    "event_state_availability": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 12006,
+        "rows_before": 12006,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 12006,
+        "rows_before": 12006,
+        "version_after": 255,
+        "version_before": 255
+      }
+    },
+    "flash_events": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 3076191,
+        "rows_before": 3076191,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 3076191,
+        "rows_before": 3076191,
+        "version_after": 74,
+        "version_before": 74
+      }
+    },
+    "freeze_events": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 532703,
+        "rows_before": 532703,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 532703,
+        "rows_before": 532703,
+        "version_after": 63,
+        "version_before": 63
+      }
+    },
+    "grenade_events": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 7111395,
+        "rows_before": 7111395,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 7111395,
+        "rows_before": 7111395,
+        "version_after": 74,
+        "version_before": 74
+      }
+    },
+    "kill_events": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 1891605,
+        "rows_before": 1891605,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 1891605,
+        "rows_before": 1891605,
+        "version_after": 343,
+        "version_before": 343
+      }
+    },
+    "match_metadata": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 12006,
+        "rows_before": 12006,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 12006,
+        "rows_before": 12006,
+        "version_after": 138,
+        "version_before": 138
+      }
+    },
+    "player_event_states": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 71830872,
+        "rows_before": 71830872,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 105, 'totalFilesSkipped': 105, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 71830872,
+        "rows_before": 71830872,
+        "version_after": 479,
+        "version_before": 479
+      }
+    },
+    "player_states": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 560120078,
+        "rows_before": 560120078,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 1, 'numFilesRemoved': 3, 'filesAdded': '{\"avg\":3889209.0,\"max\":3889209,\"min\":3889209,\"totalFiles\":1,\"totalSize\":3889209}', 'filesRemoved': '{\"avg\":1536769.3333333333,\"max\":1940953,\"min\":910157,\"totalFiles\":3,\"totalSize\":4610308}', 'partitionsOptimized': 1, 'numBatches': 13, 'totalConsideredFiles': 243, 'totalFilesSkipped': 240, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 3}",
+        "rows_after": 560120078,
+        "rows_before": 560120078,
+        "version_after": 11656,
+        "version_before": 11655
+      }
+    },
+    "round_events": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 257344,
+        "rows_before": 257344,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 257344,
+        "rows_before": 257344,
+        "version_after": 63,
+        "version_before": 63
+      }
+    },
+    "team_event_states": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 14370275,
+        "rows_before": 14370275,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 105, 'totalFilesSkipped': 105, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 14370275,
+        "rows_before": 14370275,
+        "version_after": 154,
+        "version_before": 154
+      }
+    },
+    "team_states": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 113886282,
+        "rows_before": 113886282,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 113886282,
+        "rows_before": 113886282,
+        "version_after": 253,
+        "version_before": 253
+      }
+    },
+    "weapon_fire_events": {
+      "status": "ok",
+      "vacuum": {
+        "full": true,
+        "status": "vacuumed",
+        "rows_after": 28498765,
+        "rows_before": 28498765,
+        "removed_count": 0,
+        "retention_hours": 168,
+        "phantom_redelete_count": 0,
+        "physically_removed_count": 0,
+        "dry_run_precommit_overlap": 0
+      },
+      "compaction": {
+        "status": "compacted",
+        "details": "{'numFilesAdded': 0, 'numFilesRemoved': 0, 'filesAdded': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'filesRemoved': '{\"avg\":0.0,\"max\":0,\"min\":0,\"totalFiles\":0,\"totalSize\":0}', 'partitionsOptimized': 0, 'numBatches': 0, 'totalConsideredFiles': 154, 'totalFilesSkipped': 154, 'preserveInsertionOrder': True, 'plannerStrategy': 'preserveLocality', 'preservedStableOrder': True, 'maxBinSpanFiles': 0}",
+        "rows_after": 28498765,
+        "rows_before": 28498765,
+        "version_after": 383,
+        "version_before": 383
+      }
+    }
+  }
+}

@@ -1,0 +1,406 @@
+version: 1
+kind: catalog_policies
+catalog: gold_v2
+description: >-
+  Shared policy vocabulary for the gold_v2 semantic catalog. This file is the ONLY
+  home of shared vocabulary: the 15 per-target catalog YAMLs reference every entry
+  here BY NAME and never restate a definition. Metrics across the catalog are
+  declarations only (N2 catalog rule): definitions, never computed values.
+sources_of_truth:
+  spec_cards: gold/models/marts/gold_v2/specs/*.md  # G2 user resolutions folded 2026-08-18; authoritative for grains/columns
+
+# ---------------------------------------------------------------------------
+# C8 / DD3 / DD13: per-measure identity policy, per-grain defaults.
+# Marts are policy-neutral (all rows kept, identity carried as columns);
+# these policies are declared per measure in the per-target YAMLs.
+# Player-side status enum is the G2.1 4-class enum owned by dim_player_identity
+# (mapped / unmapped / ambiguous-name / needs_review). Team-side status enum is
+# the 6-value enum owned by dim_team_identity (silver confirmed / auto_confident /
+# needs_review / unresolved, plus gold-added reconstructed_from_player_rounds /
+# conflict_tick_mode).
+# ---------------------------------------------------------------------------
+identity_policies:
+  strict_hltv:
+    description: >-
+      Drop rows whose entity identity did not resolve to an HLTV id
+      (team_hltv_id / player_hltv_id IS NOT NULL; resolved HLTV ids are positive,
+      so this is the legacy `team_hltv_id > 0` gate).
+    c8_default_for: [team_grain_measures, role_measures]
+    implementation_home: [dim_team_identity, dim_player_identity]  # DD7/DD19: filter against the dims, never re-implemented per consumer
+    status_treatment:
+      player_side:
+        mapped: kept
+        unmapped: dropped
+        ambiguous-name: dropped  # subclass of unmapped for policy purposes (dim_player_identity card section 5)
+        needs_review: dropped  # treated like unmapped; review signal is upstream-of-silver (G2.1)
+      team_side:
+        confirmed: kept
+        auto_confident: kept
+        reconstructed_from_player_rounds: kept  # id recovered by player-majority vote (gold_team_round_stats.py:310 lineage)
+        conflict_tick_mode: kept_when_id_nonnull  # tick-mode winner id resolved; status flags the conflict for reporting
+        needs_review: dropped
+        unresolved: dropped
+  synthetic_fallback:
+    description: >-
+      Keep every row; unresolved entities are keyed by a synthetic surrogate so
+      event/player populations are never silently shrunk
+      (COALESCE(hltv_id, -ABS(surrogate)) pattern; player side surrogate is the
+      steam-keyed player_identity_key 'steam:' fallback owned by dim_player_identity,
+      team side the clan-anchored team_identity_key owned by dim_team_identity).
+    c8_default_for: [event_measures, player_grain_measures]
+    implementation_home: [dim_team_identity, dim_player_identity]
+    status_treatment:
+      player_side:
+        mapped: kept
+        unmapped: kept_as_steam_surrogate
+        ambiguous-name: kept_as_steam_surrogate
+        needs_review: kept_with_silver_id  # keeps the silver-resolved id when one is present (G2.1)
+      team_side:
+        any: kept_with_identity_key_surrogate
+  keep_all:
+    description: >-
+      No identity filter at any point. Every map/row is kept; identity flicker is
+      flagged (team_flicker_flag) and opponent-relative outcome columns are
+      NULL-gated on flagged rows (fact_map_outcome flicker NULL policy).
+    c8_default_for: [map_outcome_measures]
+    status_treatment:
+      any_status: kept  # incl. needs_review and unmapped; coverage is reported, never filtered (DD13)
+
+# ---------------------------------------------------------------------------
+# C10: filter scope = the page UX contract, declared per metric, never implicit.
+# Keys are LOGICAL names; per-target YAMLs bind them to columns.
+# ---------------------------------------------------------------------------
+filter_scopes:
+  role_full:
+    filter_keys: [match_date, event, map, team, player, side]
+    # F4 adjudication (Wave B review): `half` and `buy_type` were removed — no
+    # role_full-consuming target declares those dimensions, so the keys were
+    # unbindable. A future mart that needs them declares the dims and a
+    # dedicated scope instead of widening this one.
+    note: >-
+      Full page-filter contract of the role pages (player-clutching / entrying /
+      opening / sniping / trading / utility).
+  pistol_subset:
+    filter_keys: [match_date, event, map, team]
+    note: >-
+      Pistol pages DROP side/half/buy (combat.md:141-148 lineage). Subset of
+      role_full by design.
+  player_basic:
+    filter_keys: [player, match_date]
+    note: Player pages without event/map/side/half/buy filters (player-economy / player-form / player-weapon / player-matchup lineage).
+  team_basic:
+    filter_keys: [team, match_date]
+    note: Team pages without event/map filters (team-economy / team-form / team-map-pool / team-opening / team-pistol / team-combat-trade lineage).
+  rivalry:
+    filter_keys: [team_a, team_b]
+    note: >-
+      All-time head-to-head: NO date filter, both teams pinned. User-confirmed
+      intended (C10 resolution 08-17): this is the "rivalry" view.
+
+# ---------------------------------------------------------------------------
+# N10 / DD4: graduated as-of bands. R10 (catalog lint): a graduated_band is an
+# as-of descriptive attribute. It is a filter key ONLY on the dim that owns it
+# (locked decision (a): dim_team_rank_asof.team_tier; filter
+# semantics = "as of the match date", same-day-inclusive); every fact carries the
+# band baked at build and keeps filter_key_allowed: false; shared filter_scopes
+# never list a band key.
+# ---------------------------------------------------------------------------
+graduated_bands:
+  team_tier:
+    type: graduated_band
+    source_relation: dim_team_rank_asof  # the OWNING catalog dim (gold/catalog/dim_team_rank_asof.yaml, built by platform_pg_team_rank_asof from the platform_pg ATTACH); the only target where filter_key_allowed may be true (R10)
+    as_of_join: team_hltv_id = hltv_team_id AND valid_from <= match_date AND match_date < valid_to  # open interval [valid_from, valid_to)
+    bands: [top10, top20, top30, top50, ranked_other, unranked]  # exclusive as-of bands
+    unranked_caveat: "'unranked' conflates no-snapshot and no-identity (N10, documented)"
+    baked_at_build: true  # DD4: baked via the as-of join where a spec card lists it; consumers never re-join
+    filter_key_allowed: true  # decision (a): filterable on source_relation only (R10 enforces; facts stay false)
+
+# ---------------------------------------------------------------------------
+# Reusable provenance vocabulary. Per-target dimensions/measures reference these
+# BY NAME (provenance: <key>); definitions live only here.
+# ---------------------------------------------------------------------------
+provenance:
+  silver_identity_resolver:
+    description: >-
+      Identity status passthrough from the silver shared resolver
+      (pipeline/cs_data_pipeline/identity_resolution/constants.py:3-6), surfaced
+      via int_player_round_identity / int_team_round_state. Player side maps into
+      the G2.1 4-class enum at dim_player_identity; team side carries the silver
+      4-value vocab plus gold-added classes at dim_team_identity.
+  canonical_name_chain_dd17:
+    description: >-
+      Canonical-name dominance (DD17): display names come from identity resolution
+      only — COALESCE(dim_players.canonical_nickname / dim_team.canonical_team_name,
+      silver-resolved canonical name). Raw per-round names (player_raw_name,
+      *_clan_name) are diagnostic-only; the legacy max_by(name) pattern does not
+      carry over; unavoidable raw-name picks use arg_max(name, tick) with a
+      deterministic secondary sort.
+  buy_type_equipment_value_case:
+    description: >-
+      C3 economy axis `buy_type` on fact_economy_round: CASE over
+      COALESCE(freeze_end_equipment_value, freeze_start_equipment_value) with
+      thresholds from catalog constants (buy_type_eco_max_equipment_value /
+      buy_type_force_max_equipment_value). Derivation basis is EQUIPMENT VALUE,
+      NOT money (G2.9 ratified 2026-08-18: money is pocket cash; drops/gifts
+      change equipment value without a purchase; gold_economy_round.py:461-473).
+      NULL = model silent (two contractual MNAR branches: capture exists but a
+      boundary state is missing, or both equipment values NULL); NULL is NEVER
+      coalesced to 'unknown' on this axis. fact_economy_round also
+      carries the OPPOSING side's value as opponent_buy_type (label
+      opponent_buy_type_economy), same NULL policy (NULL when the opponent's
+      buy_type is NULL or the opponent row is missing).
+    coverage: live NULL rate re-measured at 0.11% (2026-08; the ledger's ~8% figure was stale)
+  own_buy_type_equipment_state:
+    description: >-
+      C3 event-state axis `own_buy_type` on fact_team_round (and pistols via
+      fact_pistol_followup.pistol_buy_type), carried per participant on the
+      player/event facts (same value as fact_team_round on the
+      participant's side id; never NULL): fact_player_round.own_buy_type and
+      opponent_own_buy_type, fact_clutch.clutch_team_own_buy_type,
+      fact_opening_duel.opening_killer_own_buy_type / opening_victim_own_buy_type,
+      fact_trade.trade_killer_own_buy_type / original_killer_own_buy_type,
+      fact_weapon_usage.own_buy_type. The CASE and its freeze-END routing live
+      in gold_pipeline/buy_type.py. The CASE runs over the freeze-END
+      tactical-start start_equipment_value with the same threshold constants;
+      NULL equipment maps to the explicit 'unknown' bucket (deliberate v2 change
+      vs the old ELSE-'full' fallthrough). The two C3 axes differ by SOURCE
+      COLUMN and NULL POLICY, never merged, never the same label; catalog lint
+      bans an unlabeled "buy_type".
+  tick_mode_identity:
+    description: >-
+      fact_economy_round team identity: per-tick team_hltv_id vote over
+      team_states (tick_count DESC, first_tick ASC, team_hltv_id ASC; rn=1 wins;
+      NULL ids do not vote). >1 distinct voting id => team_identity_status =
+      'conflict_tick_mode' (gold_economy_round.py:381-431 lineage). On conflict
+      rows team_clan_name may carry the OPPONENT's spelling — filter via the
+      status column.
+  player_majority_reconstruction:
+    description: >-
+      fact_team_round team identity fallback: player-majority vote over
+      fact_player_round (counts per (round, player_team_id, player_team_hltv_id),
+      rn=1 by cnt DESC, id ASC) when the team-side id is NULL; stamps
+      team_identity_status = 'reconstructed_from_player_rounds'
+      (gold_team_round_stats.py:263-312 lineage).
+  team_rank_asof_bake:
+    description: >-
+      DD4 tier bake: team_tier / team_world_rank come from the as-of join of the
+      fact's team id and match_date onto dim_team_rank_asof (valid_from <=
+      match_date < valid_to), with COALESCE(rank_tier, 'unranked') where no
+      snapshot interval covers the match. Consumers never re-join; the owning
+      dim is the filter surface for the band (graduated_bands.team_tier).
+    source_relation: dim_team_rank_asof
+    coverage: source snapshots 2026-01-26 -> 2026-08-24 (30 snapshots, 7,380 rows, 425 teams, probed 2026-08-24); earlier matches resolve to 'unranked'
+  boundary_state_selection:
+    description: >-
+      Round-boundary money/equipment snapshots selected by int_team_round_state /
+      int_player_round_state with explicit source labels (*_state_source,
+      event_state_capture_status). Event-state routing is per match-map via
+      silver.event_state_availability — first partition 2026-02-26, data hole
+      02-27..03-16, continuous from 2026-03-17 (EVENT_STATE_BOUNDARY,
+      gold_metrics.py:112); never a bare match_date threshold.
+
+# ---------------------------------------------------------------------------
+# Named constants. Config-driven rule: every number a consumer needs has a named
+# key here plus a rationale; per-target YAMLs reference by name.
+# ---------------------------------------------------------------------------
+constants:
+  trade_window_seconds:
+    value: 5
+    rationale: >-
+      DD11/C4 canonical trade window: a trade is a (death, avenging-kill) PAIR
+      with the avenging kill <= 5s after the death; revenge beyond 5s is not a
+      trade. Retires the legacy asymmetry (5s player-side vs 15s team-side — the
+      15s variant has no v2 home). Kill -> ALL in-window deaths; death ->
+      earliest avenging kill.
+  trade_speed_bucket_bounds_seconds:
+    value: {instant_max: 1.5, fast_max: 3.0}  # <= instant_max -> 'instant', <= fast_max -> 'fast', else 'late'
+    rationale: "C4: bucket rule FIXED at build (gold_trades.py:118-122 verbatim), not a consumer parameter."
+  pistol_followup_window_rounds:
+    value: 3
+    rationale: "C1: the 'next 3 rounds' follow-up window after a round-1/13 pistol win."
+  pistol_round_nums:
+    value: [1, 13]
+    rationale: "Pistol rounds by round-num convention (start of each regulation half)."
+  regulation_half_length_rounds:
+    value: 12
+    rationale: >-
+      Half arithmetic: rounds 1-12 -> half 1, 13-24 -> half 2, >24 -> overtime.
+      Halves are NOT side-stint boundaries (the round-28 OT side swap breaks any
+      stint=half assumption).
+  buy_type_eco_max_equipment_value:
+    value: 10000
+    rationale: "C3 equipment-value CASE: equipment value < 10000 -> 'eco' (both axes; gold_economy_round.py:461-473 lineage)."
+  buy_type_force_max_equipment_value:
+    value: 20000
+    rationale: "C3 equipment-value CASE: equipment value < 20000 -> 'force', else 'full'."
+  rating_proxy_assist_weight:
+    value: 0.7
+    rationale: "N5 rating_proxy coefficient on assists (HLTV-style rating approximation; single catalog definition)."
+  rating_proxy_kast_weight:
+    value: 0.7
+    rationale: "N5 rating_proxy coefficient on kast_rounds."
+  rating_proxy_scale:
+    value: 2
+    rationale: "N5 rating_proxy divisor scaling to the ~1.0-centered rating range."
+  rating_proxy_offset:
+    value: 0.5
+    rationale: "N5 rating_proxy additive offset."
+  position_sample_offsets_seconds:
+    value: [10, 25, 40]
+    rationale: "fact_position_sample: three fixed post-freeze sample offsets per player per round."
+  position_sample_band_seconds:
+    value: 2.0
+    rationale: "fact_position_sample: +/-2s candidate band around each offset; nearest-at-or-after selection."
+  risers_fallers_recent_window_days:
+    value: 7
+    rationale: "C11: recent window = 0-7d before the as-of anchor."
+  risers_fallers_baseline_offset_days:
+    value: 8
+    rationale: "C11: baseline window starts 8 days before the anchor and extends back over the page window."
+  clutch_team_size:
+    value: 5
+    rationale: "fact_clutch opponents_alive = clutch_team_size - opponent_deaths, clamped >= 1 (gold_clutch_events.py:119,136 lineage)."
+
+# ---------------------------------------------------------------------------
+# Section-B conventions preserved exactly (ledger N1-N10 subset that binds the
+# catalog), plus the C9 gate property vocabulary and the C11 windowed family.
+# ---------------------------------------------------------------------------
+conventions:
+  maps_played_key_n1:
+    definition: count(distinct cast(match_id as varchar) || '-' || cast(map_partition as varchar))
+    note: "N1: string-concat key everywhere; NEVER count(distinct map_partition) — match_id is per-series, not per-map."
+  entry_definition:
+    definition: >-
+      Entry is opening-duel participation. entry_attempts =
+      fact_opening_duel.opening_attempts (killer ∪ victim, the C2 canonical
+      attempts measure). entry_kills = opening_kills (the opening killer's
+      kill). A trade is confirmed via fact_trade under the DD11 canonical
+      trade_window_seconds window.
+    note: "WP0.4 pinned alias: entry_success_rate on fact_opening_duel is the canonical opening_success_rate expression."
+  rounds_with_weapon_key_n11:
+    definition: count(distinct cast(match_id as varchar) || '-' || cast(map_partition as varchar) || '-' || cast(round_num as varchar) || '-' || cast(player_steam_id as varchar))
+    note: "N11: string-concat key over (match_id, map_partition, round_num, player_steam_id) for distinct player-round counts; extends maps_played_key_n1. NEVER count(distinct round_num); summing per-weapon distinct counts double-counts player-rounds with multiple weapons."
+  ratio_discipline_n2:
+    definition: >-
+      Ratios are SUM-of-atoms / NULLIF(SUM-of-atoms, 0) over IDENTICAL
+      populations; never avg-of-avg. The single documented exception is the C1-V1
+      legacy pistol next-3 avg-of-avg (declared as a legacy-only metric in
+      fact_pistol_followup.yaml).
+  multikill_classes_n3:
+    values: ['0k', '1k', '2k', '3k', '4k', '5k']
+    multikill_threshold_values: ['2k', '3k', '4k', '5k']
+    note: >-
+      N3: multikill is derived ONCE at player-round grain (fact_player_round.
+      multikill_class); team views COUNT rows in the threshold classes
+      (max->count split preserved). Never re-derive at team grain.
+  kast_definition:
+    definition: kast_round = greatest(has_kill, has_assist, survived, got_traded)
+    note: "Kill OR Assist OR Survived OR Traded; DQ-enforced consistency on fact_player_round."
+  rating_proxy_n5:
+    definition: >-
+      (kills + rating_proxy_assist_weight * assists + rating_proxy_kast_weight *
+      kast_rounds - deaths) / rounds / rating_proxy_scale + rating_proxy_offset
+      (constants above). Documented approximation of the HLTV-style rating;
+      declared ONCE in the catalog (fact_match_player.yaml) — lint rejects any
+      second rating_proxy definition.
+  weapon_vocabulary_n6:
+    note: >-
+      N6: the catalog owns the weapon literal set (single source; mart DQ imports
+      this enum instead of duplicating literals). Weapon strings are the v2
+      normalized forms: weapon = UPPER(TRIM(...)), weapon_class_name title-case.
+    sniper_weapons: ['AWP', 'SSG 08']  # role contract for sniping pages (weapon and opening_weapon)
+    grenade_kill_weapons: ['FLASHBANG', 'HE GRENADE', 'MOLOTOV', 'INCENDIARY GRENADE', 'SMOKE GRENADE']  # weapon_class_name = 'Grenade'
+    kills_clean_hygiene_excluded_weapons: ['WORLD']  # plus round-1 'KNIFE'; suicides/team-kills excluded by flags
+    opening_duel_excluded_weapons: ['C4']  # fact_opening_duel mart-local exclusion (contrast: fact_trade does NOT exclude C4)
+    # Full normalized weapon vocabulary (fact_weapon_usage N6): the
+    # single source the mart's accepted_values DQ mirrors. Derived from live
+    # silver full-history DISTINCT (weapon_fire_events U kill_events,
+    # 2026-08-18) after the v2 normalization. 'WORLD' is deliberately absent:
+    # it is a hygiene-excluded pseudo-weapon (kills_clean_hygiene_excluded_weapons)
+    # and can never legitimately appear in a mart row.
+    weapon_enum: ['AK-47', 'AUG', 'AWP', 'C4', 'CZ75 AUTO', 'DESERT EAGLE', 'DUAL BERETTAS', 'FAMAS', 'FIVE-SEVEN', 'FLASHBANG', 'G3SG1', 'GALIL AR', 'GLOCK-18', 'HE GRENADE', 'INCENDIARY GRENADE', 'KNIFE', 'M249', 'M4A1', 'M4A4', 'MAC-10', 'MAG-7', 'MOLOTOV', 'MP5-SD', 'MP7', 'MP9', 'NEGEV', 'NOVA', 'P2000', 'P250', 'P90', 'PP-BIZON', 'R8 REVOLVER', 'SAWED-OFF', 'SCAR-20', 'SG 553', 'SMOKE GRENADE', 'SSG 08', 'TEC-9', 'UMP-45', 'UNKNOWN', 'USP-S', 'XM1014', 'ZEUS X27']  # UPPER(TRIM(...)) forms incl. 'UNKNOWN' blank-fallback
+    weapon_class_name_enum: ['Equipment', 'Grenade', 'Heavy', 'Pistol', 'Rifle', 'Smg', 'Unknown']  # title-case normalized forms incl. 'Unknown' blank-fallback; class names, NOT weapon literals (excluded from the R9 literal enum)
+    grenade_name_classification:  # lowercase LIKE patterns over normalized grenade_name (utility merge)
+      flash_grenades_thrown: ['%flash%']
+      decoys_thrown: ['%decoy%']
+      he_grenades_thrown: ['%he grenade%', '%high explosive%']
+      molotovs_thrown: ['%molotov%']
+      incendiary_grenades_thrown: ['%incendiary%']
+      smokes_thrown: ['%smoke%']
+  out_of_scope_n9:
+    note: >-
+      Silver-derived features explicitly absent in v2 (attacks / aggression /
+      position detail beyond fact_position_sample) are OUT OF SCOPE for this
+      catalog (gold-only).
+  dead_ui_n8:
+    note: "The player-form rolling-window dropdown (5/10 maps) is referenced by NO query — documented dead, excluded from the catalog."
+
+# ---------------------------------------------------------------------------
+# C9: leaderboard gates are declared measure/metric PROPERTIES, validated by
+# lint, never hardcoded in consumers. Property schema:
+#   having_floor: {min_rounds: <int|null>, require_resolved: <column|null>, limit: <int|null>}
+# Concrete gate VALUES below are legacy page lineages, documented for reference;
+# canonical per-metric values are declared on the metric or re-derived at first
+# build (derive_at_build: true), never copied blindly from legacy literals.
+# ---------------------------------------------------------------------------
+leaderboard_gate_property:
+  schema: {min_rounds: integer_or_null, require_resolved: column_name_or_null, limit: integer_or_null}
+  legacy_lineage:
+    clutch_player_leaderboards: "require_resolved = clutcher_player_resolved, HAVING count >= 5 (clutch.md:138-151)"
+    page_options_gate: "sum(player_rounds) >= 10 (player-clutching.md:49)"
+    role_fingerprint: "min_rounds 50-500 (player-role-fingerprint.md:102-113)"
+    team_leaders: "HAVING min 50 rounds + LIMIT 25 (combat.md:214)"
+    player_leaders_and_opponent_splits: "min 50 rounds + LIMIT 50 / min 20 rounds (player-combat.md:239, player-matchup.md:101)"
+
+# ---------------------------------------------------------------------------
+# C11: windowed-measure family with as-of anchor (risers-fallers). Kept as-is
+# per the 08-17 resolution: self-contained as-of design, works on any snapshot.
+# ---------------------------------------------------------------------------
+windowed_family:
+  anchor: unfiltered max(match_date) over the base fact  # risers-fallers.md:87-90; the page has NO user date range
+  windows:
+    recent: "0 .. risers_fallers_recent_window_days days before anchor"
+    baseline: "risers_fallers_baseline_offset_days .. page window days before anchor"
+  qualification: minimum maps in BOTH windows (per-metric having_floor)
+  computation: per-window sum-then-divide (N2), then delta = recent - baseline
+  applies_to: [kpr, adr, kast_rate, opening_success_rate, multikill_round_rate, kdr]  # risers-fallers.md:149-226 KPI set
+
+# ---------------------------------------------------------------------------
+# WP0.2 catalog annotation conventions.
+# These keys are tolerated on any dimension, measure, or metric and are
+# validated by lint where noted. They document folded semantics and known
+# deviations without changing the computed build.
+# ---------------------------------------------------------------------------
+annotation_conventions:
+  folded_into:
+    description: >-
+      Pointer to the canonical atom(s) into which this atom's semantics have
+      been folded. Use when a concept is no longer materialized separately and
+      now lives in the referenced atom.
+    scope: [dimensions, measures, metrics]
+    syntax: >-
+      A string or list of strings in the form "target_name.atom_name".  A bare
+      "atom_name" is accepted when it is unique across the catalog; dotted form
+      is required for ambiguous names.
+    lint: "R12 validates that every reference resolves to an existing atom."
+  alias_of:
+    description: >-
+      Pointer to the canonical atom this atom is an alias for. Use when two
+      names denote the same semantic concept with the same expression shape
+      (e.g., entry_success_rate mirrors opening_success_rate per WP0.4).
+    scope: [metrics]
+    syntax: >-
+      A string in the form "target_name.atom_name". A bare "atom_name" is
+      accepted when it is unique across the catalog; dotted form is required
+      for ambiguous names.
+    lint: "R12 validates that the reference resolves to an existing atom."
+  deviations:
+    description: >-
+      List of documented deviations from legacy or canonical behavior. Each
+      entry carries a ledger/DD reference and a free-text description.
+    scope: [dimensions, measures, metrics]
+    schema:
+      - ref: string  # ledger section (e.g. C3) or DD reference (e.g. DD22)
+        description: string
+        from: string | null  # optional legacy behavior
+        to: string | null    # optional current behavior

@@ -1,0 +1,2 @@
+# The image and the SQL run on Linux: keep their line endings on every checkout.
+* text eol=lf

@@ -1,0 +1,95 @@
+name: Common CI
+
+on:
+  pull_request:
+    paths:
+      - "common/**"
+      - ".github/workflows/common.yml"
+      # Image and parser sources that test_weapon_prices_single_copy scans for a price table.
+      - "pipeline/docker/**"
+      - "parser/**/*.go"
+      # Silver sources tied to the price table: test_weapon_prices reads enum_mappings.py, item_values.py consumes it.
+      - "silver/enum_mappings.py"
+      - "silver/item_values.py"
+      # Env templates that test_env_templates scans for secret values.
+      - "**/.env"
+      - "**/.env.*"
+      - "**/*.env.example"
+      - "**/*.example.env"
+  push:
+    branches:
+      - main
+    paths:
+      - "common/**"
+      - ".github/workflows/common.yml"
+      # Image and parser sources that test_weapon_prices_single_copy scans for a price table.
+      - "pipeline/docker/**"
+      - "parser/**/*.go"
+      # Silver sources tied to the price table: test_weapon_prices reads enum_mappings.py, item_values.py consumes it.
+      - "silver/enum_mappings.py"
+      - "silver/item_values.py"
+      # Env templates that test_env_templates scans for secret values.
+      - "**/.env"
+      - "**/.env.*"
+      - "**/*.env.example"
+      - "**/*.example.env"
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: common
+
+jobs:
+  quality-gates:
+    name: quality-gates (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # requires-python is >=3.11: gold CI and the map prediction CI run 3.11, silver,
+        # agent and the Airflow image run 3.12.
+        python-version: ["3.11", "3.12"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "$GITHUB_WORKSPACE/common[duckdb,boto3,deltalake]"
+          # Same ranges as [dependency-groups].dev in common/pyproject.toml (single source of
+          # truth, so CI cannot drift from the local dev-tool pins).
+          python -m pip install "mypy>=1.11,<2.0" "pytest>=8.3,<9.0" "ruff>=0.6,<1.0"
+
+      - name: Import gate
+        run: |
+          python -c "import cs_platform_common.lake_access, cs_platform_common.platform_pg, cs_platform_common.redaction"
+
+      - name: Test gate
+        run: |
+          python -m pytest -q -rs
+
+      - name: Lint gate
+        run: |
+          python -m ruff check .
+
+      - name: Type gate
+        run: |
+          python -m mypy
+
+      - name: Built wheel gate
+        run: |
+          python -m pip install build
+          python -m build --wheel --outdir "$RUNNER_TEMP/wheel" .
+          python -m venv "$RUNNER_TEMP/wheel-venv"
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install "$RUNNER_TEMP"/wheel/cs_platform_common-*.whl
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/wheel-venv/bin/python" -I "$GITHUB_WORKSPACE/common/ci/check_installed_wheel.py"

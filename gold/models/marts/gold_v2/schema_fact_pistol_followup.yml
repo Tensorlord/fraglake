@@ -1,0 +1,241 @@
+version: 2
+
+# ============================================================================
+# fact_pistol_followup — windowed DQ suite
+# (specs/fact_pistol_followup.md §6, specs/_crosscutting.md DQ conventions).
+#
+# The terminal fact is a PYTHON model, so its schema contract uses the
+# schema_contract macro (DESCRIBEs the on-disk Delta table — delta_path
+# override to the v2 parallel prefix, DD18).
+#
+# identity_canonical_coverage_windowed thresholds: rates-only, re-derived from
+# measured v2 window builds with a 5pp margin (card §6: derive_at_build;
+# legacy references are documented but NOT copied as gates). Measured values
+# are recorded next to each instantiation.
+#
+# Note: no_rejected_map_leakage is intentionally NOT re-asserted here — this
+# fact refs only fact_team_round + fact_player_round, which already carry the
+# guarantee from int_round_base (card §6; _crosscutting.md DQ conventions).
+# ============================================================================
+
+models:
+  - name: fact_pistol_followup
+    description: >
+      gold_v2 L3 fact: one row per player of the pistol-WINNING team per
+      pistol-win event (rounds 1/13), with next-3-rounds follow-up atoms for
+      both player and team grains. Unified replacement of the two old Evidence
+      views; designated atom source for the future second-half-kills model
+      (C1 resolution). Spec card: specs/fact_pistol_followup.md.
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            # v2 parallel prefix (DD18) — the macro default would resolve the
+            # FROZEN legacy warehouse/gold/ prefix.
+            delta_path: "{{ gold_v2_delta_path('fact_pistol_followup') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: pistol_round_num, data_type: INTEGER}
+              - {name: team_id, data_type: INTEGER}
+              - {name: player_steam_id, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_key, data_type: BIGINT}
+              # On-disk the write path casts NTZ -> UTC
+              # (delta_writer._cast_ntz_timestamps_to_utc), so DESCRIBE on the
+              # Delta reports TIMESTAMPTZ. The v2 "plain TIMESTAMP"
+              # standardization (_crosscutting.md) holds at the int/logical
+              # level; the physical type follows the shared writer.
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: pistol_half_number, data_type: INTEGER}
+              - {name: pistol_side, data_type: VARCHAR}
+              - {name: opponent_team_hltv_id, data_type: INTEGER}
+              - {name: opponent_team_canonical_name, data_type: VARCHAR}
+              - {name: player_hltv_id, data_type: INTEGER}
+              - {name: player_canonical_name, data_type: VARCHAR}
+              - {name: player_identity_status, data_type: VARCHAR}
+              - {name: team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: team_identity_status, data_type: VARCHAR}
+              - {name: pistol_player_kills, data_type: BIGINT}
+              - {name: pistol_player_damage, data_type: BIGINT}
+              - {name: player_kills_next_3_total, data_type: BIGINT}
+              - {name: player_damage_next_3_total, data_type: BIGINT}
+              - {name: player_multikill_rounds_next_3, data_type: BIGINT}
+              - {name: pistol_round_kills, data_type: BIGINT}
+              - {name: pistol_round_damage, data_type: BIGINT}
+              - {name: pistol_buy_type, data_type: VARCHAR}
+              - {name: followup_rounds_available, data_type: BIGINT}
+              - {name: team_wins_next_3_total, data_type: BIGINT}
+              - {name: team_kills_next_3_total, data_type: BIGINT}
+              - {name: team_damage_next_3_total, data_type: BIGINT}
+              - {name: multikill_rounds_next_3, data_type: BIGINT}
+              - {name: has_full_next_3_window, data_type: INTEGER}
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, pistol_round_num, team_id, player_steam_id]
+          config:
+            tags: ['gold_v2', 'dq']
+      # Cross-column consistency (card §6; windowed).
+      - no_rows_where_windowed:
+          description: "has_full_next_3_window = (followup_rounds_available = 3)."
+          arguments:
+            predicate: "has_full_next_3_window <> CASE WHEN followup_rounds_available = 3 THEN 1 ELSE 0 END"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Player multikill count cannot exceed the number of follow-up rounds available."
+          arguments:
+            predicate: "player_multikill_rounds_next_3 > followup_rounds_available"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Team wins in the next-3 window cannot exceed the number of follow-up rounds available."
+          arguments:
+            predicate: "team_wins_next_3_total > followup_rounds_available"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Semi-additive dedup invariance: pistol_round_kills is identical across player rows of the same pistol win."
+          arguments:
+            predicate: "EXISTS (\n              SELECT 1\n              FROM gold_v2.fact_pistol_followup AS sub\n              WHERE sub.match_id = gold_v2.fact_pistol_followup.match_id\n                AND sub.map_partition = gold_v2.fact_pistol_followup.map_partition\n                AND sub.pistol_round_num = gold_v2.fact_pistol_followup.pistol_round_num\n                AND sub.team_id = gold_v2.fact_pistol_followup.team_id\n                AND sub.pistol_round_kills <> gold_v2.fact_pistol_followup.pistol_round_kills\n            )"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Semi-additive dedup invariance: pistol_round_damage is identical across player rows of the same pistol win."
+          arguments:
+            predicate: "EXISTS (\n              SELECT 1\n              FROM gold_v2.fact_pistol_followup AS sub\n              WHERE sub.match_id = gold_v2.fact_pistol_followup.match_id\n                AND sub.map_partition = gold_v2.fact_pistol_followup.map_partition\n                AND sub.pistol_round_num = gold_v2.fact_pistol_followup.pistol_round_num\n                AND sub.team_id = gold_v2.fact_pistol_followup.team_id\n                AND sub.pistol_round_damage <> gold_v2.fact_pistol_followup.pistol_round_damage\n            )"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Semi-additive dedup invariance: pistol_buy_type is identical across player rows of the same pistol win."
+          arguments:
+            predicate: "EXISTS (\n              SELECT 1\n              FROM gold_v2.fact_pistol_followup AS sub\n              WHERE sub.match_id = gold_v2.fact_pistol_followup.match_id\n                AND sub.map_partition = gold_v2.fact_pistol_followup.map_partition\n                AND sub.pistol_round_num = gold_v2.fact_pistol_followup.pistol_round_num\n                AND sub.team_id = gold_v2.fact_pistol_followup.team_id\n                AND sub.pistol_buy_type <> gold_v2.fact_pistol_followup.pistol_buy_type\n            )"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Semi-additive dedup invariance: followup_rounds_available is identical across player rows of the same pistol win."
+          arguments:
+            predicate: "EXISTS (\n              SELECT 1\n              FROM gold_v2.fact_pistol_followup AS sub\n              WHERE sub.match_id = gold_v2.fact_pistol_followup.match_id\n                AND sub.map_partition = gold_v2.fact_pistol_followup.map_partition\n                AND sub.pistol_round_num = gold_v2.fact_pistol_followup.pistol_round_num\n                AND sub.team_id = gold_v2.fact_pistol_followup.team_id\n                AND sub.followup_rounds_available <> gold_v2.fact_pistol_followup.followup_rounds_available\n            )"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Semi-additive dedup invariance: team_wins_next_3_total is identical across player rows of the same pistol win."
+          arguments:
+            predicate: "EXISTS (\n              SELECT 1\n              FROM gold_v2.fact_pistol_followup AS sub\n              WHERE sub.match_id = gold_v2.fact_pistol_followup.match_id\n                AND sub.map_partition = gold_v2.fact_pistol_followup.map_partition\n                AND sub.pistol_round_num = gold_v2.fact_pistol_followup.pistol_round_num\n                AND sub.team_id = gold_v2.fact_pistol_followup.team_id\n                AND sub.team_wins_next_3_total <> gold_v2.fact_pistol_followup.team_wins_next_3_total\n            )"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Semi-additive dedup invariance: team_kills_next_3_total is identical across player rows of the same pistol win."
+          arguments:
+            predicate: "EXISTS (\n              SELECT 1\n              FROM gold_v2.fact_pistol_followup AS sub\n              WHERE sub.match_id = gold_v2.fact_pistol_followup.match_id\n                AND sub.map_partition = gold_v2.fact_pistol_followup.map_partition\n                AND sub.pistol_round_num = gold_v2.fact_pistol_followup.pistol_round_num\n                AND sub.team_id = gold_v2.fact_pistol_followup.team_id\n                AND sub.team_kills_next_3_total <> gold_v2.fact_pistol_followup.team_kills_next_3_total\n            )"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Semi-additive dedup invariance: team_damage_next_3_total is identical across player rows of the same pistol win."
+          arguments:
+            predicate: "EXISTS (\n              SELECT 1\n              FROM gold_v2.fact_pistol_followup AS sub\n              WHERE sub.match_id = gold_v2.fact_pistol_followup.match_id\n                AND sub.map_partition = gold_v2.fact_pistol_followup.map_partition\n                AND sub.pistol_round_num = gold_v2.fact_pistol_followup.pistol_round_num\n                AND sub.team_id = gold_v2.fact_pistol_followup.team_id\n                AND sub.team_damage_next_3_total <> gold_v2.fact_pistol_followup.team_damage_next_3_total\n            )"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Semi-additive dedup invariance: multikill_rounds_next_3 is identical across player rows of the same pistol win."
+          arguments:
+            predicate: "EXISTS (\n              SELECT 1\n              FROM gold_v2.fact_pistol_followup AS sub\n              WHERE sub.match_id = gold_v2.fact_pistol_followup.match_id\n                AND sub.map_partition = gold_v2.fact_pistol_followup.map_partition\n                AND sub.pistol_round_num = gold_v2.fact_pistol_followup.pistol_round_num\n                AND sub.team_id = gold_v2.fact_pistol_followup.team_id\n                AND sub.multikill_rounds_next_3 <> gold_v2.fact_pistol_followup.multikill_rounds_next_3\n            )"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Semi-additive dedup invariance: has_full_next_3_window is identical across player rows of the same pistol win."
+          arguments:
+            predicate: "EXISTS (\n              SELECT 1\n              FROM gold_v2.fact_pistol_followup AS sub\n              WHERE sub.match_id = gold_v2.fact_pistol_followup.match_id\n                AND sub.map_partition = gold_v2.fact_pistol_followup.map_partition\n                AND sub.pistol_round_num = gold_v2.fact_pistol_followup.pistol_round_num\n                AND sub.team_id = gold_v2.fact_pistol_followup.team_id\n                AND sub.has_full_next_3_window <> gold_v2.fact_pistol_followup.has_full_next_3_window\n            )"
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, tests: [not_null_windowed]}
+      - {name: map_partition, tests: [not_null_windowed]}
+      - {name: pistol_round_num, tests: [not_null_windowed]}
+      - {name: team_id, tests: [not_null_windowed]}
+      - {name: player_steam_id, tests: [not_null_windowed]}
+      - {name: match_date, tests: [not_null_windowed]}
+      - name: pistol_round_num
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: [1, 13]
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: pistol_half_number
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: [1, 2]
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - name: pistol_side
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - name: pistol_buy_type
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['eco', 'force', 'full', 'unknown']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - name: followup_rounds_available
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: [0, 1, 2, 3]
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - name: has_full_next_3_window
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: [0, 1]
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - name: player_hltv_id
+        description: >
+          Canonical HLTV player id (DD3: nullable, rows kept). FK to dim_players.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references documented, not copied). Measured: 2026-03-10 99.49% nonnull / 0.00% dangling, 2026-03-20 98.30% nonnull / 0.00% dangling; floor = min - 5pp, ceiling = max + 5pp."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 93.3
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_players
+                dim_key: hltv_player_id
+      - name: team_hltv_id
+        description: >
+          Canonical HLTV team id (DD3: nullable, rows kept). FK to dim_team.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references documented, not copied). Measured: 2026-03-10 100.00% nonnull / 0.00% dangling, 2026-03-20 98.86% nonnull / 0.00% dangling; floor = min - 5pp, ceiling = max + 5pp."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 93.9
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CS2 Analytics Agent</title>
+    <link rel="stylesheet" href="/app/assets/app.css" />
+  </head>
+  <body>
+    <!-- ===== SIDEBAR: Thread List ===== -->
+    <nav class="sidebar" id="sidebar" aria-label="Conversation threads">
+      <div class="sidebar-header">
+        <span class="sidebar-brand">CS2 Analytics</span>
+        <button
+          class="btn-icon"
+          id="btn-new-chat"
+          title="New conversation"
+          aria-label="New conversation"
+        >
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path d="M9 3v12M3 9h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <ul class="thread-list" id="thread-list" aria-label="Past conversations" role="listbox">
+        <!-- Thread items injected by JS -->
+      </ul>
+
+      <div class="sidebar-footer">
+        <button class="btn-logout" id="btn-logout">Logout</button>
+      </div>
+    </nav>
+
+    <!-- ===== MOBILE OVERLAY ===== -->
+    <div class="overlay" id="overlay" aria-hidden="true"></div>
+
+    <!-- ===== MAIN: Conversation Area ===== -->
+    <main class="chat-main" id="chat-main">
+
+      <!-- Top bar (mobile) -->
+      <header class="chat-topbar">
+        <button class="btn-icon btn-menu" id="btn-menu" aria-label="Open sidebar" aria-expanded="false">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <span class="chat-topbar-title" id="chat-topbar-title">New Conversation</span>
+      </header>
+
+      <!-- Conversation stream -->
+      <section class="message-stream" id="message-stream" aria-live="polite" aria-label="Conversation">
+        <!-- Welcome state -->
+        <div class="welcome-state" id="welcome-state">
+          <div class="welcome-icon" aria-hidden="true">&#9652;</div>
+          <h1 class="welcome-title">CS2 Analytics Agent</h1>
+          <p class="welcome-lead">Ask about governed CS2 metrics: player performance, team round outcomes, map statistics, and more.</p>
+          <div class="welcome-examples" aria-label="Example questions">
+            <button class="example-chip" data-question="What is Vexa's opening success rate in March 2026?">Opening success rate</button>
+            <button class="example-chip" data-question="Show team combat round win rate by map in 2026.">Team win rate by map</button>
+            <button class="example-chip" data-question="Build a dashboard for weekly player performance review.">Weekly performance dashboard</button>
+          </div>
+        </div>
+        <!-- Messages injected here by JS -->
+      </section>
+
+      <!-- Loading indicator -->
+      <div class="loading-bar" id="loading-bar" aria-hidden="true" role="status" aria-label="Loading">
+        <div class="loading-bar-inner"></div>
+      </div>
+
+      <!-- Composer -->
+      <footer class="composer" id="composer">
+        <div class="composer-inner">
+          <textarea
+            id="composer-input"
+            class="composer-textarea"
+            placeholder="Ask a governed CS2 analytics question…"
+            rows="1"
+            maxlength="2000"
+            aria-label="Message input"
+            autocomplete="off"
+            spellcheck="true"
+          ></textarea>
+          <button class="btn-send" id="btn-send" aria-label="Send message" disabled>
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M4 16L16 10 4 4v5l8 1-8 1v5z" fill="currentColor"/>
+            </svg>
+          </button>
+        </div>
+        <p class="composer-hint">Answers are governed by registered metrics only.</p>
+      </footer>
+    </main>
+
+    <script src="/app/assets/app.js" defer></script>
+  </body>
+</html>

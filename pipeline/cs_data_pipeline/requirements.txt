@@ -1,0 +1,14 @@
+tenacity
+pyarrow
+duckdb
+fsspec
+s3fs
+minio
+python-dotenv
+ujson
+loguru
+orjson
+click
+requests
+apache-airflow-providers-common-io
+apache-airflow-providers-amazon

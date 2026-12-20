@@ -1,0 +1,14 @@
+
+# Local database files
+*.db
+agent-2/
+agent-3/
+
+__pycache__/
+*.pyc
+pipeline/run_summaries/
+
+# dbt runtime artifacts
+logs/
+target/
+

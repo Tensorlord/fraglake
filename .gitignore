@@ -1,0 +1,45 @@
+# Local environment files (templates are committed as *.example)
+.env
+.env.local
+.pytest_cache/
+
+# Stripped regenerable build artifacts — build locally
+parser/parser
+parser/bronze_parser
+parser/bronze_parser.old
+parser/cmd/bronze_parser/bronze_parser
+parser/test_bronze_data/bronze_output/
+parser/local_dev/.ipynb_checkpoints/
+pipeline/parsers/parser.exe
+pipeline/parsers/parser.exe.bak_*
+pipeline/parsers/parser.exe.old_*
+ml/map_prediction_model/artifacts/*.joblib
+
+# Airflow runtime task logs (regenerated on every DAG run, not source)
+pipeline/logs/
+
+# Python bytecode caches
+__pycache__/
+*.pyc
+*.pyo
+
+# graphify knowledge-graph cache (co-located with scan root; outputs live outside the repo)
+graphify-out/
+
+# DuckDB spill/temp scratch directories (bounded memory_limit + temp_directory
+# per-worktree convention; regenerated on every run, not source)
+tmp_duckdb/
+agent/tmp_duckdb/
+tmp/
+.venv/
+
+# pytest --basetemp scratch dir (pipeline/pytest.ini); not gitignored anywhere
+# shared until it was added here (only .git/info/exclude, a local-only file, had it)
+tmp/
+.pytest_tmp/
+
+# pytest cache dirs (any level); test runs also write scratch files there
+.pytest_cache/
+
+# Mirror run artifacts (logs, inventories) -- never commit
+.mirror-logs/

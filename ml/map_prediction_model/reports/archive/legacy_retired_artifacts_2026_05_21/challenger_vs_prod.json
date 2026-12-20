@@ -1,0 +1,130 @@
+{
+  "generated_at_utc": "2026-03-13T16:05:42Z",
+  "run_id": "20260313T160542Z",
+  "config_snapshot": {
+    "path": "C:\\path\\to\\cs-platform\\ml\\map_prediction_model\\reports\\retraining_runs\\20260313T160542Z\\config_snapshot.json",
+    "sha256": "24c93aabb6174019c2a2994d16cd1eed8bef50df81ae934dff89f481a4a16b1a"
+  },
+  "scheduler": {
+    "platform": "github_actions",
+    "cron_utc": "0 4 * * 1",
+    "timezone": "UTC",
+    "blackout_windows_utc": [],
+    "notes": "Weekly retraining every Monday at 04:00 UTC. Blackout windows are managed by temporarily disabling the workflow schedule."
+  },
+  "challenger": {
+    "trained_at_utc": "2026-03-13T16:05:43.759655+00:00",
+    "mlflow": {
+      "enabled": true,
+      "run_id": "f1b2a269694e4a95a7ebbcb732c684d5",
+      "run_name": "map_prediction_train_20260313T160543Z",
+      "experiment_name": "cs_map_prediction_training",
+      "tracking_uri": "http://localhost:5200",
+      "registry_uri": "http://localhost:5200",
+      "config_path": "C:\\path\\to\\cs-platform\\ml\\map_prediction_model\\config\\mlflow.yaml"
+    }
+  },
+  "production_baseline": {
+    "available": true,
+    "training_report_path": "C:\\path\\to\\cs-platform\\ml\\map_prediction_model\\artifacts\\training_report.json",
+    "trained_at_utc": "2026-03-12T16:43:01.404741+00:00",
+    "mlflow": {
+      "enabled": null,
+      "run_id": null,
+      "run_name": null,
+      "experiment_name": null,
+      "tracking_uri": null,
+      "registry_uri": null,
+      "config_path": null
+    }
+  },
+  "targets": {
+    "occurrence": {
+      "target": "occurrence",
+      "baseline_available": true,
+      "metric_name": "binary_logloss",
+      "primary_metric": {
+        "challenger": 0.447129898824002,
+        "production": 0.4662886074207748,
+        "absolute_delta": -0.019158708596772822,
+        "required_relative_improvement": 0.0,
+        "required_absolute_improvement": 0.0,
+        "pass": true
+      },
+      "calibration_ece": {
+        "challenger": 0.12246062584323268,
+        "production": null,
+        "max_allowed_increase": 0.005,
+        "pass": false
+      },
+      "slice_guardrail": {
+        "metric": "binary_logloss",
+        "critical_dimensions": [
+          "best_of",
+          "match_format",
+          "candidate_map",
+          "team_tier"
+        ],
+        "max_metric_increase": 0.01,
+        "max_regressed_slices": 0,
+        "comparison": {
+          "compared_slice_count": 0,
+          "regressed_slice_count": 0,
+          "regressions": []
+        },
+        "pass": true
+      },
+      "all_gates_pass": false
+    },
+    "decider": {
+      "target": "decider",
+      "baseline_available": true,
+      "metric_name": "multiclass_logloss",
+      "primary_metric": {
+        "challenger": 1.754123511099334,
+        "production": 1.7898343728373298,
+        "absolute_delta": -0.03571086173799576,
+        "required_relative_improvement": 0.0,
+        "required_absolute_improvement": 0.0,
+        "pass": true
+      },
+      "calibration_ece": {
+        "challenger": 0.028563506981904418,
+        "production": null,
+        "max_allowed_increase": 0.005,
+        "pass": false
+      },
+      "slice_guardrail": {
+        "metric": "binary_logloss",
+        "critical_dimensions": [
+          "best_of",
+          "match_format",
+          "candidate_map",
+          "team_tier"
+        ],
+        "max_metric_increase": 0.01,
+        "max_regressed_slices": 0,
+        "comparison": {
+          "compared_slice_count": 0,
+          "regressed_slice_count": 0,
+          "regressions": []
+        },
+        "pass": true
+      },
+      "all_gates_pass": false
+    }
+  },
+  "go_no_go_fields": {
+    "production_baseline_available": true,
+    "all_targets_primary_metric_pass": true,
+    "all_targets_calibration_pass": false,
+    "all_targets_slice_guardrail_pass": true
+  },
+  "promotion_recommendation": {
+    "gate_decision": "no_go",
+    "all_targets_pass": false,
+    "auto_promotion_allowed": false,
+    "action": "do_not_promote",
+    "requires_manual_approval": true
+  }
+}

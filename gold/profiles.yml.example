@@ -1,0 +1,40 @@
+gold_layer:
+  target: "{{ env_var('DBT_TARGET', 'duckdb') }}"
+  outputs:
+    # ---------------------------------------------------------------------------
+    # DuckDB target — the only engine for gold builds (DuckDB + OVH Delta Lake)
+    # ---------------------------------------------------------------------------
+    duckdb:
+      type: duckdb
+      # File-based DB so DuckDB secrets persist across connections.
+      # Override with DBT_DUCKDB_PATH env var if needed.
+      path: "{{ env_var('DBT_DUCKDB_PATH', '/tmp/gold_dbt.duckdb') }}"
+      schema: gold
+      # Default to 1 thread to match documented safety posture — concurrent Delta writes
+      # on a single-node setup can corrupt state. Set DBT_THREADS=N to enable parallelism.
+      threads: "{{ env_var('DBT_THREADS', 1) | int }}"
+      # Memory and spill configuration
+      settings:
+        memory_limit: "{{ env_var('DUCKDB_MEMORY_LIMIT', '6GB') }}"
+        # POSIX path; override DUCKDB_TEMP_DIR on Windows hosts (e.g. C:/Temp/duckdb_spill).
+        temp_directory: "{{ env_var('DUCKDB_TEMP_DIR', '/tmp/duckdb_spill') }}"
+        preserve_insertion_order: "false"
+      # Extensions to load at startup
+      extensions:
+        - httpfs
+        - delta
+      # S3 credentials are set via the PERSISTENT SECRET created in dbt_project.yml
+      # on-run-start (CREATE OR REPLACE PERSISTENT SECRET _minio_gold). Persistent
+      # secrets load automatically on every DuckDB connection and are not overridden
+      # by session-scoped secrets created here.
+      # Python model / plugin configuration for the Delta writer.
+      # Use the required OVH_S3_* contract directly.
+      plugins:
+        - module: dbt.adapters.duckdb.plugins.delta
+          config:
+            storage_options:
+              AWS_ENDPOINT_URL: "{{ env_var('OVH_S3_ENDPOINT_URL') }}"
+              AWS_ACCESS_KEY_ID: "{{ env_var('OVH_S3_ACCESS_KEY_ID') }}"
+              AWS_SECRET_ACCESS_KEY: "{{ env_var('OVH_S3_SECRET_ACCESS_KEY') }}"
+              AWS_REGION: "{{ env_var('OVH_S3_REGION') }}"
+              AWS_ALLOW_HTTP: "false"

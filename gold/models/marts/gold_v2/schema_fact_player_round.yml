@@ -1,0 +1,441 @@
+version: 2
+
+# ============================================================================
+# fact_player_round + its mart-local scoped ints + the platform_pg dim mirrors —
+# windowed DQ suite (specs/fact_player_round.md §6,
+# specs/_crosscutting.md DQ conventions).
+#
+# The terminal fact is a PYTHON model, so its schema contract uses the
+# schema_contract macro (DESCRIBEs the on-disk Delta table — delta_path
+# override to the v2 parallel prefix, DD18). The mart-local scoped ints and
+# the platform_pg mirrors are SQL models writing dbt-internal DuckDB tables (no
+# Delta to introspect), so they carry NATIVE dbt contracts — the same
+# documented deviation as the shared ints (schema_int_intermediates.yml
+# header).
+#
+# All fact-side tests are window-scoped (gold_scope_predicate_optional via the
+# windowed macros in
+# macros/test_gold_v2_windowed.sql). The mirrors are STATIC (no match_date) —
+# they take plain not_null/unique only.
+#
+# identity_canonical_coverage_windowed thresholds: rates-only, re-derived from
+# measured v2 window builds with a 5pp margin (card §6: the legacy references
+# 92.82/5.09 player, 85.68/5.0 player-team are documented but NOT copied as
+# gates). Measured values are recorded next to each instantiation.
+# ============================================================================
+
+models:
+  # ------------------------------------------------------------------ #
+  # Mart-local scoped ints (fact_player_round.md §2)                     #
+  # ------------------------------------------------------------------ #
+  - name: int_player_round_damage_events_scoped
+    description: >
+      fact_player_round mart-local scoped read of silver damage_events:
+      window predicate in the first CTE + int_run_scope round-key join;
+      exactly the columns the mart consumes (damage sums, reconciled
+      grenade_damage definition, two player_profile branches).
+    contract:
+      enforced: true
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: attacker_steam_id, data_type: BIGINT}
+      - {name: attacker_hltv_id, data_type: INTEGER}
+      - {name: attacker_name, data_type: VARCHAR}
+      - {name: attacker_team_id, data_type: INTEGER}
+      - {name: attacker_team, data_type: VARCHAR}
+      - {name: attacker_clan_name, data_type: VARCHAR}
+      - {name: victim_steam_id, data_type: BIGINT}
+      - {name: victim_hltv_id, data_type: INTEGER}
+      - {name: victim_name, data_type: VARCHAR}
+      - {name: victim_team_id, data_type: INTEGER}
+      - {name: victim_team, data_type: VARCHAR}
+      - {name: victim_clan_name, data_type: VARCHAR}
+      - {name: health_damage, data_type: INTEGER}
+      - {name: is_team_damage, data_type: BOOLEAN}
+      - {name: weapon_class_name, data_type: VARCHAR}
+
+  - name: int_player_round_flash_events_scoped
+    description: >
+      fact_player_round mart-local scoped read of silver flash_events:
+      instance dedup keys, the enemy-determination team_id/name pair set,
+      both duration flavors (legacy sum + DD2 raw sum atom), two
+      player_profile branches.
+    contract:
+      enforced: true
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: tick, data_type: BIGINT}
+      - {name: flasher_steam_id, data_type: BIGINT}
+      - {name: flasher_hltv_id, data_type: INTEGER}
+      - {name: flasher_name, data_type: VARCHAR}
+      - {name: flasher_team_id, data_type: INTEGER}
+      - {name: flasher_team, data_type: VARCHAR}
+      - {name: flasher_clan_name, data_type: VARCHAR}
+      - {name: flashed_steam_id, data_type: BIGINT}
+      - {name: flashed_hltv_id, data_type: INTEGER}
+      - {name: flashed_name, data_type: VARCHAR}
+      - {name: flashed_team_id, data_type: INTEGER}
+      - {name: flashed_team, data_type: VARCHAR}
+      - {name: flashed_clan_name, data_type: VARCHAR}
+      - {name: flash_duration_seconds, data_type: DOUBLE}
+      - {name: flash_duration_raw, data_type: DOUBLE}
+
+  - name: int_player_round_economy_events_scoped
+    description: >
+      fact_player_round mart-local scoped read of silver economy_events —
+      player_profile identity branch only (no roster contribution).
+    contract:
+      enforced: true
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: player_steam_id, data_type: BIGINT}
+      - {name: player_hltv_id, data_type: INTEGER}
+      - {name: player_name, data_type: VARCHAR}
+      - {name: player_team_id, data_type: INTEGER}
+      - {name: player_team, data_type: VARCHAR}
+      - {name: player_clan_name, data_type: VARCHAR}
+
+  - name: int_player_round_grenade_events_scoped
+    description: >
+      fact_player_round mart-local scoped read of silver grenade_events —
+      the utility merge (thrown counts by normalized-name classification,
+      literals owned by policies.yaml weapon_vocabulary_n6).
+    contract:
+      enforced: true
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: thrower_steam_id, data_type: BIGINT}
+      - {name: grenade_name, data_type: VARCHAR}
+
+  # ------------------------------------------------------------------ #
+  # platform_pg dim mirrors (reused dims, DD1 "platform_pg ATTACH, untouched")      #
+  # Static — no match_date; plain (unwindowed) tests only. Python models    #
+  # (attach through platform_pg), so no native contract; the               #
+  # column names and types are pinned in                                  #
+  # tests/test_platform_pg_attach_models.py.                              #
+  # ------------------------------------------------------------------ #
+  - name: platform_pg_dim_players
+    description: >
+      gold_v2 mirror of the reused dim_players (hltv_player_id +
+      canonical_nickname), re-derived from the platform database via READ_ONLY ATTACH (cs_platform_common.platform_pg) so the
+      FROZEN legacy dim model is never rebuilt by the v2 driver. Faithful
+      subset of dim_players.py (DD17 canonical-name chain verbatim).
+    columns:
+      - name: hltv_player_id
+        data_type: INTEGER
+        tests: [not_null, unique]
+      - {name: canonical_nickname, data_type: VARCHAR}
+
+  - name: platform_pg_dim_team
+    description: >
+      gold_v2 mirror of the reused dim_team (hltv_team_id +
+      canonical_team_name), same mirror rationale as platform_pg_dim_players.
+      Faithful subset of dim_team.py.
+    columns:
+      - name: hltv_team_id
+        data_type: INTEGER
+        tests: [not_null, unique]
+      - {name: canonical_team_name, data_type: VARCHAR}
+
+  - name: platform_pg_dim_matches
+    description: >
+      gold_v2 mirror of hltv_metadata_bronze.dim_matches (hltv_match_id +
+      best_of), read by the dq_map_partition_within_best_of test; same mirror
+      rationale as platform_pg_dim_team (a test cannot attach the platform database itself).
+    columns:
+      - name: hltv_match_id
+        data_type: INTEGER
+        tests: [not_null, unique]
+      - {name: best_of, data_type: INTEGER}
+
+  - name: platform_pg_team_rank_asof
+    description: >
+      gold_v2 mirror of the reused dim_team_rank_asof (DD4 tier bake source):
+      open [valid_from, valid_to) interval bridge + graduated rank_tier bands,
+      verbatim from agent_team_rank_asof.py.
+    columns:
+      - {name: hltv_team_id, data_type: INTEGER, tests: [not_null]}
+      - {name: valid_from, data_type: DATE, tests: [not_null]}
+      - {name: valid_to, data_type: DATE, tests: [not_null]}
+      - {name: world_rank, data_type: INTEGER}
+      - {name: valve_ranking, data_type: INTEGER}
+      - name: rank_tier
+        data_type: VARCHAR
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['top10', 'top20', 'top30', 'top50', 'ranked_other', 'unranked']
+    # (hltv_team_id, valid_from) uniqueness: guaranteed by the upstream
+    # uk_fact_team_rankings_snapshot UNIQUE constraint + the QUALIFY rn=1 dedup;
+    # a violation would fan out the as-of join and trip fact_player_round's
+    # grain-uniqueness DQ. No dbt_utils in this project, and the windowed
+    # combo test would render a match_date predicate this static model lacks —
+    # documented, not silently omitted.
+
+  # ------------------------------------------------------------------ #
+  # fact_player_round — the hub fact (terminal python model)             #
+  # ------------------------------------------------------------------ #
+  - name: fact_player_round
+    description: >
+      gold_v2 hub fact: one row per player per round
+      (match_id, map_partition, round_num, player_steam_id). Combat/utility
+      atoms + DD4 tier bake; build source of dim_player_identity (DD19).
+      Spec card: specs/fact_player_round.md.
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            # v2 parallel prefix (DD18) — the macro default would resolve the
+            # FROZEN legacy warehouse/gold/ prefix.
+            delta_path: "{{ gold_v2_delta_path('fact_player_round') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: player_steam_id, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_key, data_type: BIGINT}
+              # On-disk the write path casts NTZ -> UTC
+              # (delta_writer._cast_ntz_timestamps_to_utc), so DESCRIBE on the
+              # Delta reports TIMESTAMPTZ. The v2 "plain TIMESTAMP"
+              # standardization (_crosscutting.md) holds at the int/logical
+              # level; the physical type follows the shared writer.
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: player_hltv_id, data_type: INTEGER}
+              - {name: player_canonical_name, data_type: VARCHAR}
+              - {name: player_team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: player_identity_status, data_type: VARCHAR}
+              - {name: player_name, data_type: VARCHAR}
+              - {name: player_raw_name, data_type: VARCHAR}
+              - {name: player_team_id, data_type: INTEGER}
+              - {name: player_side, data_type: VARCHAR}
+              - {name: player_clan_name, data_type: VARCHAR}
+              - {name: team_tier, data_type: VARCHAR}
+              - {name: team_world_rank, data_type: INTEGER}
+              - {name: round_won, data_type: INTEGER}
+              - {name: is_pistol_round, data_type: INTEGER}
+              - {name: half_number, data_type: INTEGER}
+              - {name: own_buy_type, data_type: VARCHAR}
+              - {name: opponent_own_buy_type, data_type: VARCHAR}
+              - {name: kills, data_type: BIGINT}
+              - {name: deaths, data_type: BIGINT}
+              - {name: assists, data_type: BIGINT}
+              - {name: damage_dealt, data_type: BIGINT}
+              - {name: damage_taken, data_type: BIGINT}
+              - {name: team_damage_dealt, data_type: BIGINT}
+              - {name: team_damage_taken, data_type: BIGINT}
+              - {name: flashes_thrown, data_type: BIGINT}
+              - {name: enemy_flashes, data_type: BIGINT}
+              - {name: enemy_flash_duration_seconds, data_type: DOUBLE}
+              - {name: enemy_flash_duration_raw_seconds_sum, data_type: DOUBLE}
+              - {name: grenade_damage, data_type: BIGINT}
+              - {name: flash_assists, data_type: BIGINT}
+              - {name: grenades_thrown, data_type: BIGINT}
+              - {name: flash_grenades_thrown, data_type: BIGINT}
+              - {name: decoys_thrown, data_type: BIGINT}
+              - {name: he_grenades_thrown, data_type: BIGINT}
+              - {name: molotovs_thrown, data_type: BIGINT}
+              - {name: incendiary_grenades_thrown, data_type: BIGINT}
+              - {name: smokes_thrown, data_type: BIGINT}
+              - {name: total_utility_actions, data_type: BIGINT}
+              - {name: has_kill, data_type: INTEGER}
+              - {name: has_assist, data_type: INTEGER}
+              - {name: survived, data_type: INTEGER}
+              - {name: got_traded, data_type: INTEGER}
+              - {name: kast_round, data_type: INTEGER}
+              - {name: opening_kill, data_type: INTEGER}
+              - {name: opening_death, data_type: INTEGER}
+              - {name: multikill_class, data_type: VARCHAR}
+              - {name: start_money, data_type: DOUBLE}
+              - {name: start_equipment_value, data_type: DOUBLE}
+              - {name: end_money, data_type: DOUBLE}
+              - {name: end_equipment_value, data_type: DOUBLE}
+              - {name: freeze_spend, data_type: BIGINT}
+              - {name: is_alive_end, data_type: BOOLEAN}
+              - {name: event_state_capture_status, data_type: VARCHAR}
+              - {name: start_state_source, data_type: VARCHAR}
+              - {name: start_state_event_id, data_type: VARCHAR}
+              - {name: start_state_tick, data_type: BIGINT}
+              - {name: start_state_tick_delta, data_type: BIGINT}
+              - {name: end_state_source, data_type: VARCHAR}
+              - {name: end_state_event_id, data_type: VARCHAR}
+              - {name: end_state_tick, data_type: BIGINT}
+              - {name: end_state_tick_delta, data_type: BIGINT}
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, round_num, player_steam_id]
+          config:
+            tags: ['gold_v2', 'dq']
+      # Player freeze spend vs the exact freeze boundaries: singular test
+      # tests/gold/dq_player_round_freeze_spend_exact_boundaries.sql (the boundary
+      # columns live in int_player_round_state, not in the mart).
+      # Cross-column consistency (card §6; windowed).
+      - no_rows_where_windowed:
+          description: "KAST composition (policies.yaml kast_definition): kast_round = greatest(has_kill, has_assist, survived, got_traded)."
+          arguments:
+            predicate: "kast_round <> greatest(has_kill, has_assist, survived, got_traded)"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "Utility merge invariant: total_utility_actions = flashes_thrown + grenades_thrown."
+          arguments:
+            predicate: "total_utility_actions <> flashes_thrown + grenades_thrown"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "WP1.1 round_won is 0/1/NULL only (DD22: unknown winner is NULL, never 0)."
+          arguments:
+            predicate: "round_won IS NOT NULL AND round_won NOT IN (0, 1)"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "WP1.1 is_pistol_round = (round_num IN pistol_round_nums (1, 13)) as 0/1."
+          arguments:
+            predicate: "is_pistol_round IS NULL OR is_pistol_round <> CASE WHEN round_num IN (1, 13) THEN 1 ELSE 0 END"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "WP1.1 half_number mirrors legacy 1/2/3 (rounds 1-12 -> 1, 13-24 -> 2, >24 -> 3 overtime; no extended OT numbering)."
+          arguments:
+            predicate: "round_num >= 1 AND half_number IS DISTINCT FROM CASE WHEN round_num <= 12 THEN 1 WHEN round_num <= 24 THEN 2 ELSE 3 END"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "N3 multikill_class must exactly bucket the kills atom ('5k' = kills >= 5)."
+          arguments:
+            predicate: "(multikill_class = '0k' AND kills <> 0) OR (multikill_class = '1k' AND kills <> 1) OR (multikill_class = '2k' AND kills <> 2) OR (multikill_class = '3k' AND kills <> 3) OR (multikill_class = '4k' AND kills <> 4) OR (multikill_class = '5k' AND kills < 5)"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "C3 own_buy_type (equipment-state axis B) is never NULL: a participant whose team-round row is missing, or whose side id is not 2/3, gets 'unknown'. Same for the opposing team."
+          arguments:
+            predicate: "own_buy_type IS NULL OR opponent_own_buy_type IS NULL"
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - name: own_buy_type
+        description: >
+          C3 own buy type of the player's team in the round (same value as fact_team_round.own_buy_type on the same side id).
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['eco', 'force', 'full', 'unknown']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: opponent_own_buy_type
+        description: >
+          C3 own buy type of the opposing team in the round; 'unknown' when the opponent row is missing (single-team round) or the side id is not 2/3.
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['eco', 'force', 'full', 'unknown']
+              config:
+                tags: ['gold_v2', 'dq']
+      - {name: match_id, tests: [not_null_windowed]}
+      - {name: map_partition, tests: [not_null_windowed]}
+      - {name: round_num, tests: [not_null_windowed]}
+      - {name: player_steam_id, tests: [not_null_windowed]}
+      - {name: match_date, tests: [not_null_windowed]}
+      - name: player_hltv_id
+        description: >
+          Canonical HLTV player id (DD3: nullable, rows kept; C8 default
+          identity_policy for measures over this fact is synthetic_fallback,
+          declared catalog-side).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references 92.82/5.09 documented, not copied). Measured: window 2026-03-20 null 1.64% / dangling 0.00%; window 2026-03-10 null 0.64% / dangling 0.00%. Floor = worst nonnull (98.36) - 5pp = 93.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 93.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_players
+                dim_key: hltv_player_id
+      - name: player_team_hltv_id
+        description: >
+          Canonical HLTV team id of the player's team (silver-resolved, MAX per
+          round). FK to dim_team (join-on-id only).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references 85.68/5.0 documented, not copied). Measured: window 2026-03-20 null 3.75% / dangling 0.00%; window 2026-03-10 null 3.28% / dangling 0.00%. Floor = worst nonnull (96.25) - 5pp = 91.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 91.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: player_side
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T', 'Unassigned', 'Spectator']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: multikill_class
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['0k', '1k', '2k', '3k', '4k', '5k']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: event_state_capture_status
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                # Silver enum + the COALESCE default (int_round_capture_status).
+                values: ['captured', 'partial', 'unavailable']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - name: start_state_source
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['player_event_states.round_start', 'player_event_states.round_start_missing', 'unavailable']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - name: end_state_source
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['player_event_states.round_end', 'player_event_states.round_end_missing', 'unavailable']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - name: team_tier
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                # policies.yaml graduated_bands.team_tier.bands (exclusive as-of bands).
+                values: ['top10', 'top20', 'top30', 'top50', 'ranked_other', 'unranked']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed

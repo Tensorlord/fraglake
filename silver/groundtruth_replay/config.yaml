@@ -1,0 +1,44 @@
+# Ground-truth replay: read-only comparison of silver with HLTV scoreboards and BO1 map scores.
+# Run: python -m silver.groundtruth_replay --config silver/groundtruth_replay/config.yaml --output-dir <dir>
+# Environment: the OVH_S3_* contract of docs/development.md#configuration-and-secrets for a lake source (read-only credentials), GROUNDTRUTH_HLTV_DIR (exports of the HLTV tables),
+# GROUNDTRUTH_TEMP_DIR (DuckDB spill directory).
+
+silver:
+  base_uri: null                              # a scratch run: a local directory (layout below); then lake_prefix is null
+  lake_prefix: "silver"                       # silver in the lake bucket (OVH_S3_* via lake_access); base_uri is then null
+  format: delta                               # delta | parquet (parquet layout: <source>/<table>/**/*.parquet)
+
+# Read-only exports of hltv_metadata_bronze / identity_resolution (queries in hltv_export.py).
+hltv:
+  player_map_performances: "${GROUNDTRUTH_HLTV_DIR}/player_map_performances.csv"
+  matches: "${GROUNDTRUTH_HLTV_DIR}/matches.csv"
+  steam_identities: "${GROUNDTRUTH_HLTV_DIR}/player_steam_identities.csv"   # null to skip the global fallback
+
+tally_exceptions_file: "tally_exceptions.yaml"   # relative to this file; null for none
+
+# Silver event tables checked for rows before the live start (columns: match_id, map_partition,
+# round_num, tick, round_start_tick).
+prelive_check_tables:
+  - kill_events
+  - weapon_fire_events
+  - economy_events
+
+# Gate thresholds of the silver data integrity spec (seam 3).
+thresholds:
+  both_exact_pct_min: 98.09                    # kills and deaths both exact, eligible maps (REC level)
+  backup_restore_both_exact_pct_min: 96.0      # the same on backup-restore maps
+  undocumented_tally_mismatch_maps_max: 0
+  empty_round_maps_max: 0
+  prelive_row_maps_max: 0
+  partition_out_of_range_maps_max: 0
+  team_id_outside_match_maps_max: 0
+  team_id_on_both_sides_maps_max: 0
+  multiple_team_ids_per_side_maps_max: 0
+
+runtime:
+  threads: 8
+  memory_limit: "12GB"
+  temp_directory: "${GROUNDTRUTH_TEMP_DIR}"
+
+report:
+  max_listed_maps: 25

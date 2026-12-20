@@ -1,0 +1,45 @@
+[
+  {
+    "event_id": "fixture:1:120:damage_event:1",
+    "tick": 120,
+    "match_id": "fixture-match",
+    "round_num": 1,
+    "round_start_count": 0,
+    "game_time": 14.0,
+    "round_start_tick": 64,
+    "round_time_from_freeze_start": 8.0,
+    "round_time_from_freeze_end": 4.0,
+    "round_time_from_freeze_end_source": "freeze_end",
+    "is_bomb_planted": false,
+    "bomb_plant_tick": null,
+    "bomb_time_remaining": null,
+    "bomb_time_since_plant": null,
+    "attacker_steam_id": 76561198000000001,
+    "attacker_name": "Fixture T",
+    "attacker_team": 2,
+    "attacker_clan_name": "T_FIX",
+    "attacker_last_place_name": "Ramp",
+    "attacker_pos": {
+      "x": 10.0,
+      "y": 20.0,
+      "z": 30.0
+    },
+    "victim_steam_id": 76561198000000002,
+    "victim_name": "Fixture CT",
+    "victim_team": 3,
+    "victim_clan_name": "CT_FIX",
+    "victim_last_place_name": "Site",
+    "victim_pos": {
+      "x": 11.0,
+      "y": 22.0,
+      "z": 33.0
+    },
+    "weapon_type": 7,
+    "weapon_class": 2,
+    "health_damage": 32,
+    "armor_damage": 8,
+    "health_remaining": 68,
+    "armor_remaining": 42,
+    "hit_group": 1
+  }
+]

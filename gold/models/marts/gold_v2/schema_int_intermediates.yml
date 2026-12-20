@@ -1,0 +1,510 @@
+version: 2
+
+# ============================================================================
+# gold_v2 int intermediates — windowed DQ suite (M2.0;
+# specs/int_intermediates.md §6, specs/_crosscutting.md DQ conventions).
+#
+# Schema contracts: enforced via NATIVE dbt contracts (contract: enforced) on
+# the SQL models — NOT the schema_contract macro. Documented deviation from the
+# card's "schema_contract on every int": the macro DESCRIBEs an ON-DISK Delta
+# table at gold_delta_path() (the FROZEN legacy warehouse/gold/ prefix), but
+# the v2 ints are dbt-internal DuckDB tables — they write no Delta, so there is
+# no on-disk Delta to introspect. Native contracts are the SQL-model equivalent
+# (exact column names + types enforced at BUILD time, one stage EARLIER than
+# the macro's test-time check) and are unavailable to the legacy python marts
+# only, which is why the macro exists there. Types below are live-silver
+# verbatim (live silver probe, 2026-08-18 OVH) except
+# match_datetime, standardized to plain TIMESTAMP per _crosscutting.md.
+#
+# All tests are window-scoped via gold_scope_predicate_optional (windowed
+# not_null_windowed / unique_combination_windowed / accepted_values_windowed —
+# macros/test_gold_v2_windowed.sql). NEVER a bare full-history test.
+#
+# OPERATIONAL NOTE — no_rejected_map_leakage refs gold_rejected_maps_keys (the
+# sanctioned UNWINDOWED rejected-keys relation, ~397 rows — a direct silver
+# dq_rejected_maps SSOT read into the LOCAL DuckDB file; it never touches the
+# frozen warehouse/gold/ Delta prefix). The v2 driver's `--select +tag:gold_v2`
+# pulls it in automatically (the leakage tests' ref makes it a selected
+# ancestor — verified on the 2026-02-20/03-10/03-20 window runs). Only a bare
+# `dbt test` against a FRESH DuckDB file needs it pre-built:
+#   dbt run --select gold_rejected_maps_keys --target duckdb
+# Without it the leakage tests fail on a missing relation — loudly, never
+# vacuously.
+# ============================================================================
+
+models:
+  - name: int_round_base
+    description: >
+      v2 round skeleton: one non-rejected round in the window
+      (match_id, map_partition, round_num). Unifies the 4 old base_rounds twins;
+      carries freeze markers (COALESCE(marker, start_tick)) and the
+      MAX-deduped match_metadata context block; dq_rejected_maps
+      blank_clan_identity anti-join applied here so every mart inherits it.
+    contract:
+      enforced: true
+    tests:
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, round_num]
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: start_tick, data_type: BIGINT}
+      - {name: end_tick, data_type: BIGINT}
+      # matches card §4 (re-synced). Catalog dims use round_end_reason_name.
+      - {name: round_end_reason, data_type: INTEGER}
+      - {name: round_end_reason_name, data_type: VARCHAR}
+      - {name: round_duration_seconds, data_type: DOUBLE}
+      - {name: ct_score, data_type: INTEGER}
+      - {name: t_score, data_type: INTEGER}
+      - {name: winner_team_id, data_type: INTEGER}
+      - {name: winner_team, data_type: VARCHAR}
+      - {name: winner_clan_name, data_type: VARCHAR}
+      - {name: objective, data_type: VARCHAR}
+      - {name: ct_clan_name, data_type: VARCHAR}
+      - {name: t_clan_name, data_type: VARCHAR}
+      - {name: freeze_start_tick, data_type: BIGINT}
+      - {name: freeze_end_tick, data_type: BIGINT}
+      - {name: match_key, data_type: BIGINT}
+      # v2 standardizes match_datetime as plain TIMESTAMP (_crosscutting.md).
+      - {name: match_datetime, data_type: TIMESTAMP}
+      - {name: map_name, data_type: VARCHAR}
+      - {name: event_key, data_type: BIGINT}
+      - {name: event_name, data_type: VARCHAR}
+      - {name: team1_key, data_type: BIGINT}
+      - {name: team2_key, data_type: BIGINT}
+      - {name: team1_name, data_type: VARCHAR}
+      - {name: team2_name, data_type: VARCHAR}
+      - {name: team1_hltv_id, data_type: INTEGER}
+      - {name: team2_hltv_id, data_type: INTEGER}
+
+  - name: int_run_scope
+    description: >
+      v2 round-scope key set: DISTINCT (match_id, map_partition, round_num,
+      match_date) over int_round_base. Replaces the 3 byte-identical old
+      run_scope twins; every scoped silver read inner-joins this key set.
+    contract:
+      enforced: true
+    tests:
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, round_num]
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+
+  - name: int_kills_clean
+    description: >
+      v2 hygiene-filtered kill events (grain kill_event_key): the full
+      stg_silver_kill_events SELECT list incl. the sha256 kill_event_key
+      derivation (DuckDB lowercase hex), plus the verbatim hygiene filter
+      (no suicides, no team kills, no WORLD weapon, no round-1 knife).
+      Per-mart exclusions (e.g. opening-duel C4) stay in the marts.
+      Type deviations from card §4 are silver-verbatim (model header).
+    contract:
+      enforced: true
+    tests:
+      - unique_combination_windowed:
+          arguments:
+            column_names: [kill_event_key]
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - name: kill_event_key
+        data_type: VARCHAR
+        tests: [not_null_windowed]
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: tick, data_type: BIGINT}
+      - {name: game_time, data_type: DOUBLE}
+      - {name: round_start_tick, data_type: BIGINT}
+      - {name: round_time_from_freeze_start, data_type: DOUBLE}
+      - name: round_time_from_freeze_end
+        data_type: DOUBLE
+        tests:
+          - mnar_null_rate_monitor_windowed:
+              description: >
+                fact_trade MNAR monitor (fact_trade card §6, _crosscutting.md
+                known caveats): the in-window NULL rate of
+                round_time_from_freeze_end IS the excluded-from-pairing
+                population share (both NOT-NULL clauses in the pair self-join).
+                Missingness is MNAR — concentrated in early coverage — so a
+                spike vs the trailing baseline is a coverage-regression SIGNAL,
+                never a DQ failure: severity warn. Ceiling re-derived from
+                measured v2 window builds (recorded in schema_fact_trade.yml's
+                header), never the legacy literals.
+              config:
+                severity: warn
+                tags: ['gold_v2', 'dq']
+              arguments:
+                # Measured on the two acceptance windows at the
+                # int_kills_clean grain (the card's monitored population):
+                # 2026-03-10 = 0.00% (14,252 rows), 2026-03-20 = 0.00%
+                # (12,809 rows). Note: at the RAW hygiene-filtered silver
+                # grain 03-10 shows 3.55% NULL — all NULL-time kills belong to
+                # rounds outside int_run_scope (coverage-artifact rounds), so
+                # the int run-scope join already removes them before pairing;
+                # the MNAR exclusion at the int grain is residual on these
+                # windows and concentrated in EARLY-coverage windows (the
+                # regime this monitor exists to signal). Ceiling 10.0 =
+                # generous headroom, warn-only by design.
+                warn_ceiling: 10.0
+      - name: round_time_from_freeze_end_source
+        data_type: VARCHAR
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['round_start', 'freeze_end']
+              config:
+                tags: ['gold_v2', 'dq']
+      - {name: is_bomb_planted, data_type: BOOLEAN}
+      - {name: bomb_plant_tick, data_type: BIGINT}
+      - {name: bomb_time_remaining, data_type: DOUBLE}
+      - {name: bomb_time_since_plant, data_type: DOUBLE}
+      - {name: killer_steam_id, data_type: BIGINT}
+      - {name: killer_hltv_id, data_type: INTEGER}
+      - {name: killer_name, data_type: VARCHAR}
+      - {name: killer_team, data_type: VARCHAR}
+      - {name: killer_team_id, data_type: INTEGER}
+      - {name: killer_clan_name, data_type: VARCHAR}
+      - {name: killer_last_place_name, data_type: VARCHAR}
+      # matches card §4 (re-synced)
+      - {name: killer_pos, data_type: "STRUCT(x DOUBLE, y DOUBLE, z DOUBLE)"}
+      # matches card §4 (re-synced)
+      - {name: killer_view_x, data_type: FLOAT}
+      - {name: killer_view_y, data_type: FLOAT}
+      - {name: victim_steam_id, data_type: BIGINT}
+      - {name: victim_hltv_id, data_type: INTEGER}
+      - {name: victim_name, data_type: VARCHAR}
+      - {name: victim_team, data_type: VARCHAR}
+      - {name: victim_team_id, data_type: INTEGER}
+      - {name: victim_clan_name, data_type: VARCHAR}
+      - {name: victim_last_place_name, data_type: VARCHAR}
+      - {name: victim_pos, data_type: "STRUCT(x DOUBLE, y DOUBLE, z DOUBLE)"}
+      - {name: victim_view_x, data_type: FLOAT}
+      - {name: victim_view_y, data_type: FLOAT}
+      - {name: assister_steam_id, data_type: BIGINT}
+      - {name: assister_hltv_id, data_type: INTEGER}
+      - {name: assister_name, data_type: VARCHAR}
+      - {name: assister_last_place_name, data_type: VARCHAR}
+      - {name: killer_armor, data_type: INTEGER}
+      - {name: killer_has_helmet, data_type: BOOLEAN}
+      - {name: killer_has_defuse_kit, data_type: BOOLEAN}
+      # matches card §4 (re-synced). Values: '', 'none', 'kevlar', 'kevlar+helmet'.
+      - {name: killer_armor_type, data_type: VARCHAR}
+      - {name: victim_armor, data_type: INTEGER}
+      - {name: victim_has_helmet, data_type: BOOLEAN}
+      - {name: victim_has_defuse_kit, data_type: BOOLEAN}
+      - {name: victim_armor_type, data_type: VARCHAR}
+      - {name: is_headshot, data_type: BOOLEAN}
+      - {name: no_scope, data_type: BOOLEAN}
+      - {name: through_smoke, data_type: BOOLEAN}
+      - {name: assisted_flash, data_type: BOOLEAN}
+      - {name: attacker_blind, data_type: BOOLEAN}
+      - {name: penetrated_objects, data_type: INTEGER}
+      - {name: distance, data_type: DOUBLE}
+      - {name: weapon_type_id, data_type: INTEGER}
+      - {name: weapon, data_type: VARCHAR}
+      - {name: weapon_class_id, data_type: INTEGER}
+      - {name: weapon_class_name, data_type: VARCHAR}
+      - {name: weapon_class, data_type: VARCHAR}
+      - {name: is_wallbang, data_type: BOOLEAN}
+      - {name: is_suicide, data_type: BOOLEAN}
+      - {name: is_team_kill, data_type: BOOLEAN}
+      - {name: is_knife_kill, data_type: BOOLEAN}
+      - {name: kill_type, data_type: VARCHAR}
+      # matches card §4 (re-synced)
+      - {name: killer_inventory_snapshot, data_type: "MAP(VARCHAR, BIGINT)"}
+      - {name: victim_inventory_snapshot, data_type: "MAP(VARCHAR, BIGINT)"}
+      - {name: killer_inventory_snapshot_name, data_type: "MAP(VARCHAR, BIGINT)"}
+      - {name: victim_inventory_snapshot_name, data_type: "MAP(VARCHAR, BIGINT)"}
+
+  - name: int_player_round_identity
+    description: >
+      v2 player x round identity block: THE single scoped read of silver
+      player_states for identity. MAX identity block + arg_max(clan_name, tick)
+      (non-blank filter) with clan_tick carried for deterministic re-ranking.
+      player_team_id / player_side are the side at the latest live tick of the
+      round, NULL only when the player has no tick with a side.
+      has_live_sample and is_armed_alive_in_live_sample_on_map mark the players
+      that are members of the round without an event (a live sample in the
+      round and alive with a weapon in hand at a live sample in any round of
+      the map); is_alive_in_live_sample is
+      the per-round alive fact and is_alive_in_live_sample_on_map its map-wide
+      form without the weapon condition.
+    contract:
+      enforced: true
+    tests:
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, round_num, player_steam_id]
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: player_steam_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: player_hltv_id, data_type: INTEGER}
+      - {name: player_canonical_name, data_type: VARCHAR}
+      - {name: player_team_hltv_id, data_type: INTEGER}
+      - {name: player_identity_status, data_type: VARCHAR}
+      - {name: clan_name, data_type: VARCHAR}
+      - {name: clan_tick, data_type: BIGINT}
+      - {name: player_team_id, data_type: INTEGER}
+      - name: player_side
+        data_type: VARCHAR
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['T', 'CT']
+              config:
+                tags: ['gold_v2', 'dq']
+      - {name: is_alive_in_live_sample, data_type: BOOLEAN, tests: [not_null_windowed]}
+      - {name: has_live_sample, data_type: BOOLEAN, tests: [not_null_windowed]}
+      - {name: is_alive_in_live_sample_on_map, data_type: BOOLEAN, tests: [not_null_windowed]}
+      - {name: is_armed_alive_in_live_sample, data_type: BOOLEAN, tests: [not_null_windowed]}
+      - {name: is_armed_alive_in_live_sample_on_map, data_type: BOOLEAN, tests: [not_null_windowed]}
+
+  - name: int_round_capture_status
+    description: >
+      v2 per-round event-state routing verdict: per match-map via silver
+      event_state_availability (LEFT JOIN + COALESCE 'unavailable'/false).
+      NEVER a date threshold — routes exact event-states vs sampled fallback
+      for the 02-26 partial partition, the 02-27..03-16 hole, and pre-history.
+    contract:
+      enforced: true
+    tests:
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, round_num]
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - name: event_state_capture_status
+        data_type: VARCHAR
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                # Silver enum (silver/README.md Event-State Availability Contract;
+                # 'partial' = allowed exception) + the COALESCE default.
+                values: ['captured', 'partial', 'unavailable']
+              config:
+                tags: ['gold_v2', 'dq']
+      - {name: has_player_event_states, data_type: BOOLEAN, tests: [not_null_windowed]}
+      - {name: has_team_event_states, data_type: BOOLEAN, tests: [not_null_windowed]}
+
+  - name: int_players_in_round
+    description: >
+      v2 per-round acting-player roster: 7-branch UNION ALL (killer/victim/
+      assister from int_kills_clean, attacker/victim from damage_events,
+      flasher/flashed from flash_events) then DISTINCT; NULL steam ids filtered
+      once in the outer WHERE. No economy_events branch: spawn
+      economy rows exist for a coach too. fact_player_round adds the players
+      alive with a weapon at a live sample of the map (int_player_round_identity.has_live_sample and
+      is_armed_alive_in_live_sample_on_map).
+      Supersedes the 7-branch clutch roster for key purposes.
+    contract:
+      enforced: true
+    tests:
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, round_num, player_steam_id]
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: player_steam_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+
+  - name: int_player_round_state
+    description: >
+      v2 player x round exact start/end event-state (EXACT-ONLY, no sampled
+      fallback on the player side). Rows gated on has_player_event_states =
+      true via int_round_capture_status; 'unavailable' rounds emit no row —
+      marts LEFT JOIN and label via capture status.
+    contract:
+      enforced: true
+    tests:
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, round_num, player_steam_id]
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: player_steam_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - {name: start_money, data_type: DOUBLE}
+      - {name: start_equipment_value, data_type: DOUBLE}
+      - {name: end_money, data_type: DOUBLE}
+      - {name: end_equipment_value, data_type: DOUBLE}
+      - {name: freeze_start_money, data_type: BIGINT}
+      - {name: freeze_end_money, data_type: BIGINT}
+      - {name: freeze_start_event_id, data_type: VARCHAR}
+      - {name: freeze_end_event_id, data_type: VARCHAR}
+      - {name: freeze_start_tick, data_type: BIGINT}
+      - {name: freeze_end_tick, data_type: BIGINT}
+      - {name: is_alive_end, data_type: BOOLEAN}
+      - name: start_state_source
+        data_type: VARCHAR
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['player_event_states.round_start', 'player_event_states.round_start_missing']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - name: end_state_source
+        data_type: VARCHAR
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['player_event_states.round_end', 'player_event_states.round_end_missing']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - {name: start_state_event_id, data_type: VARCHAR}
+      - {name: end_state_event_id, data_type: VARCHAR}
+      - {name: start_state_tick, data_type: BIGINT}
+      - {name: end_state_tick, data_type: BIGINT}
+      - {name: start_state_tick_delta, data_type: BIGINT}
+      - {name: end_state_tick_delta, data_type: BIGINT}
+
+  - name: int_map_non_players
+    description: >
+      v2 non-player keys of a map: the steam ids that silver
+      player_event_states flags is_non_player = true on a map in the window.
+      NULL and false flag nobody; a map without player_event_states rows lists
+      nobody (silver player_states says false there without judging any id).
+      fact_player_round drops these ids from the passive roster branch and
+      keeps one as an event actor only in a round where he has a kill, death,
+      assist or non-zero damage dealt to or taken from another player;
+      fact_clutch keeps one in its clutch roster by
+      the same rule; int_position_sample_player_states_scoped drops their
+      ticks.
+    contract:
+      enforced: true
+    tests:
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, player_steam_id]
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: player_steam_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+
+  - name: int_team_round_state
+    description: >
+      v2 team x round boundary-state + identity: per boundary (fs_/fe_) the
+      exact event-state pick, the sampled round-start set, and the unified
+      sampled freeze set (nearest-at-or-after marker else nearest-before, tick
+      delta exposed). Routing per match-map via int_round_capture_status —
+      never a date threshold. G2.7: team side filtered to CT/T.
+    contract:
+      enforced: true
+    tests:
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, round_num, team_id]
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: round_num, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: team_id, data_type: INTEGER, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+      - name: team
+        data_type: VARCHAR
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T']
+              config:
+                tags: ['gold_v2', 'dq']
+      - {name: clan_name, data_type: VARCHAR}
+      - {name: team_hltv_id, data_type: INTEGER}
+      - {name: team_canonical_name, data_type: VARCHAR}
+      - {name: team_identity_status, data_type: VARCHAR}
+      - {name: event_state_capture_status, data_type: VARCHAR}
+      - name: fs_exact_source
+        data_type: VARCHAR
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['team_event_states.freeze_time_start', 'team_event_states.round_start_fallback', 'team_event_states.missing', 'unavailable']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - {name: fs_exact_event_id, data_type: VARCHAR}
+      - {name: fs_exact_tick, data_type: BIGINT}
+      - {name: fs_exact_money, data_type: INTEGER}
+      - {name: fs_exact_equipment_value, data_type: INTEGER}
+      - name: fs_exact_alive_players
+        data_type: INTEGER
+        description: "alive_players of the picked exact freeze-start row; NULL without one."
+      - {name: fs_sampled_round_start_tick, data_type: BIGINT}
+      - {name: fs_sampled_round_start_money, data_type: INTEGER}
+      - {name: fs_sampled_round_start_equipment_value, data_type: INTEGER}
+      - {name: fs_sampled_freeze_tick, data_type: BIGINT}
+      - {name: fs_sampled_freeze_tick_delta, data_type: BIGINT}
+      - {name: fs_sampled_freeze_money, data_type: INTEGER}
+      - {name: fs_sampled_freeze_equipment_value, data_type: INTEGER}
+      - name: fe_exact_source
+        data_type: VARCHAR
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['team_event_states.freeze_time_end', 'team_event_states.round_start_fallback', 'team_event_states.missing', 'unavailable']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed
+      - {name: fe_exact_event_id, data_type: VARCHAR}
+      - {name: fe_exact_tick, data_type: BIGINT}
+      - {name: fe_exact_money, data_type: INTEGER}
+      - {name: fe_exact_equipment_value, data_type: INTEGER}
+      - name: fe_exact_alive_players
+        data_type: INTEGER
+        description: "alive_players of the picked exact freeze-end row; NULL without one."
+      - {name: fe_sampled_round_start_tick, data_type: BIGINT}
+      - {name: fe_sampled_round_start_money, data_type: INTEGER}
+      - {name: fe_sampled_round_start_equipment_value, data_type: INTEGER}
+      - {name: fe_sampled_freeze_tick, data_type: BIGINT}
+      - {name: fe_sampled_freeze_tick_delta, data_type: BIGINT}
+      - {name: fe_sampled_freeze_money, data_type: INTEGER}
+      - {name: fe_sampled_freeze_equipment_value, data_type: INTEGER}

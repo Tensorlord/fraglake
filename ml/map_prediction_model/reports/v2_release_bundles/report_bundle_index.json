@@ -1,0 +1,15 @@
+{
+  "schema_version": "map_prediction.v2_release_bundle.v1",
+  "report_type": "v2_release_bundle_index",
+  "target_count": 1,
+  "targets": {
+    "team_pick_unordered_v2": {
+      "report_bundle_json": "map_prediction_model/reports/v2_release_bundles/team_pick_unordered_v2/report_bundle.json",
+      "model_card_md": "map_prediction_model/reports/v2_release_bundles/team_pick_unordered_v2/model_card.md",
+      "backtest_report_json": "map_prediction_model/reports/v2_release_bundles/team_pick_unordered_v2/backtest_report.json",
+      "calibration_report_json": "map_prediction_model/reports/v2_release_bundles/team_pick_unordered_v2/calibration_report.json",
+      "slice_report_json": "map_prediction_model/reports/v2_release_bundles/team_pick_unordered_v2/slice_report.json",
+      "promotion_comparison_json": "map_prediction_model/reports/v2_release_bundles/team_pick_unordered_v2/promotion_comparison.json"
+    }
+  }
+}

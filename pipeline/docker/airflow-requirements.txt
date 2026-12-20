@@ -1,0 +1,39 @@
+# Python dependencies of the DAGs, installed into apache/airflow:3.0.2 by
+# docker/Dockerfile.airflow and by TESTING.md job 9 (the same file in both).
+# Every line is an exact pin. Packages the base image already ships are pinned
+# at the base image's own version, so installing this file changes nothing
+# there; the ones it adds are deltalake, duckdb, minio and their dependencies
+# pinned below.
+#
+# Keeps pip from moving Airflow itself.
+apache-airflow==3.0.2
+
+# Providers the DAG modules import, and common-sql, which the postgres
+# provider's hook needs (base image versions).
+apache-airflow-providers-amazon==9.8.0
+apache-airflow-providers-common-sql==1.27.1
+apache-airflow-providers-docker==4.4.0
+apache-airflow-providers-microsoft-azure==12.4.0
+apache-airflow-providers-postgres==6.2.0
+apache-airflow-providers-standard==1.2.0
+
+# Libraries (base image versions).
+boto3==1.37.3
+pandas==2.1.4
+psycopg2-binary==2.9.10
+pyarrow==16.1.0
+requests==2.32.3
+
+# cffi stays at the base image's version (argon2-cffi below builds on it).
+cffi==1.17.1
+
+# Delta maintenance DAGs (in-process delta-rs and DuckDB).
+deltalake==1.6.2
+arro3-core==0.9.1
+duckdb==1.5.5
+
+# cs_data_pipeline.utils imports the MinIO client at import time.
+minio==7.2.20
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+pycryptodome==4.7.0

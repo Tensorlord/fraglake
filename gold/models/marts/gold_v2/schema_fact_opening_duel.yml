@@ -1,0 +1,265 @@
+version: 2
+
+# ============================================================================
+# fact_opening_duel — gold_v2 round-grain opening-duel mart: windowed DQ suite
+# (specs/fact_opening_duel.md §6, specs/_crosscutting.md DQ
+# conventions).
+#
+# The terminal fact is a PYTHON model, so its schema contract uses the
+# schema_contract macro (DESCRIBEs the on-disk Delta table — delta_path
+# override to the v2 parallel prefix, DD18), same as fact_player_round /
+# fact_trade.
+#
+# All tests are window-scoped (gold_scope_predicate_optional via the
+# windowed macros in macros/test_gold_v2_windowed.sql).
+#
+# identity_canonical_coverage_windowed thresholds: rates-only, re-derived from
+# measured v2 window builds with a 5pp margin (card §6: the legacy references
+# — killer θ_nonnull 93.0 / victim 92.76, θ_dangling ~5.07, match-level
+# 95.0/5.0 — are documented but NOT copied as gates). Measured values are
+# recorded next to each instantiation.
+#
+# Population change vs old gold (card §8, documented): the blank-last_place
+# row filter is REMOVED (DD3), so opening_*_last_place_name carry NO not_null
+# test (old yml:137-139, :162-165 dropped) and v2 population ⊇ old population.
+# ============================================================================
+
+models:
+  - name: fact_opening_duel
+    description: >
+      gold_v2 round-grain opening-duel fact (C2 paired perspectives): one row
+      per (match_id, map_partition, round_num) = the round's first valid kill
+      (C4-weapon excluded mart-side; deterministic tick/kill_event_key/steam-id
+      tie-break). kill_event_key unique. Rounds with no qualifying kill emit
+      NO row (structural). Policy-neutral (DD3): unmapped identities and blank
+      callouts are KEPT as rows; filtering policies live in the catalog.
+      Event fact: no stored additive measures — opening_kills /
+      opening_attempts / opening_success_rate are catalog measures over the
+      killer/victim columns (spec card §7, gold/catalog/fact_opening_duel.yaml).
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            # v2 parallel prefix (DD18) — the macro default would resolve the
+            # FROZEN legacy warehouse/gold/ prefix.
+            delta_path: "{{ gold_v2_delta_path('fact_opening_duel') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: round_num, data_type: INTEGER}
+              - {name: match_key, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              # On-disk the write path casts NTZ -> UTC
+              # (delta_writer._cast_ntz_timestamps_to_utc), so DESCRIBE on the
+              # Delta reports TIMESTAMPTZ. The v2 "plain TIMESTAMP"
+              # standardization (_crosscutting.md) holds at the int/logical
+              # level; the physical type follows the shared writer.
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: kill_event_key, data_type: VARCHAR}
+              - {name: opening_kill_tick, data_type: BIGINT}
+              - {name: opening_kill_game_time, data_type: DOUBLE}
+              - {name: opening_kill_round_time_from_freeze_end, data_type: DOUBLE}
+              - {name: opening_killer_steam_id, data_type: BIGINT}
+              - {name: opening_killer_name, data_type: VARCHAR}
+              - {name: opening_killer_team_id, data_type: INTEGER}
+              - {name: opening_killer_side, data_type: VARCHAR}
+              - {name: opening_killer_clan_name, data_type: VARCHAR}
+              - {name: opening_killer_hltv_id, data_type: INTEGER}
+              - {name: opening_killer_canonical_name, data_type: VARCHAR}
+              - {name: opening_killer_identity_status, data_type: VARCHAR}
+              - {name: opening_killer_team_hltv_id, data_type: INTEGER}
+              - {name: opening_killer_team_canonical_name, data_type: VARCHAR}
+              - {name: opening_killer_last_place_name, data_type: VARCHAR}
+              - {name: opening_victim_steam_id, data_type: BIGINT}
+              - {name: opening_victim_name, data_type: VARCHAR}
+              - {name: opening_victim_team_id, data_type: INTEGER}
+              - {name: opening_victim_side, data_type: VARCHAR}
+              - {name: opening_victim_clan_name, data_type: VARCHAR}
+              - {name: opening_victim_hltv_id, data_type: INTEGER}
+              - {name: opening_victim_canonical_name, data_type: VARCHAR}
+              - {name: opening_victim_identity_status, data_type: VARCHAR}
+              - {name: opening_victim_team_hltv_id, data_type: INTEGER}
+              - {name: opening_victim_team_canonical_name, data_type: VARCHAR}
+              - {name: opening_victim_last_place_name, data_type: VARCHAR}
+              - {name: opening_killer_own_buy_type, data_type: VARCHAR}
+              - {name: opening_victim_own_buy_type, data_type: VARCHAR}
+              - {name: opening_weapon, data_type: VARCHAR}
+              - {name: opening_weapon_class, data_type: VARCHAR}
+              - {name: opening_weapon_class_id, data_type: INTEGER}
+              - {name: opening_is_headshot, data_type: BOOLEAN}
+              - {name: opening_is_wallbang, data_type: BOOLEAN}
+              - {name: opening_is_knife_kill, data_type: BOOLEAN}
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+      # Grain uniqueness (card §1/§6): kill_event_key unique; <= 1 opening row
+      # per round (rn = 1 by construction) — asserted directly at the grain.
+      - unique_combination_windowed:
+          description: "kill_event_key unique (card §1/§6: the selected opening duel's kill identity)."
+          arguments:
+            column_names: [kill_event_key]
+          config:
+            tags: ['gold_v2', 'dq']
+      - unique_combination_windowed:
+          description: "Opening row count per round <= 1 — grain uniqueness on (match_id, map_partition, round_num) (card §6; rn = 1 construction made executable)."
+          arguments:
+            column_names: [match_id, map_partition, round_num]
+          config:
+            tags: ['gold_v2', 'dq']
+      # Consistency (card §6; windowed): team-kills are excluded upstream
+      # (int_kills_clean hygiene), so resolved killer/victim team ids differ.
+      - no_rows_where_windowed:
+          description: "opening_killer_team_id <> opening_victim_team_id for rows where both sides resolved (team-kills excluded upstream — card §6)."
+          arguments:
+            predicate: "opening_killer_team_id IS NOT NULL AND opening_victim_team_id IS NOT NULL AND opening_killer_team_id = opening_victim_team_id"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "C3 own_buy_type (equipment-state axis B) is never NULL: a participant whose team-round row is missing, or whose side id is not 2/3, gets 'unknown'."
+          arguments:
+            predicate: "opening_killer_own_buy_type IS NULL OR opening_victim_own_buy_type IS NULL"
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - name: opening_killer_own_buy_type
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['eco', 'force', 'full', 'unknown']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: opening_victim_own_buy_type
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['eco', 'force', 'full', 'unknown']
+              config:
+                tags: ['gold_v2', 'dq']
+      - {name: match_id, tests: [not_null_windowed]}
+      - {name: map_partition, tests: [not_null_windowed]}
+      - {name: round_num, tests: [not_null_windowed]}
+      - {name: match_date, tests: [not_null_windowed]}
+      - name: kill_event_key
+        description: >
+          sha256 lowercase hex kill identity from int_kills_clean (DuckDB
+          dialect — cross-cutting caveat: never join to Trino-era UPPERCASE
+          rows). Unique per grain (asserted above).
+        tests: [not_null_windowed]
+      - name: opening_killer_side
+        description: >
+          CASE-normalized opening killer side ('CT','T','UNKNOWN';
+          gold_opening_duels.py:125-129 verbatim).
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T', 'UNKNOWN']
+              config:
+                tags: ['gold_v2', 'dq']
+      - name: opening_victim_side
+        description: >
+          CASE-normalized opening victim side ('CT','T','UNKNOWN';
+          gold_opening_duels.py:140-144 verbatim).
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                values: ['CT', 'T', 'UNKNOWN']
+              config:
+                tags: ['gold_v2', 'dq']
+      # opening_*_last_place_name: deliberately NO not_null (card §6/§8 — the
+      # old blank-callout row drop was removed per DD3; rows are kept).
+      - name: opening_killer_hltv_id
+        description: >
+          HLTV player id of the opening killer, raw from the kill-event chain
+          (DD3: NULL kept, rows never dropped).
+          FK dim_players.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6 derive_at_build; legacy references 93.0/5.07 documented, not copied). Measured: window 2026-03-20 null 1.43% / dangling 0.00%; window 2026-03-10 null 1.03% / dangling 0.00%. Floor = worst nonnull (98.57) - 5pp = 93.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 93.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_players
+                dim_key: hltv_player_id
+      - name: opening_victim_hltv_id
+        description: >
+          HLTV player id of the opening victim, raw from the kill-event chain.
+          FK dim_players.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (same rule as opening_killer_hltv_id; legacy references 92.76/5.08 documented, not copied). Measured: window 2026-03-20 null 1.95% / dangling 0.00%; window 2026-03-10 null 0.47% / dangling 0.00%. Floor = worst nonnull (98.05) - 5pp = 93.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 93.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_players
+                dim_key: hltv_player_id
+      - name: opening_killer_team_hltv_id
+        description: >
+          HLTV team id of the opening killer's team (silver-resolved via
+          int_player_round_identity). FK dim_team
+          (join-on-id only).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6 derive_at_build; legacy match-level references 95.0/5.0 documented, not copied). Measured: window 2026-03-20 null 3.33% / dangling 0.00%; window 2026-03-10 null 3.55% / dangling 0.00%. Floor = worst nonnull (96.45) - 5pp = 91.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 91.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: opening_victim_team_hltv_id
+        description: >
+          HLTV team id of the opening victim's team (silver-resolved). FK
+          dim_team.
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (same rule as opening_killer_team_hltv_id). Measured: window 2026-03-20 null 4.01% / dangling 0.00%; window 2026-03-10 null 3.18% / dangling 0.00%. Floor = worst nonnull (95.99) - 5pp = 90.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 90.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team1_hltv_id
+        description: >
+          Match-level HLTV team id of team 1 (per-match metadata from
+          int_round_base, not per-stint resolution).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (same rule as opening_killer_team_hltv_id). Measured: window 2026-03-20 null 0.00% / dangling 0.00%; window 2026-03-10 null 0.00% / dangling 0.00%. Floor = 100.0 - 5pp = 95.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: >
+          Match-level HLTV team id of team 2 (per-match metadata from
+          int_round_base, not per-stint resolution).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (same rule as team1_hltv_id). Measured: window 2026-03-20 null 0.00% / dangling 0.00%; window 2026-03-10 null 0.00% / dangling 0.00%. Floor = 100.0 - 5pp = 95.0; ceiling = 0.00 + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id

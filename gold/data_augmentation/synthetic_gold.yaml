@@ -1,0 +1,23 @@
+catalog: main
+schema: gold
+matches: 2
+seed: 42
+identity_mode: fictitious
+out: data/synthetic/gold
+format: parquet
+report_only: false
+generate_silver: false
+preserve_real_ids: false
+soft_rules:
+  enabled: true
+  default_tolerance: 0.25
+  fail_on_drift: false
+  tolerance_overrides: {}
+rare_cases:
+  clutch_multiplier: 1.0
+  eco_win_multiplier: 1.0
+  defuse_multiplier: 1.0
+  opening_duel_multiplier: 1.0
+  multikill_multiplier: 1.0
+  late_trade_multiplier: 1.0
+  overtime_multiplier: 1.0

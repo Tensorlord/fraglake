@@ -1,0 +1,17 @@
+[
+  {
+    "event_id": "fixture:1:160:round_end:1",
+    "match_id": "fixture-match",
+    "round_num": 1,
+    "round_start_count": 0,
+    "start_tick": 64,
+    "end_tick": 160,
+    "winner_team": 3,
+    "round_end_reason": 7,
+    "ct_score": 1,
+    "t_score": 0,
+    "ct_clan_name": "CT_FIX",
+    "t_clan_name": "T_FIX",
+    "objective": "time_ran_out"
+  }
+]

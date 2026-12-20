@@ -1,0 +1,9 @@
+{
+  "_comment": "sha256 hashes of prompt/answer data files; see tests/test_prompt_hash_expectations.py",
+  "files": {
+    "answers/answer_composer_templates.json": "32d5692d7b80efb9e54b8f3927a965a88bd2f62d0e84d3888675a8491fc11092",
+    "prompts/dashboard_output_contract.json": "8d17cdd73351f83cb34dbffa05684c2da2d5c48bee55c1701c6aee9400aea9cf",
+    "prompts/dashboard_system_instructions.txt": "1596757161a34b63dad1ad91fc89fbdef584aca7c4868d6f1b01b8fe54070b80",
+    "prompts/planner_system_instructions.txt": "43bcd40c8353f9ec411792dcb2a5dc433ec22935670201a230ac091a623357c5"
+  }
+}

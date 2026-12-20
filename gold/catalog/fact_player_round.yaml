@@ -1,0 +1,180 @@
+version: 1
+kind: catalog_target
+target:
+  name: fact_player_round
+  relation: warehouse/gold_v2/fact_player_round  # DD18 parallel prefix
+  kind: fact
+  build_layer: L1
+  spec_card: gold/models/marts/gold_v2/specs/fact_player_round.md
+  description: >-
+    Hub fact: one row per player per round. All combat/utility atoms plus the
+    DD4 tier bake; build source of dim_player_identity (DD19).
+grain:
+  statement: One row per player per round (roster = any observed event role; ghost rows with no identity AND no activity dropped at build).
+  key_columns: [match_id, map_partition, round_num, player_steam_id]
+  partition_key: match_date
+defaults:
+  # C8 adjudication (Wave B review F4): the role_full-scoped metrics below inherit
+  # synthetic_fallback (the per-grain player default) deliberately — ledger C8's
+  # strict_hltv assignment to "team/role" binds team-level measures, not the
+  # player-grain atoms these role metrics aggregate.
+  identity_policy: synthetic_fallback  # C8 per-grain default: event/player measures
+
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+  - {name: map, column: map_name, type: categorical, filter_key_allowed: true}
+  - {name: event, column: event_key, type: categorical, filter_key_allowed: true, note: "event_name is the display pair"}
+  - {name: player, column: player_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver, note: "nullable per DD3; joins dim_players on hltv_player_id"}
+  - {name: player_canonical_name, column: player_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: player_identity_status, column: player_identity_status, type: identity_status, filter_key_allowed: false, provenance: silver_identity_resolver, note: "silver input vocab; the G2.1 4-class enum lives in dim_player_identity"}
+  - {name: team, column: player_team_hltv_id, type: identity, filter_key_allowed: true, provenance: silver_identity_resolver, note: "joins dim_team on hltv_team_id"}
+  - {name: team_canonical_name, column: team_canonical_name, type: identity_display, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: side, column: player_side, type: categorical, filter_key_allowed: true, values: ['CT', 'T', 'Unassigned', 'Spectator']}
+  - {name: is_pistol_round, column: is_pistol_round, type: categorical, filter_key_allowed: true, values: [0, 1], note: "round_num IN pistol_round_nums (1, 13); legacy-view arithmetic, DQ-enforced"}
+  - {name: half_number, column: half_number, type: categorical, filter_key_allowed: true, values: [1, 2, 3], note: "DD23: legacy arithmetic, rounds 1-12 -> 1, 13-24 -> 2, >24 -> 3 (overtime); NO extended OT numbering. Halves are round-number arithmetic, NOT side stints (the round-28 OT side swap breaks stint=half). Per-OT-period analysis is a query-time derivation off round_num ((round_num - 25) // 6 + 1, MR3 assumption); side (T/CT) is carried by the side dimension."}
+  - {name: own_buy_type, column: own_buy_type, type: categorical, filter_key_allowed: true, values: ['eco', 'force', 'full', 'unknown'], provenance: own_buy_type_equipment_state, note: "C3 equipment-state axis B: same value as fact_team_round.own_buy_type of the player's team in the round, joined at build on the side id (team_id); never NULL, 'unknown' = no team-round row or unresolved equipment. Never the economy axis."}
+  - {name: opponent_own_buy_type, column: opponent_own_buy_type, type: categorical, filter_key_allowed: true, values: ['eco', 'force', 'full', 'unknown'], provenance: own_buy_type_equipment_state, note: "C3 equipment-state axis B of the OPPOSING team in the round (side id 5 - player_team_id); never NULL: 'unknown' when the opponent row is missing (single-team round) or the player's side id is not 2/3. Never the economy axis."}
+  - {name: team_tier, column: team_tier, type: graduated_band, as_of: team_tier, filter_key_allowed: false, provenance: team_rank_asof_bake, note: "R12: band never a filter key; baked at build (DD4)"}
+  - {name: team_world_rank, column: team_world_rank, type: non_additive_attribute, filter_key_allowed: false, provenance: team_rank_asof_bake, note: "DD4 as-of attribute, never SUM"}
+  - {name: multikill_class, column: multikill_class, type: categorical, filter_key_allowed: true, values: ['0k', '1k', '2k', '3k', '4k', '5k'], note: "N3: derived ONCE here; team views count threshold classes"}
+  - {name: event_state_capture_status, column: event_state_capture_status, type: provenance, filter_key_allowed: false, provenance: boundary_state_selection}
+  - {name: start_state_source, column: start_state_source, type: provenance, filter_key_allowed: false, provenance: boundary_state_selection}
+  - {name: end_state_source, column: end_state_source, type: provenance, filter_key_allowed: false, provenance: boundary_state_selection}
+  - {name: player_raw_name, column: player_raw_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  - {name: player_clan_name, column: player_clan_name, type: diagnostic, filter_key_allowed: false, provenance: canonical_name_chain_dd17}
+  # match_key, match_datetime, team1_*/team2_* context columns: match-grain context, filter via event/map/match_date.
+
+measures:
+  # All BIGINT additive, COALESCE 0 at build, per spec card section 4.
+  - {name: rounds, column: '*', agg: count, additivity: additive, sparse: false, description: "Player-round rows; denominator of per-round rates."}
+  - {name: kills, column: kills, agg: sum, additivity: additive, sparse: false}
+  - {name: deaths, column: deaths, agg: sum, additivity: additive, sparse: false}
+  - {name: assists, column: assists, agg: sum, additivity: additive, sparse: false}
+  - {name: damage_dealt, column: damage_dealt, agg: sum, additivity: additive, sparse: false, note: "excludes team damage"}
+  - {name: damage_taken, column: damage_taken, agg: sum, additivity: additive, sparse: false}
+  - {name: team_damage_dealt, column: team_damage_dealt, agg: sum, additivity: additive, sparse: false}
+  - {name: team_damage_taken, column: team_damage_taken, agg: sum, additivity: additive, sparse: false}
+  - {name: flashes_thrown, column: flashes_thrown, agg: sum, additivity: additive, sparse: false}
+  - {name: enemy_flashes, column: enemy_flashes, agg: sum, additivity: additive, sparse: false, note: "count atom paired with enemy_flash_duration_raw_seconds_sum (DD2 sum+count, same population)"}
+  - {name: enemy_flash_duration_seconds, column: enemy_flash_duration_seconds, agg: sum, additivity: additive, sparse: false}
+  - {name: enemy_flash_duration_raw_seconds_sum, column: enemy_flash_duration_raw_seconds_sum, agg: sum, additivity: additive, sparse: false}
+  - {name: grenade_damage, column: grenade_damage, agg: sum, additivity: additive, sparse: false, note: "utility_impact definition: weapon_class 'Grenade', EXCLUDING team/self damage (reconciled, spec card section 8)"}
+  - {name: flash_assists, column: flash_assists, agg: sum, additivity: additive, sparse: false}
+  - {name: grenades_thrown, column: grenades_thrown, agg: sum, additivity: additive, sparse: false}
+  - {name: flash_grenades_thrown, column: flash_grenades_thrown, agg: sum, additivity: additive, sparse: false, note: "classification literals owned by policies.yaml weapon_vocabulary_n6"}
+  - {name: decoys_thrown, column: decoys_thrown, agg: sum, additivity: additive, sparse: false}
+  - {name: he_grenades_thrown, column: he_grenades_thrown, agg: sum, additivity: additive, sparse: false}
+  - {name: molotovs_thrown, column: molotovs_thrown, agg: sum, additivity: additive, sparse: false}
+  - {name: incendiary_grenades_thrown, column: incendiary_grenades_thrown, agg: sum, additivity: additive, sparse: false}
+  - {name: smokes_thrown, column: smokes_thrown, agg: sum, additivity: additive, sparse: false}
+  - name: total_utility_actions
+    column: total_utility_actions
+    agg: sum
+    additivity: additive
+    sparse: false
+    note: "= flashes_thrown + grenades_thrown (DQ-enforced)"
+    folded_into: fact_match_player.total_utility_actions
+  - name: round_won_rounds
+    column: round_won
+    agg: sum
+    additivity: additive
+    sparse: false
+    note: "Rounds won by the player's team (round_won = 1). Pair with a NULL-excluding denominator (count of round_won IS NOT NULL) for win rate: unknown-outcome rounds have round_won NULL and must not enter the denominator. Current data has 0 NULL-winner rounds (probe 2026-08-24, 248,932 rounds / 5,007 matches); the NULL branch is defensive."
+    deviations:
+      - ref: DD22
+        description: >-
+          fact_player_round.round_won is NULL-safe: a NULL winner_team_id
+          yields NULL (never 0), so win-rate denominators exclude
+          unknown-outcome rounds. fact_team_round.round_won (rounds_won) keeps
+          the legacy ELSE-0 semantics (NULL winner -> 0). The divergence is
+          documented and deliberately not unified in this build.
+        from: "team-side ELSE 0 for an unknown winner"
+        to: "NULL on the player side"
+  # INTEGER 0/1 flags, additive as sums.
+  - {name: kill_rounds, column: has_kill, agg: sum, additivity: additive, sparse: false}
+  - {name: assist_rounds, column: has_assist, agg: sum, additivity: additive, sparse: false}
+  - {name: survived_rounds, column: survived, agg: sum, additivity: additive, sparse: false}
+  - {name: got_traded_rounds, column: got_traded, agg: sum, additivity: additive, sparse: false, note: "death avenged within trade_window_seconds (5s, DD11 canonical)"}
+  - {name: kast_rounds, column: kast_round, agg: sum, additivity: additive, sparse: false, note: "KAST composition per policies.yaml kast_definition"}
+  - {name: opening_kills, column: opening_kill, agg: sum, additivity: additive, sparse: true, note: "sparse: 1 per round with a qualifying kill at most"}
+  - {name: opening_deaths, column: opening_death, agg: sum, additivity: additive, sparse: true}
+  # Round-boundary snapshots: non-additive, never SUMmed.
+  - {name: start_money, column: start_money, agg: none, additivity: non_additive, sparse: true, provenance: boundary_state_selection}
+  - {name: start_equipment_value, column: start_equipment_value, agg: none, additivity: non_additive, sparse: true, provenance: boundary_state_selection}
+  - {name: end_money, column: end_money, agg: none, additivity: non_additive, sparse: true, provenance: boundary_state_selection}
+  - {name: end_equipment_value, column: end_equipment_value, agg: none, additivity: non_additive, sparse: true, provenance: boundary_state_selection}
+  - {name: freeze_spend, column: freeze_spend, agg: sum, additivity: additive, sparse: true, provenance: boundary_state_selection, note: "Exact player freeze-start money minus freeze-end money; NULL when either boundary is missing, and on round 1 when the start money is below 800, a start recorded after purchases. The team-level measure is authoritative because player sums have known residuals."}
+  - {name: is_alive_end, column: is_alive_end, agg: none, additivity: non_additive, sparse: true, note: "exact event-state signal, distinct from survived; both kept"}
+
+metrics:
+  - name: kpr
+    family: ratio
+    expression: sum(kills) / nullif(sum(rounds), 0)
+    measures: [kills, rounds]
+    filter_scope: role_full
+    status: canonical
+    windowed_variant: true  # C11 family (risers-fallers KPI set)
+  - name: adr
+    family: ratio
+    expression: sum(damage_dealt) / nullif(sum(rounds), 0)
+    measures: [damage_dealt, rounds]
+    filter_scope: role_full
+    status: canonical
+    windowed_variant: true
+  - name: kast_rate
+    family: ratio
+    expression: sum(kast_rounds) / nullif(sum(rounds), 0)
+    measures: [kast_rounds, rounds]
+    filter_scope: role_full
+    status: canonical
+    windowed_variant: true
+  - name: survival_rate
+    family: ratio
+    expression: sum(survived_rounds) / nullif(sum(rounds), 0)
+    measures: [survived_rounds, rounds]
+    filter_scope: role_full
+    status: canonical
+  - name: got_traded_share
+    family: ratio
+    expression: sum(got_traded_rounds) / nullif(sum(deaths), 0)
+    measures: [got_traded_rounds, deaths]
+    filter_scope: role_full
+    status: canonical
+    note: "Player-side traded-death share over the got_traded atom (5s window, DD11)."
+  - name: enemy_flash_duration_avg
+    family: ratio
+    expression: sum(enemy_flash_duration_raw_seconds_sum) / nullif(sum(enemy_flashes), 0)
+    measures: [enemy_flash_duration_raw_seconds_sum, enemy_flashes]
+    filter_scope: role_full
+    status: canonical
+    note: "DD2 sum+count division over an identical population (N2); the old per-row AVG was dropped at build."
+  - name: flash_assists_per_round
+    family: ratio
+    expression: sum(flash_assists) / nullif(sum(rounds), 0)
+    measures: [flash_assists, rounds]
+    filter_scope: role_full
+    status: canonical
+  - name: utility_actions_per_round
+    family: ratio
+    expression: sum(total_utility_actions) / nullif(sum(rounds), 0)
+    measures: [total_utility_actions, rounds]
+    filter_scope: role_full
+    status: canonical
+  - name: multikill_round_rate
+    family: ratio
+    expression: count(*) filter (multikill_class in multikill_threshold_values) / nullif(sum(rounds), 0)
+    measures: [rounds]
+    dimensions_used: [multikill_class]
+    filter_scope: role_full
+    status: canonical
+    windowed_variant: true  # MK% in the risers-fallers set
+    note: "N3 count side of the max->count split; classes from policies.yaml multikill_classes_n3."
+  # N5: rating_proxy is declared ONCE in fact_match_player.yaml (single-definition
+  # lint rule); its atoms are sourced from this hub via the per-map rollup.
+  # C2: opening_success_rate canonical lives on fact_opening_duel.yaml
+  # (kills / killer-union-victim attempts, no damage-purity guard).
+
+caveats:
+  - "Policy-neutral (DD3): rows with unmapped identity are KEPT; player_hltv_id may be NULL. Identity policies are declared per measure/metric, never baked."
+  - "got_traded uses the canonical 5s window (trade_window_seconds); the legacy team-side 15s variant is retired."
+  - "identity_canonical_coverage floors are re-derived from the first full-history v2 build (legacy references 92.82/5.09 player, 85.68/5.0 player-team are documented, NOT copied as gates)."

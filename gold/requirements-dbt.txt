@@ -1,0 +1,12 @@
+# dbt-core: keep >=1.10.0 to match require-dbt-version in dbt_project.yml.
+# dbt-duckdb 1.10.x supports dbt-core 1.10+; gold builds run on dbt-duckdb only.
+dbt-core>=1.10.0,<2.0
+dbt-duckdb>=1.10,<2.0
+# Lake stack, pinned exactly: the gold CI job and the cs-gold-dbt image install this file, so
+# an upstream release reaches neither until a pin is raised and the gold tests pass. Silver pins its own.
+duckdb==1.5.6
+deltalake==1.7.0
+pyarrow==26.0.1
+# pandas: required by gold_pipeline/parity_harness.py (DuckDB fetchdf()); numpy comes with it.
+# 2.2.3 is the version the VPS parity run used on python 3.12; resolves with numpy 2.x and the pyarrow pin above.
+pandas==2.2.3

@@ -1,0 +1,4 @@
+
+
+# Ensure shell scripts always have LF line endings (prevent CRLF bake-in on Windows)
+*.sh text eol=lf

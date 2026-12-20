@@ -1,0 +1,77 @@
+name: Bronze Quality Gates
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "parser/cmd/bronze_parser/**"
+      - "parser/cmd/bronze_parser/testdata/**"
+      - "parser/internal/bronze_handlers/**"
+      - "parser/internal/models/**"
+      - "parser/internal/roundclock/**"
+      - "parser/internal/bombclock/**"
+      - "parser/docs/bronze_test_baseline.md"
+      - "parser/docs/real_demo_smoke_corpus_contract.md"
+      - "parser/go.mod"
+      - "parser/go.sum"
+      - "parser/scripts/**"
+      - ".github/workflows/bronze-quality-gates.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "parser/cmd/bronze_parser/**"
+      - "parser/cmd/bronze_parser/testdata/**"
+      - "parser/internal/bronze_handlers/**"
+      - "parser/internal/models/**"
+      - "parser/internal/roundclock/**"
+      - "parser/internal/bombclock/**"
+      - "parser/docs/bronze_test_baseline.md"
+      - "parser/docs/real_demo_smoke_corpus_contract.md"
+      - "parser/go.mod"
+      - "parser/go.sum"
+      - "parser/scripts/**"
+      - ".github/workflows/bronze-quality-gates.yml"
+
+jobs:
+  bronze-quality-gates:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: parser
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: parser/go.mod
+
+      - name: Enforce Parser/Dependency Test Updates
+        run: ./scripts/require_bronze_tests.sh
+
+      - name: Validate Script Unit Tests
+        run: python -m unittest discover -s scripts -p 'test_*.py'
+
+      - name: Run Bronze Quality Gates
+        run: ./scripts/bronze_quality_gates.sh
+
+  main-merge-gate:
+    name: Main Merge Gate
+    if: always()
+    needs:
+      - bronze-quality-gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require Bronze Quality Gates success
+        shell: bash
+        run: |
+          if [[ "${{ needs.bronze-quality-gates.result }}" != "success" ]]; then
+            echo "bronze-quality-gates result: ${{ needs.bronze-quality-gates.result }}" >&2
+            exit 1
+          fi

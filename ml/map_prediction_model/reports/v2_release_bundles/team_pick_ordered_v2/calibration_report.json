@@ -1,0 +1,148 @@
+{
+  "gate": {
+    "thresholds": {
+      "max_ece_increase": 0.005,
+      "max_ece": 0.05,
+      "max_max_error_increase": null,
+      "max_max_error": 0.2
+    },
+    "pass": false
+  },
+  "expected_calibration_error": {
+    "challenger": 0.0192942440167522,
+    "production": null,
+    "max_allowed_increase": 0.005,
+    "max_allowed_value": 0.05,
+    "delta_check": {
+      "configured": false,
+      "pass": true
+    },
+    "absolute_check": {
+      "configured": true,
+      "observed": 0.0192942440167522,
+      "threshold": 0.05,
+      "comparison": "challenger_ece <= max_ece",
+      "pass": true
+    },
+    "pass": true
+  },
+  "max_calibration_error": {
+    "challenger": 0.18187168354937566,
+    "production": null,
+    "max_allowed_increase": null,
+    "max_allowed_value": 0.2,
+    "delta_check": {
+      "configured": false,
+      "pass": true
+    },
+    "absolute_check": {
+      "configured": true,
+      "observed": 0.18187168354937566,
+      "threshold": 0.2,
+      "comparison": "challenger_max_calibration_error <= max_max_error",
+      "pass": true
+    },
+    "pass": true
+  },
+  "candidate": {
+    "row_count": 63490,
+    "bin_count": 10,
+    "expected_calibration_error": 0.0192942440167522,
+    "max_calibration_error": 0.18187168354937566,
+    "binary_logloss": 0.3093452025943638,
+    "row_brier": 0.095670338567476,
+    "bins": [
+      {
+        "bin_index": 0,
+        "lower": 0.0,
+        "upper": 0.1,
+        "count": 33136,
+        "mean_pred": 0.03443741744401311,
+        "observed_rate": 0.026255432158377594,
+        "abs_gap": 0.008181985285635514
+      },
+      {
+        "bin_index": 1,
+        "lower": 0.1,
+        "upper": 0.2,
+        "count": 11938,
+        "mean_pred": 0.14699530063477462,
+        "observed_rate": 0.12899983246775004,
+        "abs_gap": 0.017995468167024575
+      },
+      {
+        "bin_index": 2,
+        "lower": 0.2,
+        "upper": 0.30000000000000004,
+        "count": 8082,
+        "mean_pred": 0.24691259748936414,
+        "observed_rate": 0.23620390992328633,
+        "abs_gap": 0.010708687566077818
+      },
+      {
+        "bin_index": 3,
+        "lower": 0.30000000000000004,
+        "upper": 0.4,
+        "count": 5893,
+        "mean_pred": 0.3463270799040964,
+        "observed_rate": 0.37451213303919906,
+        "abs_gap": 0.028185053135102667
+      },
+      {
+        "bin_index": 4,
+        "lower": 0.4,
+        "upper": 0.5,
+        "count": 3072,
+        "mean_pred": 0.44193371032816,
+        "observed_rate": 0.5380859375,
+        "abs_gap": 0.09615222717184002
+      },
+      {
+        "bin_index": 5,
+        "lower": 0.5,
+        "upper": 0.6000000000000001,
+        "count": 1027,
+        "mean_pred": 0.5394100265898937,
+        "observed_rate": 0.6660175267770204,
+        "abs_gap": 0.12660750018712674
+      },
+      {
+        "bin_index": 6,
+        "lower": 0.6000000000000001,
+        "upper": 0.7000000000000001,
+        "count": 277,
+        "mean_pred": 0.6412330095914186,
+        "observed_rate": 0.8231046931407943,
+        "abs_gap": 0.18187168354937566
+      },
+      {
+        "bin_index": 7,
+        "lower": 0.7000000000000001,
+        "upper": 0.8,
+        "count": 60,
+        "mean_pred": 0.7360370399954222,
+        "observed_rate": 0.9,
+        "abs_gap": 0.16396296000457777
+      },
+      {
+        "bin_index": 8,
+        "lower": 0.8,
+        "upper": 0.9,
+        "count": 5,
+        "mean_pred": 0.8441040641769838,
+        "observed_rate": 1.0,
+        "abs_gap": 0.1558959358230162
+      },
+      {
+        "bin_index": 9,
+        "lower": 0.9,
+        "upper": 1.0,
+        "count": 0,
+        "mean_pred": null,
+        "observed_rate": null,
+        "abs_gap": null
+      }
+    ]
+  },
+  "baseline": {}
+}

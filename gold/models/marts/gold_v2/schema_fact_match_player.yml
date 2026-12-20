@@ -1,0 +1,193 @@
+version: 2
+
+# ============================================================================
+# fact_match_player — windowed DQ suite
+# (specs/fact_match_player.md §6, specs/_crosscutting.md DQ conventions).
+#
+# The terminal fact is a PYTHON model, so its schema contract uses the
+# schema_contract macro (DESCRIBEs the on-disk Delta table — delta_path
+# override to the v2 parallel prefix, DD18).
+#
+# identity_canonical_coverage_windowed thresholds are rates-only and
+# re-derived from measured v2 window builds with a 5pp margin (card §6:
+# derive_at_build; legacy references 92.7/5.09 player, 85.5/5.0 player-team,
+# 95.0/5.0 match-metadata are documented but NOT copied as gates).
+# ============================================================================
+
+models:
+  - name: fact_match_player
+    description: >
+      gold_v2 L3 fact: one row per player per map
+      (match_id, map_partition, player_steam_id). Per-map SUM rollup of the
+      hub fact_player_round atoms, with rounds_won from fact_team_round and
+      the DD4 tier/rank as-of bake. Spec card: specs/fact_match_player.md.
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            # v2 parallel prefix (DD18) — the macro default would resolve the
+            # FROZEN legacy warehouse/gold/ prefix.
+            delta_path: "{{ gold_v2_delta_path('fact_match_player') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: player_steam_id, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+              - {name: match_key, data_type: BIGINT}
+              # On-disk the write path casts NTZ -> UTC
+              # (delta_writer._cast_ntz_timestamps_to_utc), so DESCRIBE on the
+              # Delta reports TIMESTAMPTZ. The v2 "plain TIMESTAMP"
+              # standardization (_crosscutting.md) holds at the int/logical
+              # level; the physical type follows the shared writer.
+              - {name: match_datetime, data_type: TIMESTAMP WITH TIME ZONE}
+              - {name: map_name, data_type: VARCHAR}
+              - {name: event_key, data_type: BIGINT}
+              - {name: event_name, data_type: VARCHAR}
+              - {name: team1_key, data_type: BIGINT}
+              - {name: team2_key, data_type: BIGINT}
+              - {name: team1_name, data_type: VARCHAR}
+              - {name: team2_name, data_type: VARCHAR}
+              - {name: team1_hltv_id, data_type: INTEGER}
+              - {name: team2_hltv_id, data_type: INTEGER}
+              - {name: player_hltv_id, data_type: INTEGER}
+              - {name: player_canonical_name, data_type: VARCHAR}
+              - {name: player_team_hltv_id, data_type: INTEGER}
+              - {name: team_canonical_name, data_type: VARCHAR}
+              - {name: player_identity_status, data_type: VARCHAR}
+              - {name: player_name, data_type: VARCHAR}
+              - {name: player_raw_name, data_type: VARCHAR}
+              - {name: player_team_id, data_type: INTEGER}
+              - {name: player_clan_name, data_type: VARCHAR}
+              - {name: team_tier, data_type: VARCHAR}
+              - {name: team_world_rank, data_type: INTEGER}
+              - {name: rounds_played, data_type: BIGINT}
+              - {name: rounds_won, data_type: BIGINT}
+              - {name: kills, data_type: BIGINT}
+              - {name: deaths, data_type: BIGINT}
+              - {name: assists, data_type: BIGINT}
+              - {name: damage_dealt, data_type: BIGINT}
+              - {name: damage_taken, data_type: BIGINT}
+              - {name: team_damage_dealt, data_type: BIGINT}
+              - {name: team_damage_taken, data_type: BIGINT}
+              - {name: flashes_thrown, data_type: BIGINT}
+              - {name: enemy_flashes, data_type: BIGINT}
+              - {name: enemy_flash_duration_seconds, data_type: DOUBLE}
+              - {name: enemy_flash_duration_raw_seconds_sum, data_type: DOUBLE}
+              - {name: grenade_damage, data_type: BIGINT}
+              - {name: flash_assists, data_type: BIGINT}
+              - {name: grenades_thrown, data_type: BIGINT}
+              - {name: total_utility_actions, data_type: BIGINT}
+              - {name: opening_kills, data_type: BIGINT}
+              - {name: opening_deaths, data_type: BIGINT}
+              - {name: opening_duel_attempts, data_type: BIGINT}
+              - {name: kast_rounds, data_type: BIGINT}
+              - {name: survived_rounds, data_type: BIGINT}
+              - {name: got_traded_rounds, data_type: BIGINT}
+              - {name: rounds_2k, data_type: BIGINT}
+              - {name: rounds_3k, data_type: BIGINT}
+              - {name: rounds_4k, data_type: BIGINT}
+              - {name: rounds_5k, data_type: BIGINT}
+              - {name: kdr_ratio, data_type: DOUBLE}
+      - no_rejected_map_leakage:
+          config:
+            tags: ['gold_v2', 'dq']
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition, player_steam_id]
+          config:
+            tags: ['gold_v2', 'dq']
+      # Cross-column consistency (card §6; windowed).
+      - no_rows_where_windowed:
+          description: "C2 attempts-union: opening_duel_attempts = opening_kills + opening_deaths."
+          arguments:
+            predicate: "opening_duel_attempts <> opening_kills + opening_deaths"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "N3 multikill count side cannot exceed rounds played."
+          arguments:
+            predicate: "rounds_2k + rounds_3k + rounds_4k + rounds_5k > rounds_played"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "kast_rounds cannot exceed rounds_played."
+          arguments:
+            predicate: "kast_rounds > rounds_played"
+          config:
+            tags: ['gold_v2', 'dq']
+      - no_rows_where_windowed:
+          description: "rounds_won cannot exceed rounds_played."
+          arguments:
+            predicate: "rounds_won > rounds_played"
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, tests: [not_null_windowed]}
+      - {name: map_partition, tests: [not_null_windowed]}
+      - {name: player_steam_id, tests: [not_null_windowed]}
+      - {name: match_date, tests: [not_null_windowed]}
+      - name: player_hltv_id
+        description: >
+          Canonical HLTV player id (DD3: nullable, rows kept; C8 default
+          identity_policy for measures over this fact is synthetic_fallback,
+          declared catalog-side).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references 92.7/5.09 documented, not copied). Measured: window 2026-03-18 null 2.03% / dangling 0.00%; window 2026-02-26 null 0.08% / dangling 0.12%. Floor = worst nonnull (97.97) - 5pp = 93.0; ceiling = worst dangling (0.12) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 93.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_players
+                dim_key: hltv_player_id
+      - name: player_team_hltv_id
+        description: >
+          Canonical HLTV team id of the player's team (silver-resolved, MAX per
+          map). FK to dim_team (join-on-id only).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references 85.5/5.0 documented, not copied). Measured: window 2026-03-18 null 4.06% / dangling 0.00%; window 2026-02-26 null 1.38% / dangling 0.00%. Floor = worst nonnull (95.94) - 5pp = 91.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 91.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team1_hltv_id
+        description: >
+          Match-metadata team1 HLTV id (context column, FK to dim_team).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references 95.0/5.0 documented, not copied). Measured: window 2026-03-18 null 0.00% / dangling 0.00%; window 2026-02-26 null 0.00% / dangling 0.00%. Floor = worst nonnull (100.00) - 5pp = 95.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team2_hltv_id
+        description: >
+          Match-metadata team2 HLTV id (context column, FK to dim_team).
+        tests:
+          - identity_canonical_coverage_windowed:
+              description: "Thresholds derived from measured v2 builds (card §6: derive_at_build; legacy references 95.0/5.0 documented, not copied). Measured: window 2026-03-18 null 0.00% / dangling 0.00%; window 2026-02-26 null 0.00% / dangling 0.00%. Floor = worst nonnull (100.00) - 5pp = 95.0; ceiling = worst dangling (0.00) + 5pp = 5.0."
+              config:
+                tags: ['gold_v2', 'dq']
+              arguments:
+                nonnull_floor: 95.0
+                dangling_ceiling: 5.0
+                dim_ref: platform_pg_dim_team
+                dim_key: hltv_team_id
+      - name: team_tier
+        tests:
+          - accepted_values_windowed:
+              arguments:
+                # policies.yaml graduated_bands.team_tier.bands (exclusive as-of bands).
+                values: ['top10', 'top20', 'top30', 'top50', 'ranked_other', 'unranked']
+              config:
+                tags: ['gold_v2', 'dq']
+          - not_null_windowed

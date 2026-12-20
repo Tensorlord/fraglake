@@ -1,0 +1,25 @@
+{
+  "command": "python common/tests/golden/regenerate_gold_storage_options.py",
+  "environment": {
+    "OVH_S3_ACCESS_KEY_ID": "FAKE-ACCESS-KEY-FOR-TEST-ONLY",
+    "OVH_S3_BUCKET": "example-lake-bucket",
+    "OVH_S3_ENDPOINT_URL": "https://s3.waw.io.cloud.ovh.net",
+    "OVH_S3_REGION": "waw",
+    "OVH_S3_SECRET_ACCESS_KEY": "FAKE-SECRET-KEY-FOR-TEST-ONLY"
+  },
+  "gold_get_ovh_storage_options": {
+    "AWS_ACCESS_KEY_ID": "FAKE-ACCESS-KEY-FOR-TEST-ONLY",
+    "AWS_ALLOW_HTTP": "false",
+    "AWS_ENDPOINT_URL": "https://s3.waw.io.cloud.ovh.net",
+    "AWS_REGION": "waw",
+    "AWS_SECRET_ACCESS_KEY": "FAKE-SECRET-KEY-FOR-TEST-ONLY"
+  },
+  "silver_ovh_delta_target_storage_options": {
+    "AWS_ACCESS_KEY_ID": "FAKE-ACCESS-KEY-FOR-TEST-ONLY",
+    "AWS_ALLOW_HTTP": "false",
+    "AWS_ENDPOINT_URL": "https://s3.waw.io.cloud.ovh.net",
+    "AWS_REGION": "waw",
+    "AWS_S3_ALLOW_UNSAFE_RENAME": "true",
+    "AWS_SECRET_ACCESS_KEY": "FAKE-SECRET-KEY-FOR-TEST-ONLY"
+  }
+}

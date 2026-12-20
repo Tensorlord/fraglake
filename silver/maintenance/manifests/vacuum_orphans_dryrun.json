@@ -1,0 +1,82 @@
+{
+  "captured_at": "2026-07-24T12:51:13.005116+00:00",
+  "retention_hours": 168,
+  "tables": {
+    "bomb_defuses": {
+      "lite_count": 86,
+      "full_count": 86
+    },
+    "bomb_pickup_drop_events": {
+      "lite_count": 86,
+      "full_count": 86
+    },
+    "bomb_plant_events": {
+      "lite_count": 86,
+      "full_count": 86
+    },
+    "damage_events": {
+      "lite_count": 177,
+      "full_count": 177
+    },
+    "dq_rejected_maps": {
+      "lite_count": 3,
+      "full_count": 3
+    },
+    "economy_events": {
+      "lite_count": 188,
+      "full_count": 188
+    },
+    "event_index": {
+      "lite_count": 36,
+      "full_count": 36
+    },
+    "event_state_availability": {
+      "lite_count": 92,
+      "full_count": 92
+    },
+    "flash_events": {
+      "lite_count": 175,
+      "full_count": 175
+    },
+    "freeze_events": {
+      "lite_count": 85,
+      "full_count": 85
+    },
+    "grenade_events": {
+      "lite_count": 175,
+      "full_count": 175
+    },
+    "kill_events": {
+      "lite_count": 178,
+      "full_count": 178
+    },
+    "match_metadata": {
+      "lite_count": 250,
+      "full_count": 468
+    },
+    "player_event_states": {
+      "lite_count": 174,
+      "full_count": 174
+    },
+    "player_states": {
+      "lite_count": 37,
+      "full_count": 6368
+    },
+    "round_events": {
+      "lite_count": 85,
+      "full_count": 85
+    },
+    "team_event_states": {
+      "lite_count": 38,
+      "full_count": 38
+    },
+    "team_states": {
+      "lite_count": 86,
+      "full_count": 86
+    },
+    "weapon_fire_events": {
+      "lite_count": 214,
+      "full_count": 214
+    }
+  }
+}

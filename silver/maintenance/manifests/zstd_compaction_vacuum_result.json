@@ -1,0 +1,70 @@
+{
+  "executed_at": "2026-07-24T15:33:04.210651+00:00",
+  "retention_hours": 168,
+  "full": true,
+  "tables": {
+    "bomb_defuses": {
+      "removed_count": 86
+    },
+    "bomb_pickup_drop_events": {
+      "removed_count": 86
+    },
+    "bomb_plant_events": {
+      "removed_count": 86
+    },
+    "damage_events": {
+      "removed_count": 177
+    },
+    "dq_rejected_maps": {
+      "removed_count": 3
+    },
+    "economy_events": {
+      "removed_count": 188
+    },
+    "event_index": {
+      "removed_count": 36
+    },
+    "event_state_availability": {
+      "removed_count": 0
+    },
+    "flash_events": {
+      "removed_count": 175
+    },
+    "freeze_events": {
+      "removed_count": 85
+    },
+    "grenade_events": {
+      "removed_count": 175
+    },
+    "kill_events": {
+      "removed_count": 178
+    },
+    "match_metadata": {
+      "removed_count": 250
+    },
+    "player_event_states": {
+      "removed_count": 0
+    },
+    "round_events": {
+      "removed_count": 85
+    },
+    "team_event_states": {
+      "removed_count": 38
+    },
+    "team_states": {
+      "removed_count": 86
+    },
+    "weapon_fire_events": {
+      "removed_count": 214
+    },
+    "player_states": {
+      "removed_count": 0
+    }
+  },
+  "minio_data_usage_after": {
+    "size_bytes": 1081101176832,
+    "used_bytes": 272752177152,
+    "avail_bytes": 753356644352,
+    "captured_at": "2026-07-24T15:33:04.210651+00:00"
+  }
+}

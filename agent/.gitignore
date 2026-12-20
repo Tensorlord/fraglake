@@ -1,0 +1,17 @@
+
+# Local database files
+*.db
+__pycache__/
+/artifacts/
+.env
+deploy/.env
+deploy/runtime/
+
+# Release pipeline: regenerable build stamps + build outputs.
+# _build_info.py is stamped at every release build (version + commit sha);
+# _registry_expectation.py stays COMMITTED (it is L4's release-time pin on
+# L2's registry lock -- gitignoring it would make the boot tripwire vacuous).
+_build_info.py
+/dist/
+/release-index/
+/.rehearsal-venv/

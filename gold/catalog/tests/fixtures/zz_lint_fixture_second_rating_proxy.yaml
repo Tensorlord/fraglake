@@ -1,0 +1,31 @@
+# NEGATIVE CONTROL: seeded R8 violation.
+# A SECOND rating_proxy declaration (the canonical one lives on
+# fact_match_player.yaml); N5 allows exactly one catalog-wide. The fixture runs
+# against the real catalog, so the real declaration is present when this is
+# linted. Everything else is deliberately valid so the ONLY rule that fires is R8.
+version: 1
+kind: catalog_target
+target:
+  name: zz_lint_fixture_second_rating_proxy
+  relation: warehouse/gold_v2/zz_lint_fixture_second_rating_proxy
+  kind: fact
+grain:
+  statement: Seeded negative-control fixture; not a real mart.
+  key_columns: [match_id, map_partition, player_steam_id]
+defaults:
+  identity_policy: synthetic_fallback
+dimensions:
+  - {name: match_date, column: match_date, type: temporal, filter_key_allowed: true}
+measures:
+  - {name: kills, column: kills, agg: sum, additivity: additive, sparse: false}
+  - {name: assists, column: assists, agg: sum, additivity: additive, sparse: false}
+  - {name: deaths, column: deaths, agg: sum, additivity: additive, sparse: false}
+  - {name: kast_rounds, column: kast_rounds, agg: sum, additivity: additive, sparse: false}
+  - {name: rounds_played, column: rounds_played, agg: sum, additivity: additive, sparse: false}
+metrics:
+  - name: rating_proxy
+    family: derived
+    expression: (sum(kills) + rating_proxy_assist_weight * sum(assists) + rating_proxy_kast_weight * sum(kast_rounds) - sum(deaths)) / nullif(sum(rounds_played), 0) / rating_proxy_scale + rating_proxy_offset
+    measures: [kills, assists, kast_rounds, deaths, rounds_played]
+    filter_scope: player_basic
+    status: canonical

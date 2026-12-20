@@ -1,0 +1,174 @@
+# ---------------------------------------------------------------------------
+# Builder stage: build all five first-party wheels from this same commit.
+#
+# cs2-analytics-agent exact-pins its four sibling distributions (the three
+# cs2-* ones plus cs-platform-common, the shared L0 package that lives in the
+# repo-root common/ directory, outside this build context), and none of the
+# five is on PyPI -- a plain `pip install .` would resolve those pins
+# against PyPI and FAIL. Building wheels here and installing /wheels/*.whl
+# in the runtime stage keeps the runtime pip-only (no build backend needed
+# there), proves each distribution is standalone-installable, and makes it
+# STRUCTURAL that the L1/L2/L3 code shipped in the image comes from the same
+# commit as the agent. Do NOT switch this to `uv sync`: its .venv layout
+# breaks the DuckDB extension pre-bake below (which installs into the
+# runtime user's $HOME site config) and the console-script/uvicorn CMD
+# contract.
+#
+# Phase 9: the wheel VERSIONS come from the committed
+# pyprojects -- CI's generate_release --check gate keeps them equal to the
+# computed MAJOR.MINOR.PATCH at HEAD, so the committed file IS the release
+# state and this stage needs no .git. `--stamp-only` reads those committed
+# versions and stamps each package's gitignored _build_info.py (version +
+# commit sha, AC: sha retrievable from an installed wheel). The build
+# context has no .git, so the sha arrives via the existing BUILD_SHA arg
+# (compose already passes it). The task's env-var injection seam is also
+# honoured: when CS2_RELEASE_PATCHES is provided, a full `--write`
+# recomputation runs instead of the committed-state stamp.
+# ---------------------------------------------------------------------------
+FROM python:3.12-slim AS builder
+
+ENV PIP_NO_CACHE_DIR=1
+
+WORKDIR /build
+
+# Declared HERE (not only in the runtime stage) because the sha is stamped
+# into the wheels: the stamp must exist before `pip wheel` runs. This
+# deliberately trades Docker layer caching for correct provenance -- a new
+# commit sha invalidates the wheel-build layer, which is the point: the
+# wheels' contents (their stamped sha) genuinely changed.
+ARG BUILD_SHA=unknown
+ARG CS2_RELEASE_PATCHES=""
+
+# cs-platform-common: arrives through the NAMED build context
+# `common` (docker-compose.yml build.additional_contexts -> ../../common),
+# because the agent/ context cannot reach the repo-root common/. It lands at
+# /common, exactly where release_lib resolves its `../common/...` paths from
+# the /build workdir. Without the named context the build fails loudly.
+COPY --from=common . /common
+COPY pyproject.toml README.md /build/
+COPY src /build/src
+COPY packages/cs2-metric-contracts /build/packages/cs2-metric-contracts
+COPY packages/cs2-semantic-registry /build/packages/cs2-semantic-registry
+COPY packages/cs2-metric-compiler /build/packages/cs2-metric-compiler
+COPY scripts/release /build/scripts/release
+
+# Stamp (or, with CS2_RELEASE_PATCHES set, fully regenerate) versions + sha
+# BEFORE building the wheels, so every wheel carries its real version and
+# the commit it was built from. Runs as a module because agent/ must be on
+# sys.path for the `scripts.release` package to resolve.
+RUN if [ -n "$CS2_RELEASE_PATCHES" ]; then \
+      CS2_AGENT_BUILD_SHA="$BUILD_SHA" python -m scripts.release.generate_release --write; \
+    else \
+      CS2_AGENT_BUILD_SHA="$BUILD_SHA" python -m scripts.release.generate_release --write --stamp-only; \
+    fi
+
+# --no-deps: only the five first-party wheels; third-party deps resolve from
+# PyPI at runtime-stage install time. One invocation so a build failure in
+# any distribution fails the whole build.
+RUN python -m pip install --upgrade pip \
+    && python -m pip wheel --no-deps -w /wheels \
+       /common \
+       ./packages/cs2-metric-contracts \
+       ./packages/cs2-semantic-registry \
+       ./packages/cs2-metric-compiler \
+       .
+
+FROM python:3.12-slim
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/home/cs2agent
+
+WORKDIR /app
+
+COPY --from=builder /wheels /wheels
+
+# Install all five wheels in ONE pip invocation so the resolver sees the
+# sibling wheels satisfying the agent's exact == pins (lesson from Phase 2.5:
+# declared first-party deps force same-invocation installs). The agent wheel
+# carries the extras: planner (pydantic-ai for /ask), trino (default
+# production engine, rollback path), duckdb (duckdb compose
+# profile). The version component is CI-computed per build,
+# never a fixed literal, so the agent wheel is resolved via a glob into a
+# shell variable FIRST -- appending the [extras] suffix to a glob pattern
+# would make the shell read it as a glob character class and never expand.
+RUN python -m pip install --upgrade pip \
+    && AGENT_WHEEL="$(ls /wheels/cs2_analytics_agent-*-py3-none-any.whl)" \
+    && python -m pip install \
+       /wheels/cs_platform_common-*.whl \
+       /wheels/cs2_metric_contracts-*.whl \
+       /wheels/cs2_semantic_registry-*.whl \
+       /wheels/cs2_metric_compiler-*.whl \
+       "${AGENT_WHEEL}[planner,trino,duckdb]"
+
+# Create a non-root system user and group for running the agent.
+# UID/GID 10001 is arbitrary but avoids conflicts with common OS UIDs.
+# --create-home + an explicit --home-dir give this user a real $HOME so that
+# DuckDB's default extension_directory (~/.duckdb/extensions/<version>/<platform>)
+# resolves to the SAME path at image-build time (pre-bake step below) and at
+# container-runtime (DuckDbQueryClient in query_engine.py) -- both run as this
+# exact user with this exact $HOME.
+RUN groupadd --gid 10001 cs2agent \
+    && useradd --uid 10001 --gid cs2agent --shell /sbin/nologin \
+               --home-dir /home/cs2agent --create-home cs2agent
+
+# Create required writable directories and transfer ownership to the agent user.
+# Only these paths (plus $HOME, populated read-only by the pre-bake step below)
+# are writable; the rest of the filesystem is read-only at runtime (enforced via
+# docker-compose read_only + tmpfs). The duckdb compose profile additionally
+# mounts a dedicated spill volume and a read-only bootstrap-SQL mount at runtime
+# (docker-compose.yml), not created here.
+RUN mkdir -p /var/lib/cs2-agent/cache \
+             /var/lib/cs2-agent/findings \
+             /var/log/cs2-agent \
+    && chown -R cs2agent:cs2agent \
+             /var/lib/cs2-agent \
+             /var/log/cs2-agent \
+             /home/cs2agent
+
+USER cs2agent
+
+# Pre-bake the DuckDB httpfs + delta extensions into the image.
+#
+# DuckDbQueryClient._bootstrap_duckdb_connection() (query_engine.py) always runs
+# "INSTALL httpfs; LOAD httpfs" and "INSTALL delta; LOAD delta" on every fresh
+# base connection. The duckdb compose profile runs the container with
+# `read_only: true` (docker-compose.yml), so a cold INSTALL at runtime -- which
+# downloads and writes the .duckdb_extension binary under
+# $HOME/.duckdb/extensions/<duckdb-version>/<platform>/ -- would fail: no
+# network egress guaranteed, and no writable path to download into. Running the
+# identical INSTALL here, at build time, as the SAME user with the SAME $HOME
+# and the SAME duckdb version (pinned via pyproject.toml's `duckdb` extra),
+# populates that cache directory inside the image's read-only filesystem layer.
+# At runtime, "INSTALL httpfs"/"INSTALL delta" find the extension already
+# present locally and are a no-op: no network call, no write attempt.
+RUN python -c "\
+import duckdb, os; \
+con = duckdb.connect(':memory:'); \
+con.execute('INSTALL httpfs'); con.execute('LOAD httpfs'); \
+con.execute('INSTALL delta'); con.execute('LOAD delta'); \
+print('duckdb', duckdb.__version__, 'httpfs+delta pre-baked under', os.path.expanduser('~/.duckdb'))"
+
+# OPTIONAL registry-provenance label only -- NOT the mechanism that
+# binds a running process to its commit. That binding has two routes, both
+# read by the runtime (logging_config.resolve_build_sha): the compose
+# `environment: CS2_AGENT_BUILD_SHA` var (see docker-compose.yml's `agent`
+# and `agent-duckdb` services), and the _build_info.py
+# stamp baked into the wheel in the builder stage above from this same ARG.
+# This label exists purely so `docker inspect`/registry tooling can show
+# which commit an image was built from; an unset/default build gets a
+# harmless "unknown" label and CS2_AGENT_BUILD_SHA still resolves correctly
+# at runtime via the compose environment var.
+#
+# Placed here (after the expensive pip-install and DuckDB extension pre-bake
+# layers, not right after FROM) deliberately: BUILD_SHA changes on every
+# commit, so declaring the ARG/LABEL early would bust the Docker layer cache
+# for every downstream layer on every provenance-stamped build, forcing a
+# full pip-install + network extension re-download each time. Declaring it
+# last means a changed sha only invalidates this trivial final layer.
+ARG BUILD_SHA=unknown
+LABEL org.opencontainers.image.revision=$BUILD_SHA
+
+EXPOSE 8000
+
+CMD ["uvicorn", "cs2_analytics_agent.interfaces.api:app", "--host", "0.0.0.0", "--port", "8000"]
