@@ -1868,8 +1868,9 @@ class TeamStatesReconciliationResult:
 
 
 def _team_states_truth_round_count(team_states_path: Path) -> int | None:
-    """Physical round count implied by the MERGED team_states.parquet: the final (max-tick)
-    row(s)' `score` column, summed across every distinct `team` value.
+    """Physical round count implied by the MERGED team_states.parquet: the highest cumulative
+    score total reached at any tick, i.e. the `score` column summed across every distinct `team`
+    value at one tick, maximised over ticks (not the last tick of the last part).
 
     team_states is LONG-format (one row per (tick, team), NOT one row per tick with wide
     ct_score/t_score columns -- verified directly against real parser output, e.g.
@@ -1895,22 +1896,23 @@ def _team_states_truth_round_count(team_states_path: Path) -> int | None:
     table = pq.read_table(team_states_path, columns=["tick", "team", "score"])
     if table.num_rows == 0:
         return None
-    rows = table.to_pylist()
-    max_tick = max(_to_int(row.get("tick"), 0) for row in rows)
-    final_score_by_team: dict[Any, int] = {}
-    for row in rows:
-        if _to_int(row.get("tick"), 0) != max_tick:
-            continue
-        team = row.get("team")
-        score = _to_int(row.get("score"), 0)
-        # max(), not overwrite: guards against a pathological duplicate (team, max_tick) pair
+    # Highest cumulative score across the used parts: for every tick sum the teams' scores, then
+    # take the maximum over ticks. The last tick of the last part is NOT the end of the map when
+    # a recording ends with a round restore (the scoreboard drops back) or when the parts were
+    # concatenated in an order that does not end with the furthest recording.
+    score_by_tick_team: dict[tuple[int, Any], int] = {}
+    for row in table.to_pylist():
+        key = (_to_int(row.get("tick"), 0), row.get("team"))
+        # max(), not overwrite: guards against a pathological duplicate (team, tick) pair
         # (e.g. a benign parser re-emission) silently UNDER-counting if the later duplicate row
-        # happened to carry a lower/default value -- the highest observed score at the final
-        # tick for a team is always the correct one (score is monotonically non-decreasing).
-        final_score_by_team[team] = max(final_score_by_team.get(team, 0), score)
-    if not final_score_by_team:
+        # happened to carry a lower/default value.
+        score_by_tick_team[key] = max(score_by_tick_team.get(key, 0), _to_int(row.get("score"), 0))
+    if not score_by_tick_team:
         return None
-    return sum(final_score_by_team.values())
+    total_by_tick: dict[int, int] = {}
+    for (tick, _team), score in score_by_tick_team.items():
+        total_by_tick[tick] = total_by_tick.get(tick, 0) + score
+    return max(total_by_tick.values())
 
 
 def _reconcile_round_map_against_team_states_truth(
@@ -2088,6 +2090,178 @@ def _reconcile_round_map_against_team_states_truth(
     )
 
 
+SKIP_REASON_ABORTED_EARLIER_RECORDING = "aborted_earlier_recording"
+
+# A scoreboard that has not yet moved past one won round belongs to the start of a map. A part
+# whose lowest cumulative score total is at most this value was recorded from the map start.
+_MAP_START_MAX_SCORE_SUM = 1
+
+
+@dataclass(frozen=True)
+class SplitPartProgression:
+    """What one part's round_events say about where in the map, and when on the server, the part
+    was recorded. Built from content only, never from the part's file name.
+
+    min_score_sum / max_score_sum: lowest and highest cumulative score total (ct_score+t_score)
+        over the part's rounds.
+    min_round_start_count / max_round_start_count: range of the server's round counter
+        (`round_start_count`) over the part's rounds; None when the column is absent or empty.
+        The counter only grows while the server runs, so a part whose range lies entirely below
+        another part's range was recorded earlier.
+    """
+
+    min_score_sum: int
+    max_score_sum: int
+    min_round_start_count: int | None
+    max_round_start_count: int | None
+
+    @property
+    def starts_at_map_start(self) -> bool:
+        return self.min_score_sum <= _MAP_START_MAX_SCORE_SUM
+
+
+@dataclass
+class SplitPartSelection:
+    """Which parts a split merge uses and in which order.
+
+    used_indices: indices into the input part list, in merge order.
+    skipped: one entry per skipped part: `part_index`, `reason`, `covered_by` (index of the part
+        that covers the whole map).
+    reordered: True when `used_indices` is not the input order of the used parts.
+    """
+
+    used_indices: list[int]
+    skipped: list[dict[str, Any]] = field(default_factory=list)
+    reordered: bool = False
+
+
+def _summarize_part_progression(rows: Sequence[Mapping[str, Any]]) -> SplitPartProgression | None:
+    """Progression summary of one part's positive-round round_events rows; None when the part has
+    no usable rows."""
+    positive_rows = _filter_positive_rounds_ordered(rows)
+    if not positive_rows:
+        return None
+    score_sums = [_score_sum(row) for row in positive_rows]
+    round_start_counts = [
+        count for count in (_to_int(row.get("round_start_count"), 0) for row in positive_rows) if count > 0
+    ]
+    return SplitPartProgression(
+        min_score_sum=min(score_sums),
+        max_score_sum=max(score_sums),
+        min_round_start_count=min(round_start_counts) if round_start_counts else None,
+        max_round_start_count=max(round_start_counts) if round_start_counts else None,
+    )
+
+
+def select_split_parts(
+    progressions: Sequence[SplitPartProgression | None],
+) -> SplitPartSelection:
+    """Decide from content which parts to merge and in which order.
+
+    Needs the server round counter in every part: when any part has no rounds or no
+    `round_start_count`, nothing can be said about recording order and the input order is used
+    unchanged (the behaviour for parsers or fixtures that do not carry the counter).
+
+    1. A part is an ABORTED EARLIER RECORDING and is skipped when another part covers the whole
+       map: both parts start at the map start (cumulative score total at most one round), the
+       skipped part was recorded earlier (its whole round-counter range lies below the covering
+       part's range) and it never got as far (its highest score total is lower). The covering
+       part is the one with the highest score total among the candidates.
+    2. The remaining parts are put in recording order when at least one pair is out of order
+       (one part's round-counter range lies entirely below another's although it is listed
+       after it). Raises `parts_not_chronological` when the ranges of the parts overlap, so no
+       order can be derived.
+    3. In recording order, a later part that restarts at the map start and ends below an earlier
+       part's score is a scoreboard restart that no rule above resolves: raises
+       `scoreboard_restart` instead of letting the final-score gate report a misleading
+       misalignment.
+    """
+    part_count = len(progressions)
+    identity = SplitPartSelection(used_indices=list(range(part_count)))
+    if part_count < 2 or any(
+        progression is None or progression.min_round_start_count is None
+        for progression in progressions
+    ):
+        return identity
+    parts: list[SplitPartProgression] = [p for p in progressions if p is not None]
+
+    skipped: list[dict[str, Any]] = []
+    skipped_indices: set[int] = set()
+    for index, candidate in enumerate(parts):
+        if not candidate.starts_at_map_start:
+            continue
+        covering = [
+            other_index
+            for other_index, other in enumerate(parts)
+            if other_index != index
+            and other.starts_at_map_start
+            and candidate.max_round_start_count < other.min_round_start_count
+            and candidate.max_score_sum < other.max_score_sum
+        ]
+        if not covering:
+            continue
+        covered_by = max(covering, key=lambda other_index: parts[other_index].max_score_sum)
+        skipped_indices.add(index)
+        skipped.append(
+            {
+                "part_index": index,
+                "reason": SKIP_REASON_ABORTED_EARLIER_RECORDING,
+                "covered_by": covered_by,
+            }
+        )
+
+    remaining = [index for index in range(part_count) if index not in skipped_indices]
+
+    def _entirely_before(first: int, second: int) -> bool:
+        return parts[first].max_round_start_count < parts[second].min_round_start_count
+
+    out_of_order = any(
+        _entirely_before(later, earlier)
+        for position, earlier in enumerate(remaining)
+        for later in remaining[position + 1 :]
+    )
+    ordered = remaining
+    if out_of_order:
+        ordered = sorted(remaining, key=lambda index: parts[index].min_round_start_count)
+        for first, second in zip(ordered, ordered[1:]):
+            if not _entirely_before(first, second):
+                raise ValueError(
+                    "Split merge part order violation (parts_not_chronological): the parts are "
+                    "not listed in recording order and their server round-counter ranges "
+                    f"overlap (part {first}: {parts[first].min_round_start_count}-"
+                    f"{parts[first].max_round_start_count}, part {second}: "
+                    f"{parts[second].min_round_start_count}-{parts[second].max_round_start_count}), "
+                    "so no order can be derived. The merge must not be loaded."
+                )
+
+    for earlier, later in zip(ordered, ordered[1:]):
+        if (
+            _entirely_before(earlier, later)
+            and parts[later].starts_at_map_start
+            and parts[later].max_score_sum < parts[earlier].max_score_sum
+        ):
+            raise ValueError(
+                "Split merge part order violation (scoreboard_restart): a part recorded later "
+                f"(part {later}) restarts the scoreboard at the map start and ends at a score "
+                f"total of {parts[later].max_score_sum}, below the {parts[earlier].max_score_sum} "
+                f"reached by an earlier recording (part {earlier}); no part covers the whole map. "
+                "The merge must not be loaded."
+            )
+
+    return SplitPartSelection(
+        used_indices=ordered,
+        skipped=sorted(skipped, key=lambda entry: entry["part_index"]),
+        reordered=ordered != remaining,
+    )
+
+
+def select_split_parts_from_directories(part_dirs: Sequence[Path | str]) -> SplitPartSelection:
+    """Read each part's round_events and apply `select_split_parts`."""
+    return select_split_parts(
+        [_summarize_part_progression(_read_round_events_rows(Path(part_dir))) for part_dir in part_dirs]
+    )
+
+
 def normalize_split_candidate_parquet_directory(
     *,
     part_dirs: Sequence[Path | str],
@@ -2103,6 +2277,15 @@ def normalize_split_candidate_parquet_directory(
     the winning part's row per canonical round, and `event_id` is passthrough by default with a
     guarded `part_idx-<event_id>` fallback remap (applied consistently to all 3 event-id
     tables) if passthrough would leave the merged `event_index` non-unique.
+
+    Part selection: before anything is merged, `select_split_parts` decides from the parts'
+    content (cumulative scoreboard and the server round counter `round_start_count`, never the
+    file names) which parts are used and in which order. An aborted earlier recording of the
+    map is skipped when another part covers the whole map, parts listed out of recording order
+    are put in order, and a part order that cannot be derived or a later scoreboard restart
+    raises `parts_not_chronological` / `scoreboard_restart`. The outcome is recorded in
+    `normalization_stats['part_selection']`. The physical round count that the final-score gate
+    compares with is the highest cumulative score of the used parts.
 
     If no part contributes any usable `round_events.parquet` data at all (round map has zero
     canonical rounds), the merge falls back to legacy passthrough behavior (no round-map
@@ -2133,9 +2316,22 @@ def normalize_split_candidate_parquet_directory(
     never blocks); a `merged > truth` inflation or a duplicated score-sum among surviving rounds
     raises `map_misaligned` and blocks the load (the caller/DAG catches the ValueError).
     """
-    resolved_parts = [Path(part_dir) for part_dir in part_dirs]
-    if not resolved_parts:
+    input_parts = [Path(part_dir) for part_dir in part_dirs]
+    if not input_parts:
         raise ValueError("part_dirs cannot be empty")
+
+    # Part order and the end of the map come from content, not from file names: an aborted
+    # earlier recording of the map is left out when another part covers the whole map, and parts
+    # listed out of recording order are put in order (see `select_split_parts`).
+    part_selection = select_split_parts_from_directories(input_parts)
+    resolved_parts = [input_parts[index] for index in part_selection.used_indices]
+    for skipped_part in part_selection.skipped:
+        logger.warning(
+            "split_parquet_candidate_normalizer: skipping %s (%s); %s covers the whole map.",
+            input_parts[skipped_part["part_index"]].name,
+            skipped_part["reason"],
+            input_parts[skipped_part["covered_by"]].name,
+        )
 
     resolved_output_dir = Path(output_dir)
     resolved_output_dir.mkdir(parents=True, exist_ok=True)
@@ -2311,5 +2507,19 @@ def normalize_split_candidate_parquet_directory(
             # blocked); a "map_misaligned" outcome raises ValueError before this return is ever
             # reached, so that status value never actually appears here.
             "team_states_reconciliation": team_states_reconciliation,
+            # Which parts were merged and in which order; a skipped part is an aborted earlier
+            # recording of the map that another part covers in full.
+            "part_selection": {
+                "used_parts": [input_parts[index].name for index in part_selection.used_indices],
+                "skipped_parts": [
+                    {
+                        "part": input_parts[entry["part_index"]].name,
+                        "reason": entry["reason"],
+                        "covered_by": input_parts[entry["covered_by"]].name,
+                    }
+                    for entry in part_selection.skipped
+                ],
+                "reordered": part_selection.reordered,
+            },
         },
     }
