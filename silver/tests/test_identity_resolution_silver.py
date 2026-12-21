@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import duckdb
 import pytest
 
+from silver.pipeline import identity_resolution
 from silver.pipeline.config_loader import (
     BronzeConfig,
     CdfConfig,
@@ -319,10 +320,10 @@ def test_shared_package_path_helper_adds_existing_env_path_and_absent_is_safe(tm
     assert added == str(package_root.resolve())
     assert str(package_root.resolve()) in sys.path
 
-    # An earlier change removed the hardcoded C:\ absolute-path fallback, so when the
-    # configured env path is missing and no sibling CS_data_pipeline directory
-    # is found via the parent-walk, the helper must return None gracefully
-    # (not raise) rather than resolving to some other path.
+    # When the configured env path is missing and the parent-walk finds no package
+    # directory (anchored outside the checkout here), the helper returns None
+    # instead of raising or resolving to some other path.
+    monkeypatch.setattr(identity_resolution, "__file__", str(tmp_path / "silver" / "pipeline" / "identity_resolution.py"))
     monkeypatch.setenv("CS_IDENTITY_PACKAGE_PATH", str(tmp_path / "missing"))
     assert ensure_shared_identity_package_path() is None
 

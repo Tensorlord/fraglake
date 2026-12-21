@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import duckdb
 
 from silver.pipeline.config_loader import load_config
@@ -5,9 +7,11 @@ from silver.pipeline.duckdb_entity_pipelines import (
     FlashEventsDuckDBPipeline,
 )
 
+PIPELINE_DIR = Path(__file__).resolve().parent.parent / "pipeline"
+
 
 def test_flash_events_duckdb_uses_raw_seconds_for_team_flash():
-    config = load_config("pipeline/config_local.yaml")
+    config = load_config(str(PIPELINE_DIR / "config_local.yaml"))
     config.data_quality.clan_name_cleaning["enabled"] = False
     con = duckdb.connect(":memory:")
     pipeline = FlashEventsDuckDBPipeline(con, config)

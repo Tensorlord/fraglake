@@ -4,6 +4,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from silver.pipeline import map_name_repair
 from silver.pipeline.config_loader import load_config
 from silver.pipeline.map_name_repair import (
     MAP_NAME_REPAIR_REFERENCE_TABLE,
@@ -12,9 +13,11 @@ from silver.pipeline.map_name_repair import (
     register_map_name_repair_reference,
 )
 
+PIPELINE_DIR = Path(__file__).resolve().parent.parent / "pipeline"
+
 
 def _config():
-    return load_config("pipeline/config_local.yaml")
+    return load_config(str(PIPELINE_DIR / "config_local.yaml"))
 
 
 def test_expand_maps_played_rows_accepts_common_postgres_shapes():
@@ -82,9 +85,9 @@ def test_ensure_shared_map_package_path_adds_existing_env_path_and_absent_is_saf
     assert added == str(package_root.resolve())
     assert str(package_root.resolve()) in sys.path
 
-    # An earlier change removed the hardcoded C:\ absolute-path fallback, so when the
-    # configured env path is missing and no sibling CS_data_pipeline directory
-    # is found via the parent-walk, the helper must return None gracefully
-    # (not raise) rather than resolving to some other path.
+    # When the configured env path is missing and the parent-walk finds no package
+    # directory (anchored outside the checkout here), the helper returns None
+    # instead of raising or resolving to some other path.
+    monkeypatch.setattr(map_name_repair, "__file__", str(tmp_path / "silver" / "pipeline" / "map_name_repair.py"))
     monkeypatch.setenv("CS_IDENTITY_PACKAGE_PATH", str(tmp_path / "missing"))
     assert ensure_shared_map_package_path() is None

@@ -51,15 +51,16 @@ _ALIAS_INPUTS = (
 def ensure_shared_map_package_path(
     shared_package_path_env: str = "CS_IDENTITY_PACKAGE_PATH",
 ) -> Optional[str]:
-    """Add the CS_data_pipeline package root to sys.path when available.
+    """Add the cs_data_pipeline package root to sys.path when available.
 
     Resolution order: the ``shared_package_path_env`` environment variable
     (default ``CS_IDENTITY_PACKAGE_PATH``) first, then a parent-walk from this
-    module's own file looking for a sibling ``CS_data_pipeline`` directory.
-    There is no hardcoded absolute-path fallback. If the sibling layout differs
-    from what the parent-walk expects (e.g. a non-standard checkout location),
-    operators must set ``CS_IDENTITY_PACKAGE_PATH`` to the shared package root
-    explicitly. Returns ``None`` when nothing resolves.
+    module's own file looking for the directory that holds the package (see
+    :func:`silver.pipeline.shared_package_path.ensure_shared_package_path`).
+    There is no hardcoded absolute-path fallback. If the layout differs from
+    what the parent-walk expects, operators must set
+    ``CS_IDENTITY_PACKAGE_PATH`` to the shared package root explicitly.
+    Returns ``None`` when nothing resolves.
 
     Thin wrapper: the implementation now lives in
     :func:`silver.pipeline.shared_package_path.ensure_shared_package_path`. This
