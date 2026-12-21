@@ -44,10 +44,11 @@ from gold_pipeline.round_attributes import round_won_null_safe_sql
 
 
 def model(dbt, con):
-    # Phase-split marker: the v2 driver builds int-phase with
-    # --exclude tag:gold_v2_terminal and terminal-phase with
-    # --select tag:gold_v2_terminal in a SEPARATE dbt process. EVERY gold_v2
-    # python model must carry it (pinned by gold/tests/test_gold_v2_build_chain.py).
+    # 'gold_v2_terminal' marks a python terminal model. Where the v2 driver builds
+    # a window in two dbt processes (a Windows host, where a terminal sharing a
+    # process with the int set SIGSEGVs after its write; or --phase), it selects
+    # the terminals by this tag. EVERY gold_v2 python model must carry it (pinned
+    # by gold/tests/test_gold_v2_build_chain.py).
     dbt.config(materialized="table", tags=["gold_v2", "gold_v2_terminal"])
 
     window_start, window_end = require_window_dates()

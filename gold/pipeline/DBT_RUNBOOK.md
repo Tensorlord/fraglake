@@ -25,9 +25,9 @@ cp profiles.yml.example ~/.dbt/profiles.yml
 The profile has one target, `duckdb` (the default). The lake connection comes
 from the `OVH_S3_*` contract (`ENDPOINT_URL`, `ACCESS_KEY_ID`,
 `SECRET_ACCESS_KEY`, `REGION`, `BUCKET`); see
-`docs/development.md#configuration-and-secrets`. `DBT_THREADS` defaults to `1`
-because concurrent Delta writes on one node can corrupt state; override it only
-when deliberately testing concurrency.
+`docs/development.md#configuration-and-secrets`. `DBT_THREADS` defaults to `1`.
+The gold_v2 driver accepts more (each model writes its own table); a lake run
+sets it from the host configuration. The legacy layer builds with one thread.
 
 ## Lake Builds
 
@@ -46,7 +46,7 @@ dbt parse --target duckdb
 dbt ls --select tag:gold --target duckdb
 ```
 
-Keep `DBT_THREADS=1` for builds (concurrent Delta writes).
+Keep `DBT_THREADS=1` for builds of the legacy layer.
 
 Use `tag:gold` for enabled gold marts. The bare selector `gold` is not a
 supported acceptance selector in this project; in dbt 1.11 it matches no enabled

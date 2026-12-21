@@ -104,10 +104,10 @@ The rule behind the split: **bronze records what happened, silver decides what i
 | Demo acquisition | Not part of the public repository; the processing DAG is triggered externally with matches and demos already on the Airflow demo mount. |
 | Demo processing | Airflow DAG `cs2_demo_processing` (dynamic task mapping per demo with a cap on concurrent parse and upload tasks); a stricter sibling handles demos recorded in several parts. |
 | HLTV metadata | Not part of the public repository; the pipeline reads an existing `hltv_metadata_bronze` schema. |
-| Silver and gold builds | A daily silver DAG selects the changed dates and, through an Airflow Asset, triggers the gold DAG. Neither starts a container itself: both call the `lake_runs` supervisor, which runs one date window at a time in a container of the delivered commit as a detached, resumable run and records status. |
-| Maintenance | Delta compaction and orphan cleanup with retention floors, triggered by the gold DAG's Asset. |
+| Silver and gold builds | A daily silver DAG selects the changed dates and builds silver and then gold_v2 of each date window in one lake run; the gold DAG has no schedule and is for gold-only runs. Neither starts a container itself: both call the `lake_runs` supervisor, which runs each date window in a container of the delivered commit as a detached, resumable run and records status; how many run at once is a host setting. |
+| Maintenance | Delta compaction and orphan cleanup with retention floors for silver and bronze, triggered by the gold_v2 Airflow Asset. The silver DAG publishes it, with the silver Asset, after it has built live windows; a live run of the gold DAG publishes it too. |
 | ML | Weekly Airflow DAG retrains the map-prediction models in a container (so the pinned scientific stack cannot clash with Airflow's Python), registers candidates in MLflow `Staging` and produces go/no-go bundles; promotion is manual. |
-| Resource control | One lake run at a time (a `lake_runs` start lock and a one-slot Airflow pool); DuckDB memory, threads and spill and a container memory cap are set per run kind in the host configuration. |
+| Resource control | A `lake_runs` start lock admits up to `max_concurrent_runs` runs of one kind, never two that write the same dates; an Airflow pool with as many slots, where a silver window task takes one and every other lake task takes all. That limit, DuckDB memory, threads and spill and a container memory cap per run kind are set in the host configuration. |
 | Delivery | `platform_release` sends a commit to the host, builds its images, switches the `current` release and recreates the Airflow stack, refusing while work is active. |
 
 Windows are the unit of work: a window is a pure function of its inputs and owns its dates, so any window can be re-run after a failure, and a full rebuild runs from bronze to gold without re-parsing ([windowed rebuilds](components/data-lakehouse.md#windowed-idempotent-rebuilds)).
@@ -162,14 +162,14 @@ Each row is a decision, the reason, and the cost accepted.
 | Physical partition by `match_date` only | Per-map partitions would create very many tiny partitions | Slice deletes are predicates on ordinary columns, not partition drops |
 | Identity resolution as a pure, scored, explained function with scoped overrides | A wrong player or team join is the most expensive error; decisions must be reviewable and reproducible | More machinery than a lookup table; ambiguous cases go to review |
 | Config-first silver engine (`config.yaml`) and a linted gold semantic catalog | Behaviour changes are config edits; one definition per measure | A generic engine is harder to read than per-entity scripts |
-| DuckDB instead of Spark and Trino | The workloads fit on one node and the build already read and wrote through DuckDB and delta-rs; every extra service had to be run, secured and kept in sync | A single writer per Delta table (dbt runs with one thread) and memory-bound windows, absorbed by small idempotent windows |
+| DuckDB instead of Spark and Trino | The workloads fit on one node and the build already read and wrote through DuckDB and delta-rs; every extra service had to be run, secured and kept in sync | One host bounds memory and parallelism, absorbed by small idempotent windows; runs that write one table at the same time must own different dates |
 | Per-date overwrite with owned dates, windows selected from data | Any window is re-runnable; stale copies cannot survive; a scheduled run cannot silently become a full rebuild | Throughput comes from many small windows, and over object storage the cost is dominated by Delta snapshot loads and commits |
 | Gold stores atoms (counts and sums), not rates; identity carried as columns | Removes the class of bug where two dashboards compute "the same" rate over different rows; policies on unresolved identity are explicit per measure | Consumers compute ratios through the catalog instead of reading a ready-made column |
 | `gold_v2` built in a parallel prefix next to frozen legacy gold, compared by a parity harness | Consumers can migrate one at a time; differences are listed with reasons | Two generations coexist; not every consumer has moved |
 | Fail-closed configuration: one lake contract, no defaults, redacted secrets | Misconfiguration fails loudly and never leaks; tests inject their environment | More setup before anything runs |
 | Quality gates that fail instead of filter, with negative controls | A filter that silently thins data is worse than a failure; a check that cannot fail proves nothing | Some runs stop where a lenient pipeline would continue |
 | Ground-truth replay against HLTV scoreboards | Judges silver against an independent source rather than its own output | Needs HLTV exports and lake access, so it runs on the batch host, not in PR CI |
-| One lake run at a time on the host (start lock, one-slot pool, bounded memory) | Runs on a small, cheap server instead of a cluster | A refused start waits and relies on retries |
+| Few lake runs at once on one host (start lock, pool of as many slots, bounded memory) | Runs on a small, cheap server instead of a cluster | A refused start waits and relies on retries |
 | Airflow tasks never start lake containers themselves; they call `lake_runs` | Manual and scheduled builds take one code path with the same lock, images and secrets | The DAGs depend on the delivered release layout |
 | The LLM emits a typed intent, never SQL; registry pinned by checksum | Removes generated-SQL risk by structure; registry drift becomes a boot failure | Only declared metrics can be answered |
 | Agent shipped as five layered wheels with enforced one-way imports | Pure, testable layers; release of exactly the tested code | Lockstep install and generated version pins; a documented un-split procedure exists |
@@ -181,7 +181,7 @@ Each row is a decision, the reason, and the cost accepted.
 
 ## Known architectural limits
 
-- Single-writer Delta and one-thread dbt are deliberate; the platform scales by running more windows, not by parallelism.
+- One host and no cluster are deliberate; the platform scales only as far as that host's memory allows, with more date windows at once (`max_concurrent_runs`) and more gold dbt threads (`gold_dbt_threads`).
 - The `gold` to `gold_v2` migration is unfinished; the serving views, the agent's source views and several ML readers still use legacy marts.
 - Silver and gold builds run as scheduled or manually triggered windows, not as a streaming system.
 - The platform has only been exercised against one S3-compatible provider and one small host.

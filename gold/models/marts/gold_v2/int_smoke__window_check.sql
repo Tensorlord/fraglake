@@ -10,7 +10,7 @@
   — do NOT build on it, do NOT treat its columns as a contract.
 
   What it demonstrates (DD16): v2 int SQL reads silver DIRECTLY via
-  source('silver', ...) with gold_scope_predicate() as the FIRST CTE's filter
+  source('silver_window', ...) with gold_scope_predicate() as the FIRST CTE's filter
   so the match_date window pushes into the delta_scan partition pruning.
   No staging layer, no hand-inlined delta_scan strings.
   ============================================================================
@@ -28,7 +28,7 @@ WITH match_metadata_scoped AS (
         MAX(mm.event_name) AS event_name,
         MAX(mm.team1_name) AS team1_name,
         MAX(mm.team2_name) AS team2_name
-    FROM {{ source('silver', 'match_metadata') }} AS mm
+    FROM {{ source('silver_window', 'match_metadata') }} AS mm
     WHERE {{ gold_scope_predicate('mm') }}
     GROUP BY
         mm.match_id,

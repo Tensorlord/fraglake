@@ -1,8 +1,9 @@
 {
-  "version": 2,
+  "version": 3,
   "base_dir": "/srv/cs-platform",
   "docker_network": "host",
   "release_retention": 3,
+  "max_concurrent_runs": 1,
   "resources": {
     "silver": {
       "duckdb_threads": 2,
@@ -20,6 +21,7 @@
       "container_memory": "9g"
     }
   },
+  "gold_dbt_threads": 4,
   "airflow": {
     "bind_address": "192.0.2.10",
     "port": 8081,

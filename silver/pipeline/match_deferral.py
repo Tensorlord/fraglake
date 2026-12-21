@@ -486,9 +486,12 @@ def record_history(
     """Apply one run to the history table at ``table_path``.
 
     Nothing is written when nothing changes, so the table appears with the first held match. The write is based
-    on the version that was read: a commit made in between fails it, and the retry reads again.
+    on the version that was read: a commit made in between fails it, and the retry reads again. Runs of other
+    windows write the same table, so one of them may create it between the check and the write: that write fails
+    instead of replacing their records, and this run is applied to them.
     """
     from deltalake import DeltaTable, write_deltalake
+    from deltalake.exceptions import DeltaError
 
     def read_and_write() -> None:
         table = None
@@ -502,13 +505,18 @@ def record_history(
         # match_id keeps the type of the silver tables, as in dq_rejected_maps.
         match_id_type = pa.array([record["match_id"] for record in updated]).type
         schema = DEFERRED_MATCH_HISTORY_SCHEMA.set(0, pa.field("match_id", match_id_type))
-        write_deltalake(
-            table if table is not None else table_path,
-            pa.Table.from_pylist(updated, schema=schema),
-            mode="overwrite",
-            storage_options=storage_options,
-            post_commithook_properties=writer_post_commit_properties(),
-            configuration=load_properties() if table is None else None,
-        )
+        try:
+            write_deltalake(
+                table if table is not None else table_path,
+                pa.Table.from_pylist(updated, schema=schema),
+                mode="overwrite" if table is not None else "error",
+                storage_options=storage_options,
+                post_commithook_properties=writer_post_commit_properties(),
+                configuration=load_properties() if table is None else None,
+            )
+        except DeltaError:
+            if table is not None or not DeltaTable.is_deltatable(table_path, storage_options=storage_options):
+                raise
+            read_and_write()
 
     retry_with_backoff()(read_and_write)()

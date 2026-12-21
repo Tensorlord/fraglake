@@ -17,7 +17,7 @@
   projected here — the mart is identity-free by design, card §5).
 
   Same mart-local scoped-int rules as the other fact_*_scoped ints
-  (specs/_crosscutting.md pushdown invariant): source('silver', ...) only,
+  (specs/_crosscutting.md pushdown invariant): source('silver_window', ...) only,
   gold_scope_predicate in the FIRST CTE (partition pruning on the 20.3 GB /
   562M-row table), INNER JOIN int_run_scope on round keys.
 
@@ -65,7 +65,7 @@ WITH player_states_banded AS (
         ps.game_time,
         ps.round_time_from_freeze_end,
         ps.player_last_place_name
-    FROM {{ source('silver', 'player_states') }} AS ps
+    FROM {{ source('silver_window', 'player_states') }} AS ps
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON ps.match_id = rs.match_id
         AND ps.map_partition = rs.map_partition

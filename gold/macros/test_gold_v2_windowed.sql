@@ -6,8 +6,8 @@
   conventions): unwindowed tests compile to full-history scans. These three
   generic tests wrap the standard not_null / unique-combination /
   accepted_values checks in gold_scope_predicate_optional() — windowed runs
-  (dbt vars window_start_date/window_end_date present) prune to the window; a
-  no-vars run emits `true` (full history over the window-local table, safe
+  (DBT_WINDOW_START_DATE / DBT_WINDOW_END_DATE set) prune to the window; a
+  run without a window emits `true` (full history over the window-local table, safe
   because the ints are windowed rebuilds). All v2 ints carry match_date, which
   is the predicate column.
 

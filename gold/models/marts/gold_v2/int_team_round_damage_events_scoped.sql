@@ -9,7 +9,7 @@
   collapses to team-round itself).
 
   Mart-local scoped ints follow every int rule (specs/int_intermediates.md §2,
-  _crosscutting.md pushdown invariant): source('silver', ...) only,
+  _crosscutting.md pushdown invariant): source('silver_window', ...) only,
   gold_scope_predicate in the FIRST CTE (partition pruning),
   INNER JOIN int_run_scope on round keys (round-scope + rejected-maps
   inheritance).
@@ -31,7 +31,7 @@ WITH damage_events_scoped AS (
         de.attacker_team,
         de.health_damage,
         de.is_team_damage
-    FROM {{ source('silver', 'damage_events') }} AS de
+    FROM {{ source('silver_window', 'damage_events') }} AS de
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON de.match_id = rs.match_id
         AND de.map_partition = rs.map_partition

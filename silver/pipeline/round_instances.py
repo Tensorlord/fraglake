@@ -141,20 +141,35 @@ def _relation_exists(con: duckdb.DuckDBPyConnection, name: str) -> bool:
         return False
 
 
-def _source_columns(con: duckdb.DuckDBPyConnection, path: str) -> Optional[set]:
+# Name of the run's own copy of the window's rows of the bronze table at a path, or None to read the lake.
+RelationFor = Callable[[str], Optional[str]]
+
+
+def _no_relation(path: str) -> Optional[str]:
+    return None
+
+
+def _scan_source(path: str, relation_for: RelationFor) -> str:
+    relation = relation_for(path)
+    return relation if relation is not None else f"delta_scan('{_quote(path)}')"
+
+
+def _source_columns(
+    con: duckdb.DuckDBPyConnection, path: str, relation_for: RelationFor = _no_relation
+) -> Optional[set]:
     try:
-        rows = con.execute(f"DESCRIBE SELECT * FROM delta_scan('{_quote(path)}')").fetchall()
+        rows = con.execute(f"DESCRIBE SELECT * FROM {_scan_source(path, relation_for)}").fetchall()
     except Exception as exc:  # table missing or not readable on this connection
         logger.info("round-instance source %s not readable: %s", path, exc)
         return None
     return {row[0] for row in rows}
 
 
-def _normalized_scan(path: str) -> str:
+def _normalized_scan(path: str, relation_for: RelationFor = _no_relation) -> str:
     """Bronze scan with the silver map_partition normalisation (0 -> 1) applied."""
     return (
         f"(SELECT * EXCLUDE (map_partition), {normalized_map_partition_projection_sql()} "
-        f"FROM delta_scan('{_quote(path)}')) AS bronze_scan"
+        f"FROM {_scan_source(path, relation_for)}) AS bronze_scan"
     )
 
 
@@ -164,6 +179,7 @@ def _source_select(
     columns: set,
     date_where: str,
     select_exprs: str,
+    relation_for: RelationFor = _no_relation,
 ) -> Optional[str]:
     """SELECT over one bronze source, or None when a needed column is missing."""
     needed = _SOURCE_COLUMNS[entity]
@@ -175,7 +191,7 @@ def _source_select(
     if date_where:
         clauses.append(date_where)
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    return f"SELECT {select_exprs} FROM {_normalized_scan(path)} {where}"
+    return f"SELECT {select_exprs} FROM {_normalized_scan(path, relation_for)} {where}"
 
 
 def ensure_registry(
@@ -185,8 +201,12 @@ def ensure_registry(
     scan_available: Callable[[str], bool],
     date_where: str,
     signature: str,
+    relation_for: RelationFor = _no_relation,
 ) -> RegistryStatus:
-    """Build (or reuse) the run-global registry from bronze. Idempotent per signature."""
+    """Build (or reuse) the run-global registry from bronze. Idempotent per signature.
+
+    ``relation_for`` names the run's own copy of the window's rows of a bronze table (None: scan the lake).
+    """
     if _relation_exists(con, INSTANCES_TABLE) and _relation_exists(con, _SIGNATURE_TABLE):
         existing = con.execute(f"SELECT signature FROM {_SIGNATURE_TABLE}").fetchone()
         if existing and existing[0] == signature:
@@ -195,7 +215,11 @@ def ensure_registry(
     round_events_path = bronze_paths["round_events"]
     if not scan_available(round_events_path):
         return RegistryStatus(False, "bronze_round_events_unavailable")
-    cols = {name: _source_columns(con, path) for name, path in bronze_paths.items() if scan_available(path)}
+    cols = {
+        name: _source_columns(con, path, relation_for)
+        for name, path in bronze_paths.items()
+        if scan_available(path)
+    }
     re_cols = cols.get("round_events")
     if not re_cols or not set(_SOURCE_COLUMNS["round_events"]) <= re_cols:
         return RegistryStatus(False, "bronze_round_events_unavailable")
@@ -207,6 +231,7 @@ def ensure_registry(
         "round_events", round_events_path, re_cols, date_where,
         "match_id, map_partition, round_num, start_tick, end_tick"
         + (", ct_score, t_score" if has_scores else ""),
+        relation_for,
     )
     # ``eff_round`` is the round of the row: a non-empty row labelled 1 whose
     # score sum S is 2 or more is round S (bronze labels a later round 1 when a demo part
@@ -311,7 +336,8 @@ QUALIFY ROW_NUMBER() OVER (
         if not source_cols:
             continue
         select = _source_select(
-            entity, path, source_cols, date_where, "match_id, map_partition, round_num, round_start_tick"
+            entity, path, source_cols, date_where, "match_id, map_partition, round_num, round_start_tick",
+            relation_for,
         )
         if select is not None:
             label_selects.append(select)
@@ -366,6 +392,7 @@ GROUP BY l.match_id, l.map_partition
             "kill_events", bronze_paths["kill_events"], kill_cols, date_where,
             "match_id, map_partition, round_start_tick, tick, killer_steam_id, victim_steam_id, "
             "killer_name, victim_name, weapon_type",
+            relation_for,
         )
         if kill_cols
         else None
@@ -511,6 +538,7 @@ def ensure_event_index_map(
     event_index_path: str,
     date_where: str,
     signature: str,
+    relation_for: RelationFor = _no_relation,
 ) -> RegistryStatus:
     """``(match_id, map_partition, event_id) -> (round_start_tick, tick)`` from bronze event_index."""
     if _relation_exists(con, EVENT_INDEX_TABLE):
@@ -519,7 +547,7 @@ def ensure_event_index_map(
         ).fetchone() if _relation_exists(con, _SIGNATURE_TABLE) else None
         if existing and existing[0] == signature:
             return RegistryStatus(True)
-    cols = _source_columns(con, event_index_path)
+    cols = _source_columns(con, event_index_path, relation_for)
     needed = {"match_id", "map_partition", "event_id", "round_start_tick", "tick"}
     if not cols or not needed <= cols:
         return RegistryStatus(False, "bronze_event_index_unavailable")
@@ -535,7 +563,7 @@ def ensure_event_index_map(
 CREATE TEMP TABLE {EVENT_INDEX_TABLE} AS
 SELECT match_id, map_partition, event_id,
        MIN(round_start_tick) AS round_start_tick, MIN(tick) AS tick
-FROM {_normalized_scan(event_index_path)}
+FROM {_normalized_scan(event_index_path, relation_for)}
 {where}
 GROUP BY match_id, map_partition, event_id
 """

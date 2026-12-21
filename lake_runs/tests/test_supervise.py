@@ -7,6 +7,7 @@ that dumps its environment, so the test reads exactly what each command would re
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -53,6 +54,7 @@ def _layout(tmp_path: Path) -> ContainerLayout:
         pipeline_dir=repo / "CS_data_pipeline",
         common_dir=repo / "cs-platform-common",
         gold_dir=gold,
+        silver_libraries_dir=repo / "silver-venv",
         run_dir=run_dir,
         work_dir=tmp_path / "work",
         temporary_dir=tmp_path / "tmp",
@@ -71,6 +73,7 @@ def _spec(kind: str, **overrides) -> RunSpec:
         silver_source=None if kind == "silver" else "live",
         select_mode=None,
         gold_tests=False,
+        dbt_threads=3 if kind == "gold" else None,
         duckdb_threads=2,
         duckdb_memory_limit="6GB",
     )
@@ -316,7 +319,8 @@ def test_scratch_gold_run_pins_every_write_prefix_and_runs_from_a_throwaway_copy
     assert env["GOLD_PREFIX"] == "scratch/lake-runs/smoke/gold"
     assert env["SILVER_PREFIX"] == "scratch/lake-runs/smoke/silver"
     assert env["DBT_TARGET"] == "duckdb"
-    assert env["DBT_THREADS"] == "1"
+    assert env["DBT_THREADS"] == "3"
+    assert env["PYTHONFAULTHANDLER"] == "1"
     assert env["DBT_PROFILES_DIR"] == str(project)
     # dbt logs and compiled artifacts hold the secret DDL: they stay on the temporary filesystem.
     for name in ("DBT_LOG_PATH", "DBT_TARGET_PATH"):
@@ -601,3 +605,134 @@ def test_baked_duckdb_extensions_are_visible_under_the_temporary_home(tmp_path):
     assert (Path(environ["HOME"]) / ".duckdb" / "extensions" / "marker").read_text(
         encoding="utf-8"
     ) == "x"
+
+
+# ---------------------------------------------------------------------------
+# silver then gold in one run
+# ---------------------------------------------------------------------------
+TWO_WINDOWS = [("2026-04-01", "2026-04-07"), ("2026-04-08", "2026-04-10")]
+
+
+def _silver_gold_spec(**overrides) -> RunSpec:
+    values = dict(
+        scratch="smoke",
+        silver_source=None,
+        dbt_threads=3,
+        gold_duckdb_threads=4,
+        gold_duckdb_memory_limit="5GB",
+    )
+    values.update(overrides)
+    return _spec("silver-gold", **values)
+
+
+def test_each_window_builds_silver_then_gold_from_the_copy_silver_kept(tmp_path):
+    layout = _layout(tmp_path)
+
+    code, document = _run(
+        layout, _silver_gold_spec(windows=TWO_WINDOWS), _environment(tmp_path), Commands()
+    )
+
+    assert code == 0 and document["state"] == "succeeded"
+    assert [step["name"] for step in document["steps"]] == [
+        "2026-04-01_2026-04-07_silver",
+        "2026-04-01_2026-04-07_gold",
+        "2026-04-08_2026-04-10_silver",
+        "2026-04-08_2026-04-10_gold",
+    ]
+    silver, gold, later_silver, later_gold = _dumps(layout, document)
+    copy = silver["env"]["SILVER_WINDOW_COPY_DIRECTORY"]
+    later_copy = later_silver["env"]["SILVER_WINDOW_COPY_DIRECTORY"]
+    assert copy != later_copy
+    assert Path(copy).is_relative_to(layout.work_dir)
+    assert gold["argv"] == [
+        "python3", "scripts/rebuild_gold_v2_dbt_weekly.py",
+        "--start", "2026-04-01", "--end", "2026-04-07",
+        "--silver-source-dir", copy,
+    ]  # fmt: skip
+    assert later_gold["argv"][-2:] == ["--silver-source-dir", later_copy]
+
+    scratch = "scratch/lake-runs/smoke"
+    assert document["write_prefix"] == f"{scratch}/silver"
+    assert document["gold_write_prefix"] == f"{scratch}/gold_v2"
+    assert silver["env"]["SILVER_OUTPUT_PREFIX"] == f"s3a://lake-bucket/{scratch}/silver"
+    assert (silver["env"]["MATCH_DATE_FROM"], silver["env"]["MATCH_DATE_TO"]) == TWO_WINDOWS[0]
+    assert gold["env"]["SILVER_PREFIX"] == f"{scratch}/silver"
+    assert gold["env"]["GOLD_V2_PREFIX"] == f"{scratch}/gold_v2"
+    assert gold["env"]["GOLD_PREFIX"] == f"{scratch}/gold"
+    assert "SILVER_OUTPUT_PREFIX" not in gold["env"]
+
+    # Each layer has its own libraries and DuckDB resources.
+    assert silver["env"]["PATH"].startswith(str(layout.silver_libraries_dir / "bin") + os.pathsep)
+    assert gold["env"]["PATH"] == "/usr/bin:/bin"
+    assert (silver["env"]["DUCKDB_THREADS"], silver["env"]["DUCKDB_MEMORY_LIMIT"]) == ("2", "6GB")
+    assert gold["env"]["DUCKDB_MEMORY_LIMIT"] == "5GB"
+    assert gold["env"]["DBT_THREADS"] == "3"
+    profile = yaml.safe_load(
+        (layout.temporary_dir / "gold" / "profiles.yml").read_text(encoding="utf-8")
+    )
+    assert profile["gold_layer"]["outputs"]["duckdb"]["settings"]["threads"] == 4
+
+
+def test_a_live_silver_gold_run_writes_both_live_prefixes(tmp_path):
+    layout = _layout(tmp_path)
+    spec = _silver_gold_spec(scratch=None, write_live="silver", write_live_gold="warehouse/gold_v2")
+
+    _, document = _run(layout, spec, _environment(tmp_path), Commands())
+
+    silver, gold = _dumps(layout, document)
+    assert silver["env"]["SILVER_OUTPUT_PREFIX"] == "s3a://lake-bucket/silver"
+    assert (gold["env"]["SILVER_PREFIX"], gold["env"]["GOLD_V2_PREFIX"]) == ("silver", "warehouse/gold_v2")
+
+
+def test_the_window_copy_is_removed_after_its_gold_step_and_a_failed_gold_ends_the_run(tmp_path):
+    layout = _layout(tmp_path)
+    gold_exits = [0, 3]
+
+    def command(argv):
+        if argv[0] == "bash":
+            # A silver step: exit 9 when a copy of an earlier window is still there.
+            script = (
+                "import os, pathlib, sys\n"
+                "copy = pathlib.Path(os.environ['SILVER_WINDOW_COPY_DIRECTORY'])\n"
+                "left = list(copy.parent.glob('*'))\n"
+                "copy.mkdir(parents=True)\n"
+                "(copy / 'rows').write_text('x')\n"
+                "sys.exit(9 if left else 0)\n"
+            )
+        else:
+            copy = argv[argv.index("--silver-source-dir") + 1]
+            code = gold_exits.pop(0)
+            script = (
+                "import pathlib, sys\n"
+                f"sys.exit({code} if pathlib.Path({copy!r}, 'rows').is_file() else 4)\n"
+            )
+        return [sys.executable, "-c", script]
+
+    _prepare(layout, _silver_gold_spec(windows=TWO_WINDOWS))
+
+    assert supervise.supervise(layout, _environment(tmp_path), command=command) == 1
+
+    document = status.read(layout.run_dir / "status.json")
+    assert [step["exit_code"] for step in document["steps"]] == [0, 0, 0, 3]
+    assert "2026-04-08_2026-04-10_gold" in document["error"]
+    assert list(layout.work_dir.iterdir()) == []
+
+
+def test_a_failed_silver_step_leaves_gold_unbuilt(tmp_path):
+    layout = _layout(tmp_path)
+
+    _, document = _run(layout, _silver_gold_spec(), _environment(tmp_path), Commands(1))
+
+    assert [step["state"] for step in document["steps"]] == ["failed", "not_run"]
+
+
+def test_a_refused_gold_variable_stops_a_silver_gold_run_before_silver_writes(tmp_path):
+    layout = _layout(tmp_path)
+    commands = Commands()
+
+    code, document = _run(
+        layout, _silver_gold_spec(), _environment(tmp_path, GOLD_V2_BUCKET="elsewhere"), commands
+    )
+
+    assert code == 1 and "GOLD_V2_BUCKET" in document["error"]
+    assert commands.planned == []

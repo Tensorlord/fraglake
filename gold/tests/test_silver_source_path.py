@@ -162,6 +162,49 @@ def test_rejected_maps_exclusion_reads_the_silver_source(scratch_parse) -> None:
     )
 
 
+def test_gold_v2_rejected_map_keys_read_the_silver_window_and_feed_the_round_spine(scratch_parse) -> None:
+    # The gold_v2 chain excludes rejected maps through int_rejected_map_keys (window-scoped). It reads
+    # the same two silver tables as the legacy key model, as the window slice the run prefetched
+    # (silver_window), so it scans no lake table; int_round_base anti-joins it and no gold_v2 model
+    # depends on the legacy one.
+    manifest, _ = scratch_parse
+    keys = manifest.nodes["model.gold_layer.int_rejected_map_keys"]
+    assert set(keys.depends_on.nodes) == {
+        "source.gold_layer.silver_window.dq_rejected_maps",
+        "source.gold_layer.silver_window.round_events",
+    }
+    round_base = manifest.nodes["model.gold_layer.int_round_base"]
+    assert "model.gold_layer.int_rejected_map_keys" in round_base.depends_on.nodes
+    legacy = "model.gold_layer.gold_rejected_maps_keys"
+    gold_v2_depending_on_legacy = sorted(
+        node.name
+        for node in manifest.nodes.values()
+        if node.resource_type.value in ("model", "test")
+        and "gold_v2" in node.tags
+        and legacy in node.depends_on.nodes
+    )
+    assert gold_v2_depending_on_legacy == []
+
+
+def test_no_gold_v2_model_or_test_depends_on_a_silver_lake_source(scratch_parse) -> None:
+    # Every silver read of the gold_v2 chain goes through the prefetched silver_window source: a
+    # node that depends on a ``silver`` source scans the lake (all of the table, or a table's
+    # history) in every window. The legacy layer (tag gold, not gold_v2) keeps its reads.
+    manifest, _ = scratch_parse
+    silver_sources = {
+        unique_id for unique_id, source in manifest.sources.items() if source.source_name == "silver"
+    }
+    assert silver_sources, "the silver source is no longer in the manifest"
+    reading_the_lake = sorted(
+        node.name
+        for node in manifest.nodes.values()
+        if node.resource_type.value in ("model", "test")
+        and "gold_v2" in node.tags
+        and silver_sources & set(node.depends_on.nodes)
+    )
+    assert reading_the_lake == []
+
+
 def test_python_helper_resolves_the_same_location_as_the_dbt_sources(
     default_parse, scratch_parse, slashed_parse, monkeypatch: pytest.MonkeyPatch
 ) -> None:

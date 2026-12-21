@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
 # Names the host configuration file when no --config argument is given.
 HOST_CONFIG_VARIABLE = "CS_PLATFORM_HOST_CONFIG"
 # Under base_dir: one source tree per delivered release.
@@ -42,10 +42,15 @@ _TOP_KEYS = (
     "base_dir",
     "docker_network",
     "release_retention",
+    "max_concurrent_runs",
     "resources",
+    "gold_dbt_threads",
     "airflow",
 )
 _ID_MAX = 65534
+# Concurrent commits to one Delta table were measured with up to this many writers; from three on,
+# a commit now and then runs out of delta-rs' own retries.
+_MAX_CONCURRENT_RUNS = 8
 
 _NETWORK = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _DUCKDB_SIZE = re.compile(r"([1-9][0-9]*)(MB|GB|MiB|GiB)")
@@ -84,7 +89,11 @@ class HostConfig:
     base_dir: PurePosixPath
     docker_network: str
     release_retention: int
+    # Lake runs of one kind that may run at once; each takes its own memory cap.
+    max_concurrent_runs: int
     resources: dict[str, Resources]
+    # dbt threads of a gold run: models built and written at the same time.
+    gold_dbt_threads: int
     airflow: AirflowSettings
 
 
@@ -126,6 +135,11 @@ def _bytes(value: Any, name: str, grammar: re.Pattern[str]) -> int:
             f"{name} is not a memory size such as {'6GB' if 'B' in grammar.pattern else '9g'}"
         )
     return int(match.group(1)) * _UNIT_BYTES[match.group(2)]
+
+
+def container_memory_bytes(size: str) -> int:
+    """A container memory size of the host configuration (``9g``) in bytes."""
+    return _bytes(size, "container_memory", _CONTAINER_SIZE)
 
 
 def _address(value: Any, name: str) -> str:
@@ -187,9 +201,13 @@ def load_config(path: Path | str) -> HostConfig:
         base_dir=_path(document["base_dir"], "base_dir"),
         docker_network=_text(document["docker_network"], "docker_network", _NETWORK),
         release_retention=_integer(document["release_retention"], "release_retention", 1, 100),
+        max_concurrent_runs=_integer(
+            document["max_concurrent_runs"], "max_concurrent_runs", 1, _MAX_CONCURRENT_RUNS
+        ),
         resources={
             name: _resources(sections[name], f"resources.{name}") for name in RESOURCE_SECTIONS
         },
+        gold_dbt_threads=_integer(document["gold_dbt_threads"], "gold_dbt_threads", 1, 1024),
         airflow=_airflow(document["airflow"]),
     )
 

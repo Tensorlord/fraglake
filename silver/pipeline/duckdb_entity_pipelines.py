@@ -21,10 +21,10 @@ from __future__ import annotations
 import contextlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
+from functools import partial
 import logging
-import re
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 import duckdb
 import pyarrow as pa
@@ -32,13 +32,11 @@ import pyarrow.dataset as ds
 
 from . import non_player_detection, round_instances
 from .config_loader import PipelineConfig
-from .delta_table_properties import load_properties
 from .duckdb_base_pipeline import AUTHORITATIVE_PLAYER_STATE_COLUMNS, DuckDBBaseEntityPipeline
 from .duckdb_partition_normalization import (
     normalize_map_partition_projection_exprs,
     normalized_map_partition_projection_sql,
 )
-from .retry_utils import retry_with_backoff
 from .duckdb_type_helpers import (
     build_case_when_sql,
     map_remove_knife_sql,
@@ -53,7 +51,18 @@ from ..enum_mappings import (
     BOMB_SITE_MAP,
     ROUND_END_REASON_MAP,
 )
-from .duplicate_recordings import BRONZE_KILL_COLUMNS, find_duplicate_recordings
+from .duplicate_recordings import find_duplicate_recordings
+from .map_kill_signatures import (
+    BRONZE_KILL_COLUMNS,
+    SIGNATURE_TABLE_NAME,
+    MapSignatures,
+    in_window,
+    load_kill_sequences_sql,
+    refresh_map_signatures,
+)
+from .delta_snapshots import partition_files
+from .run_outputs import OutputTable, Replace
+from .window_sources import WindowSourceTable
 from .identity_resolution import (
     IDENTITY_OBSERVATIONS_TABLE,
     PLAYER_IDENTITY_MAP_TABLE,
@@ -90,13 +99,14 @@ from .rejected_maps_purge import (
     PURGED_SILVER_TABLES,
     purge_rejected_maps,
     purged_map_keys,
+    rows_kept,
 )
 
 logger = logging.getLogger(__name__)
 
 # dq_rejected_maps reads its 10 silver sources over S3: the reads are latency-bound, so they overlap.
 _DQ_SOURCE_READ_WORKERS = 5
-# The duplicate-recording check reads every file of bronze kill_events (hundreds of small files): the read is
+# Reading the bronze kill rows of a set of dates (the map signatures) reads many small files: the read is
 # latency-bound, so many files are in flight at once, on as many Arrow I/O threads.
 _BRONZE_KILL_READ_IO_THREADS = 24
 _BRONZE_KILL_READ_FILES = 32
@@ -126,53 +136,23 @@ def _round_end_reason_case(col: str) -> str:
     return build_case_when_sql(col, ROUND_END_REASON_MAP, "Unknown")
 
 
-class DayChunkBatcher:
-    """Collect the chunk tables of one ``match_date`` and release them as one table to write.
-
-    Every release is one Delta commit, and each commit costs a snapshot load of the
-    target table (seconds over S3). ``add`` hands back the batches that must be
-    written now, in write order; ``drain`` hands back the rest at the end of the run.
-    A batch holds the chunks of a single date, in arrival order, and at most
-    ``max_rows`` rows unless a single chunk is larger. ``max_rows`` None releases every
-    chunk on its own (one commit per chunk).
-    """
-
-    def __init__(self, max_rows: Optional[int]) -> None:
-        self._max_rows = max_rows or 0
-        self._day: Optional[str] = None
-        self._tables: List[pa.Table] = []
-        self._rows = 0
-
-    def _take(self) -> Tuple[str, pa.Table]:
-        batch = (self._day, pa.concat_tables(self._tables))
-        self._day, self._tables, self._rows = None, [], 0
-        return batch
-
-    def add(self, day: str, table: pa.Table) -> List[Tuple[str, pa.Table]]:
-        released: List[Tuple[str, pa.Table]] = []
-        if self._tables and (
-            day != self._day
-            or not table.schema.equals(self._tables[0].schema)
-            or self._rows + table.num_rows > self._max_rows
-        ):
-            released.append(self._take())
-        self._day = day
-        self._tables.append(table)
-        self._rows += table.num_rows
-        if self._rows >= self._max_rows:
-            released.append(self._take())
-        return released
-
-    def drain(self) -> List[Tuple[str, pa.Table]]:
-        return [self._take()] if self._tables else []
-
-
 # ---------------------------------------------------------------------------
-# Shared Arrow-backed day-chunked helper
+# Shared day-batch pipeline
 # ---------------------------------------------------------------------------
 
 class _ArrowDayChunkedEntityPipeline(DuckDBBaseEntityPipeline):
-    """Read Delta bronze via delta-rs and process one match_date/match_id chunk at a time."""
+    """One transform query per ``match_date``, its result handed to the run's outputs in bounded batches.
+
+    For the entities whose day is too large to hold twice. The bronze rows of the day are a view:
+    over the run's window source when there is one, so no copy of the day is made in Python and the
+    query spills to the run's temp directory under the DuckDB memory limit. The result streams out
+    in tables of ``_RESULT_BATCH_ROWS`` rows (about 0.2 GB at 400 bytes per row), each moved to the
+    run's output table on local disk, so the memory held for the output does not grow with the day.
+
+    Every step of the transform (round instances, clan cleaning, dedup, round numbering) is scoped by
+    ``match_id`` and ``map_partition``, so a day in one query gives the rows that one query per match
+    would give.
+    """
 
     def __init__(self, con: duckdb.DuckDBPyConnection, config: PipelineConfig, entity_name: str, **kw):
         super().__init__(con, config, entity_name, **kw)
@@ -181,63 +161,43 @@ class _ArrowDayChunkedEntityPipeline(DuckDBBaseEntityPipeline):
 
     def _discover_chunk_specs(self) -> Tuple[List[Tuple[str, str]], int]:
         delta_table = self._get_delta_table()
-        file_uris = delta_table.file_uris(partition_filters=self._build_partition_filters())
-        days = sorted(
-            {
-                match.group(1)
-                for uri in file_uris
-                for match in [re.search(r"/match_date=([^/]+)/", uri)]
-                if match is not None
-            }
-        )
+        days = self._bronze_partition_days(delta_table, self._build_partition_filters())
 
         chunk_specs: List[Tuple[str, str]] = []
         bronze_count = 0
         for day in days:
-            key_table = delta_table.to_pyarrow_table(
+            key_table = self._read_bronze_arrow(
+                delta_table,
                 partitions=[("match_date", "=", day)],
                 columns=["match_date", "match_id"],
             )
             bronze_count += key_table.num_rows
             match_ids = sorted(
-                {
-                    str(value)
-                    for value in key_table.column("match_id").to_pylist()
-                    if value is not None
-                }
+                str(value)
+                for value in key_table.column("match_id").unique().to_pylist()
+                if value is not None
             )
             chunk_specs.extend((day, match_id) for match_id in match_ids)
         return chunk_specs, bronze_count
 
-    def _load_chunk(self, match_date_value: str, match_id_value: str) -> pa.Table:
-        match_id_filter_value: Any
-        try:
-            match_id_filter_value = int(match_id_value)
-        except ValueError:
-            match_id_filter_value = match_id_value
-
-        return self._get_delta_table().to_pyarrow_table(
-            partitions=[("match_date", "=", match_date_value)],
-            columns=self._get_arrow_source_columns(),
-            filters=ds.field("match_id") == match_id_filter_value,
-        )
-
     def _load_day_source(self, match_date_value: str) -> pa.Table:
-        return self._get_delta_table().to_pyarrow_table(
+        return self._read_bronze_arrow(
+            self._get_delta_table(),
             partitions=[("match_date", "=", match_date_value)],
             columns=self._get_arrow_source_columns(),
         )
 
     def _get_authoritative_source_columns(self) -> List[str]:
         if self._authoritative_source_columns is None:
-            self._authoritative_source_columns = [
-                field.name for field in self._get_authoritative_delta_table().schema().fields
-            ]
+            self._authoritative_source_columns = self._table_column_names(
+                self._get_authoritative_delta_table()
+            )
         return list(self._authoritative_source_columns)
 
     def _load_authoritative_day(self, match_date_value: str) -> pa.Table:
         source_columns = self._get_authoritative_source_columns()
-        authority_table = self._get_authoritative_delta_table().to_pyarrow_table(
+        authority_table = self._read_bronze_arrow(
+            self._get_authoritative_delta_table(),
             partitions=[("match_date", "=", match_date_value)],
             columns=self._get_authoritative_arrow_columns(source_columns),
         )
@@ -293,20 +253,58 @@ SELECT
 FROM {source_relation}
 """.strip()
 
-    def _prepare_day_shared_state(self, match_date_value: str) -> None:
+    def _build_day_source_sql(self, match_date_value: str, rows_relation: str) -> str:
+        """SELECT of the transform source over ``rows_relation``, the bronze rows of one day."""
+        return self._build_projected_source_sql(rows_relation)
+
+    def _register_day_source(self, match_date_value: str) -> str:
+        """View of the projected bronze rows of one ``match_date``; returns its name.
+
+        Rows without a ``match_id`` belong to no match and are left out. The window source is
+        queried in place; without one the day is read from the Delta table into Arrow.
+        """
+        arrow_view = f"_bronze_{self.entity_name}_day_arrow"
+        rows_view = f"_bronze_{self.entity_name}_day_source_raw"
+        day_source_view = f"_bronze_{self.entity_name}_day_source"
+        self._clear_day_shared_views()
+
+        table = self._get_delta_table()
+        if isinstance(table, WindowSourceTable):
+            rows_sql = table.rows_sql([("match_date", "=", match_date_value)])
+        else:
+            self.con.register(arrow_view, self._load_day_source(match_date_value))
+            rows_sql = f"SELECT * FROM {arrow_view}"
+        self.con.execute(
+            f"CREATE OR REPLACE TEMP VIEW {rows_view} AS "
+            f"SELECT * FROM ({rows_sql}) AS _day_rows WHERE match_id IS NOT NULL"
+        )
+        self.con.execute(
+            f"CREATE OR REPLACE TEMP VIEW {day_source_view} AS "
+            f"{self._build_day_source_sql(match_date_value, rows_view)}"
+        )
+        return day_source_view
+
+    def _prepare_day_shared_state(
+        self, match_date_value: str, day_source_view: Optional[str] = None
+    ) -> None:
+        """Build the steam-id and clan lookups of one day from ``day_source_view``.
+
+        Without a view the day is read into Arrow and registered as ``_bronze_<entity>_day_source``.
+        """
         if not (self._is_steam_id_repair_enabled() or self._is_clan_cleaning_enabled()):
             self._clear_shared_pre_transform_state()
             return
 
-        raw_day_source_view = f"_bronze_{self.entity_name}_day_source_raw"
-        day_source_view = f"_bronze_{self.entity_name}_day_source"
-        with contextlib.suppress(Exception):
-            self.con.unregister(raw_day_source_view)
-            self.con.unregister(day_source_view)
-        self.con.register(raw_day_source_view, self._load_day_source(match_date_value))
-        self.con.execute(
-            f"CREATE OR REPLACE TEMP VIEW {day_source_view} AS {self._build_projected_source_sql(raw_day_source_view)}"
-        )
+        if day_source_view is None:
+            raw_day_source_view = f"_bronze_{self.entity_name}_day_source_raw"
+            day_source_view = f"_bronze_{self.entity_name}_day_source"
+            with contextlib.suppress(Exception):
+                self.con.unregister(raw_day_source_view)
+                self.con.unregister(day_source_view)
+            self.con.register(raw_day_source_view, self._load_day_source(match_date_value))
+            self.con.execute(
+                f"CREATE OR REPLACE TEMP VIEW {day_source_view} AS {self._build_projected_source_sql(raw_day_source_view)}"
+            )
 
         authoritative_view = None
         if self._is_steam_id_repair_enabled():
@@ -325,21 +323,19 @@ FROM {source_relation}
 
     def _clear_day_shared_views(self) -> None:
         for relation_name in (
-            f"_bronze_{self.entity_name}_day_source_raw",
             f"_bronze_{self.entity_name}_day_source",
+            f"_bronze_{self.entity_name}_day_source_raw",
+            f"_bronze_{self.entity_name}_day_arrow",
             f"_authoritative_player_states_day_{self.entity_name}",
         ):
-            with contextlib.suppress(Exception):
-                self.con.unregister(relation_name)
-
-    def _get_write_flush_row_threshold(self) -> int:
-        return 250_000
+            self._drop_temp_relation(relation_name)
 
     def read_bronze(self) -> str:
-        empty_table = self._get_delta_table().to_pyarrow_table(
+        empty_table = self._read_bronze_arrow(
+            self._get_delta_table(),
             partitions=self._build_partition_filters(),
             columns=self._get_arrow_source_columns(),
-            filters=ds.field("match_id") == -1,
+            match_id=-1,
         )
         view_name = f"_bronze_{self.entity_name}"
         raw_view_name = f"{view_name}_raw"
@@ -363,60 +359,16 @@ FROM {source_relation}
     def _use_chunked_execution(self) -> bool:
         return True
 
-    def _write_day_chunk_to_delta(
-        self,
-        arrow_table: pa.Table,
-        match_date_value: str,
-        output_path: Optional[str],
-        target_exists: bool,
-        day_initialized: bool,
-    ) -> bool:
-        from .delta_snapshots import write_deltalake
+    def _stream_result(self, sql: str) -> Iterator[pa.Table]:
+        """The rows of ``sql`` as tables of at most ``_RESULT_BATCH_ROWS`` rows.
 
-        # Bounded retry/backoff around the idempotent match_date
-        # partition-OVERWRITE delta-rs writes in the chunked write path (the
-        # largest/longest-running entities, most exposed to a transient
-        # S3/MinIO blip). Applied PER-CALL to the overwrite writes only; the
-        # append write below is NOT idempotent and is deliberately left
-        # unwrapped. Happy path is an identical pass-through.
-        _retrying_write = retry_with_backoff()(write_deltalake)
+        The connection holds the open result: no other statement may run on it until the last table.
+        """
+        for batch in self.con.execute(sql).fetch_record_batch(self._RESULT_BATCH_ROWS):
+            yield pa.Table.from_batches([batch])
 
-        silver_path = self._resolve_output_path(output_path=output_path)
-        storage_opts = self._get_storage_options()
-        partition_cols = self.entity_config.partition_columns or []
-
-        if not target_exists:
-            _retrying_write(
-                silver_path,
-                arrow_table,
-                mode="overwrite",
-                partition_by=partition_cols if partition_cols else None,
-                storage_options=storage_opts,
-                schema_mode="merge",
-            )
-            return True
-
-        if not day_initialized:
-            _retrying_write(
-                silver_path,
-                arrow_table,
-                mode="overwrite",
-                partition_by=partition_cols if partition_cols else None,
-                storage_options=storage_opts,
-                schema_mode="merge",
-                predicate=self._build_match_date_predicate([match_date_value]),
-            )
-            return True
-
-        write_deltalake(
-            silver_path,
-            arrow_table,
-            mode="append",
-            partition_by=partition_cols if partition_cols else None,
-            storage_options=storage_opts,
-            schema_mode="merge",
-        )
-        return True
+    def _record_result_statistics(self, table: pa.Table) -> None:
+        """Statistics an entity takes from each table of its result."""
 
     def _run_chunked(
         self,
@@ -425,101 +377,59 @@ FROM {source_relation}
         output_path: Optional[str],
     ) -> pa.Table:
         chunk_specs = self._cached_chunk_specs or []
-        self.stats["chunks_processed"] = len(chunk_specs)
+        matches_by_day: Dict[str, List[str]] = {}
+        for match_date_value, match_id_value in chunk_specs:
+            matches_by_day.setdefault(match_date_value, []).append(match_id_value)
+
+        self.stats["chunks_processed"] = len(matches_by_day)
         self.stats["silver_record_count"] = 0
 
-        if not chunk_specs:
-            sql = self._build_transform_sql(source_view)
-            return self._schema_preview_table(sql)
+        output = None
+        if write_output:
+            output = self._output_table(
+                self._resolve_output_path(output_path=output_path), replace=Replace.DATES
+            )
 
         preview_table: Optional[pa.Table] = None
-        target_exists = False
-        day_initialized: set[str] = set()
-        if write_output:
-            from .delta_snapshots import table_exists as snapshot_table_exists
-
-            target_exists = snapshot_table_exists(
-                self._resolve_output_path(output_path=output_path),
-                storage_options=self._get_storage_options(),
-            )
-
-        raw_chunk_view_name = f"_bronze_{self.entity_name}_chunk_raw"
-        chunk_view_name = f"_bronze_{self.entity_name}_chunk"
-        chunks_by_day: dict[str, List[str]] = {}
-        for match_date_value, match_id_value in chunk_specs:
-            chunks_by_day.setdefault(match_date_value, []).append(match_id_value)
-
-        flush_threshold = self._get_write_flush_row_threshold()
-        for match_date_value, match_ids in chunks_by_day.items():
+        for match_date_value, match_ids in matches_by_day.items():
             logger.info(
-                "  Processing %s match_date=%s (%d matches)",
+                "  Processing %s match_date=%s (%d matches, per-day batch)",
                 self.entity_name, match_date_value, len(match_ids),
             )
-            buffered_tables: List[pa.Table] = []
-            buffered_rows = 0
-
-            def flush_day_buffer() -> None:
-                nonlocal buffered_tables, buffered_rows, target_exists
-                if not write_output or not buffered_tables:
-                    return
-                buffered_output = self._concat_arrow_tables(buffered_tables)
-                target_exists = self._write_day_chunk_to_delta(
-                    buffered_output,
-                    match_date_value=match_date_value,
-                    output_path=output_path,
-                    target_exists=target_exists,
-                    day_initialized=match_date_value in day_initialized,
-                )
-                day_initialized.add(match_date_value)
-                buffered_tables = []
-                buffered_rows = 0
-
-            self._prepare_day_shared_state(match_date_value)
             try:
-                for match_id_value in match_ids:
-                    try:
-                        chunk_arrow = self._load_chunk(match_date_value, match_id_value)
-                        with contextlib.suppress(Exception):
-                            self.con.unregister(raw_chunk_view_name)
-                            self.con.unregister(chunk_view_name)
-                        self.con.register(raw_chunk_view_name, chunk_arrow)
-                        self.con.execute(
-                            f"CREATE OR REPLACE TEMP VIEW {chunk_view_name} AS {self._build_projected_source_sql(raw_chunk_view_name)}"
-                        )
-                        sql = self._build_transform_sql(chunk_view_name)
-                        chunk_table = self._materialize_arrow_result(self.con.execute(sql).arrow())
-                        silver_count = chunk_table.num_rows
-                        self.stats["silver_record_count"] += silver_count
-                        if preview_table is None:
-                            preview_table = chunk_table.slice(0, 0)
-                        if write_output and silver_count > 0:
-                            buffered_tables.append(chunk_table)
-                            buffered_rows += silver_count
-                            if buffered_rows >= flush_threshold:
-                                flush_day_buffer()
-                    except Exception as exc:
-                        chunk_id = f"match_date={match_date_value}, match_id={match_id_value}"
-                        self.stats["errors"].append(f"{chunk_id}: {exc}")
-                        raise RuntimeError(
-                            f"DuckDB chunk failed for {self.entity_name} ({chunk_id}): {exc}"
-                        ) from exc
-                flush_day_buffer()
+                day_source_view = self._register_day_source(match_date_value)
+                self._prepare_day_shared_state(match_date_value, day_source_view)
+                for table in self._stream_result(self._build_transform_sql(day_source_view)):
+                    self.stats["silver_record_count"] += table.num_rows
+                    self._record_result_statistics(table)
+                    if preview_table is None:
+                        preview_table = table.slice(0, 0)
+                    if output is not None:
+                        output.append(table)
+            except Exception as exc:
+                chunk_id = f"match_date={match_date_value}"
+                self.stats["errors"].append(f"{chunk_id}: {exc}")
+                raise RuntimeError(
+                    f"DuckDB day chunk failed for {self.entity_name} ({chunk_id}): {exc}"
+                ) from exc
             finally:
                 self._clear_shared_pre_transform_state()
                 self._clear_day_shared_views()
 
         self.stats["steps_completed"].append("transform")
-        return preview_table or self._schema_preview_table(self._build_transform_sql(source_view))
+        if preview_table is None:
+            preview_table = self._schema_preview_table(self._build_transform_sql(source_view))
+        if output is not None and not output.files:
+            # No row at all: the columns alone make the run's result for the table empty.
+            output.append(preview_table)
+        return preview_table
 
 
 class _ArrowDayBatchEntityPipeline(_ArrowDayChunkedEntityPipeline):
-    """Read Delta bronze via delta-rs and process one full match_date at a time.
+    """One transform query per ``match_date``, its result held and handed over as one table per date.
 
-    Like _ArrowDayChunkedEntityPipeline but executes a *single* DuckDB query
-    per match_date rather than one query per match_id.  This eliminates the
-    per-chunk fixed overhead (~0.5-1 s each) that dominates for small matches.
-    Output is byte-identical to the per-match path when the deterministic dedup
-    tiebreak (optimisation #3) is present, because:
+    For the entities whose day fits in memory as one Arrow table. The output does not depend on
+    which matches share a query:
       * all pre-transform CTEs are scoped by match_id+map_partition so results
         are unaffected by whether data from multiple matches is present;
       * dedup QUALIFY uses a content-hash ORDER BY that is input-order-
@@ -534,9 +444,16 @@ class _ArrowDayBatchEntityPipeline(_ArrowDayChunkedEntityPipeline):
         output_path,
     ):
         chunk_specs = self._cached_chunk_specs or []
+        output = None
+        if write_output:
+            output = self._output_table(
+                self._resolve_output_path(output_path=output_path), replace=Replace.DATES
+            )
         if not chunk_specs:
-            sql = self._build_transform_sql(source_view)
-            return self._schema_preview_table(sql)
+            preview = self._schema_preview_table(self._build_transform_sql(source_view))
+            if output is not None:
+                output.append(preview)
+            return preview
 
         # Group by day to know how many matches each day contains (for logging).
         chunks_by_day = {}
@@ -547,15 +464,6 @@ class _ArrowDayBatchEntityPipeline(_ArrowDayChunkedEntityPipeline):
         self.stats["silver_record_count"] = 0
 
         preview_table = None
-        target_exists = False
-        if write_output:
-            from .delta_snapshots import table_exists as snapshot_table_exists
-
-            target_exists = snapshot_table_exists(
-                self._resolve_output_path(output_path=output_path),
-                storage_options=self._get_storage_options(),
-            )
-
         raw_day_view_name = f"_bronze_{self.entity_name}_day_raw"
         day_view_name = f"_bronze_{self.entity_name}_day_source"
 
@@ -589,19 +497,11 @@ class _ArrowDayBatchEntityPipeline(_ArrowDayChunkedEntityPipeline):
                 day_table = self._materialize_arrow_result(
                     self.con.execute(sql).arrow()
                 )
-                silver_count = day_table.num_rows
-                self.stats["silver_record_count"] += silver_count
+                self.stats["silver_record_count"] += day_table.num_rows
                 if preview_table is None:
                     preview_table = day_table.slice(0, 0)
-                if write_output and silver_count > 0:
-                    self._write_day_chunk_to_delta(
-                        day_table,
-                        match_date_value=match_date_value,
-                        output_path=output_path,
-                        target_exists=target_exists,
-                        day_initialized=False,
-                    )
-                    target_exists = True
+                if output is not None:
+                    output.append(day_table)
             except Exception as exc:
                 chunk_id = f"match_date={match_date_value}"
                 self.stats["errors"].append(f"{chunk_id}: {exc}")
@@ -617,7 +517,7 @@ class _ArrowDayBatchEntityPipeline(_ArrowDayChunkedEntityPipeline):
                         self.con.unregister(day_view_name)
 
         self.stats["steps_completed"].append("transform")
-        return preview_table or self._schema_preview_table(
+        return preview_table if preview_table is not None else self._schema_preview_table(
             self._build_transform_sql(source_view)
         )
 
@@ -641,7 +541,8 @@ FROM {source_relation}
 """.strip()
 
     def read_bronze(self) -> str:
-        bronze_table = self._get_delta_table().to_pyarrow_table(
+        bronze_table = self._read_bronze_arrow(
+            self._get_delta_table(),
             partitions=self._build_partition_filters(),
             columns=self._get_arrow_source_columns(),
         )
@@ -671,19 +572,12 @@ class _ArrowDayEntityPipeline(_ArrowBackedEntityPipeline):
 
     def _discover_day_specs(self) -> Tuple[List[str], int]:
         delta_table = self._get_delta_table()
-        file_uris = delta_table.file_uris(partition_filters=self._build_partition_filters())
-        days = sorted(
-            {
-                match.group(1)
-                for uri in file_uris
-                for match in [re.search(r"/match_date=([^/]+)/", uri)]
-                if match is not None
-            }
-        )
+        days = self._bronze_partition_days(delta_table, self._build_partition_filters())
 
         bronze_count = 0
         for day in days:
-            day_table = delta_table.to_pyarrow_table(
+            day_table = self._read_bronze_arrow(
+                delta_table,
                 partitions=[("match_date", "=", day)],
                 columns=["match_date"],
             )
@@ -691,16 +585,18 @@ class _ArrowDayEntityPipeline(_ArrowBackedEntityPipeline):
         return days, bronze_count
 
     def _load_day_source(self, match_date_value: str) -> pa.Table:
-        return self._get_delta_table().to_pyarrow_table(
+        return self._read_bronze_arrow(
+            self._get_delta_table(),
             partitions=[("match_date", "=", match_date_value)],
             columns=self._get_arrow_source_columns(),
         )
 
     def read_bronze(self) -> str:
-        empty_table = self._get_delta_table().to_pyarrow_table(
+        empty_table = self._read_bronze_arrow(
+            self._get_delta_table(),
             partitions=self._build_partition_filters(),
             columns=self._get_arrow_source_columns(),
-            filters=ds.field("match_id") == -1,
+            match_id=-1,
         )
         view_name = f"_bronze_{self.entity_name}"
         raw_view_name = f"{view_name}_raw"
@@ -724,47 +620,6 @@ class _ArrowDayEntityPipeline(_ArrowBackedEntityPipeline):
     def _use_chunked_execution(self) -> bool:
         return True
 
-    def _write_day_chunk_to_delta(
-        self,
-        arrow_table: pa.Table,
-        match_date_value: str,
-        output_path: Optional[str],
-        target_exists: bool,
-    ) -> bool:
-        from .delta_snapshots import write_deltalake
-
-        # Bounded retry/backoff around the idempotent match_date
-        # partition-OVERWRITE delta-rs writes in the chunked write path. Both
-        # writes in this method are overwrite (no append here); applied
-        # per-call. Happy path is an identical pass-through.
-        _retrying_write = retry_with_backoff()(write_deltalake)
-
-        silver_path = self._resolve_output_path(output_path=output_path)
-        storage_opts = self._get_storage_options()
-        partition_cols = self.entity_config.partition_columns or []
-
-        if not target_exists:
-            _retrying_write(
-                silver_path,
-                arrow_table,
-                mode="overwrite",
-                partition_by=partition_cols if partition_cols else None,
-                storage_options=storage_opts,
-                schema_mode="merge",
-            )
-            return True
-
-        _retrying_write(
-            silver_path,
-            arrow_table,
-            mode="overwrite",
-            partition_by=partition_cols if partition_cols else None,
-            storage_options=storage_opts,
-            schema_mode="merge",
-            predicate=self._build_match_date_predicate([match_date_value]),
-        )
-        return True
-
     def _run_chunked(
         self,
         source_view: str,
@@ -775,20 +630,18 @@ class _ArrowDayEntityPipeline(_ArrowBackedEntityPipeline):
         self.stats["chunks_processed"] = len(day_specs)
         self.stats["silver_record_count"] = 0
 
+        output = None
+        if write_output:
+            output = self._output_table(
+                self._resolve_output_path(output_path=output_path), replace=Replace.DATES
+            )
         if not day_specs:
-            sql = self._build_transform_sql(source_view)
-            return self._schema_preview_table(sql)
+            preview = self._schema_preview_table(self._build_transform_sql(source_view))
+            if output is not None:
+                output.append(preview)
+            return preview
 
         preview_table: Optional[pa.Table] = None
-        target_exists = False
-        if write_output:
-            from .delta_snapshots import table_exists as snapshot_table_exists
-
-            target_exists = snapshot_table_exists(
-                self._resolve_output_path(output_path=output_path),
-                storage_options=self._get_storage_options(),
-            )
-
         raw_day_view_name = f"_bronze_{self.entity_name}_day_raw"
         day_view_name = f"_bronze_{self.entity_name}_day"
         for match_date_value in day_specs:
@@ -803,17 +656,11 @@ class _ArrowDayEntityPipeline(_ArrowBackedEntityPipeline):
                 )
                 sql = self._build_transform_sql(day_view_name)
                 day_table = self._materialize_arrow_result(self.con.execute(sql).arrow())
-                silver_count = day_table.num_rows
-                self.stats["silver_record_count"] += silver_count
+                self.stats["silver_record_count"] += day_table.num_rows
                 if preview_table is None:
                     preview_table = day_table.slice(0, 0)
-                if write_output and silver_count > 0:
-                    target_exists = self._write_day_chunk_to_delta(
-                        day_table,
-                        match_date_value=match_date_value,
-                        output_path=output_path,
-                        target_exists=target_exists,
-                    )
+                if output is not None:
+                    output.append(day_table)
             except Exception as exc:
                 chunk_id = f"match_date={match_date_value}"
                 self.stats["errors"].append(f"{chunk_id}: {exc}")
@@ -822,7 +669,9 @@ class _ArrowDayEntityPipeline(_ArrowBackedEntityPipeline):
                 ) from exc
 
         self.stats["steps_completed"].append("transform")
-        return preview_table or self._schema_preview_table(self._build_transform_sql(source_view))
+        return preview_table if preview_table is not None else self._schema_preview_table(
+            self._build_transform_sql(source_view)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -999,6 +848,17 @@ class _NonPlayerSourceMixin:
         path = self._require_lake_settings_for(
             self._normalize_path(self.config.get_bronze_table_path(entity))
         )
+        source = self._window_source_table(path)
+        if source is not None:
+            # The window's rows were read for the run once; filter them in memory (the batches carry the
+            # Delta schema's types, as the lake scan below does).
+            missing = sorted(set(columns) - set(self._table_column_names(source)))
+            if missing:
+                return None, f"bronze_{entity}_missing_columns:{','.join(missing)}"
+            rows = self._read_bronze_arrow(
+                source, partitions=[("match_date", "=", day)], columns=list(columns)
+            )
+            return (rows if row_filter is None else rows.filter(row_filter)), ""
         storage_options = self._get_storage_options()
         if not table_exists(path, storage_options=storage_options):
             return None, f"bronze_{entity}_missing"
@@ -1226,6 +1086,7 @@ class EventStateAvailabilityDuckDBPipeline(DuckDBBaseEntityPipeline):
         "player_event_states",
         "team_event_states",
     ]
+    BRONZE_SOURCE_ENTITIES = tuple(_SOURCE_ENTITIES)
 
     def __init__(self, con: duckdb.DuckDBPyConnection, config: PipelineConfig, **kw):
         super().__init__(con, config, "event_state_availability", **kw)
@@ -1636,11 +1497,7 @@ LIMIT 10
                 f"sample={sample}"
             )
 
-    def run(
-        self,
-        write_output: bool = True,
-        output_path: Optional[str] = None,
-    ) -> pa.Table:
+    def _execute(self, write_output: bool, output_path: Optional[str]) -> pa.Table:
         import time as _time
 
         t0 = _time.time()
@@ -1893,22 +1750,8 @@ FROM _inv_named
 class PlayerEventStatesDuckDBPipeline(_NonPlayerSourceMixin, _ArrowDayChunkedEntityPipeline):
     """player_event_states with event metadata and inventory string preserved.
 
-    NOTE: uses the per-MATCH chunked path (not the per-day batch path) on purpose:
-    player_event_states is the heaviest per-day entity (~4.8M wide rows on the
-    densest day, ~11.8GB peak RSS materialized as one day's Arrow table), which
-    OOMs the 15GiB box when combined with residual memory from the other entities
-    in a full A2 run. Per-match flushes incrementally (250k-row threshold) so peak
-    memory stays low.
-
-    Output is row-for-row identical between the two paths (same dedup
-    representative per ``(match_id, map_partition, event_id, steam_id_64)`` key,
-    same per-row projection; the ``__deterministic_content_hash__`` tiebreak makes
-    the surviving row input-order-independent). This is therefore a memory-safety
-    choice with no data impact. Physical Parquet layout and Delta log structure
-    differ between the paths (per-day writes a single overwrite; per-match writes
-    one overwrite + subsequent appends, yielding different file count and row
-    order), but that is immaterial to consumers who read the relation as an
-    unordered, ``match_date``-partitioned set.
+    The heaviest entity per day (millions of wide rows on the densest day), so its result is
+    streamed to the writer and never held as one table.
     """
 
     _PRESERVED_METADATA_COLUMNS = {"event_key", "event_name"}
@@ -1923,9 +1766,11 @@ class PlayerEventStatesDuckDBPipeline(_NonPlayerSourceMixin, _ArrowDayChunkedEnt
             if column not in self._PRESERVED_METADATA_COLUMNS
         ]
 
-    def _prepare_day_shared_state(self, match_date_value: str) -> None:
+    def _prepare_day_shared_state(
+        self, match_date_value: str, day_source_view: Optional[str] = None
+    ) -> None:
         self._ensure_non_players(match_date_value)
-        super()._prepare_day_shared_state(match_date_value)
+        super()._prepare_day_shared_state(match_date_value, day_source_view)
 
     def _build_transform_sql(self, source_table: str) -> str:
         pre_transform_ctes, source_relation = self._build_pre_transform_ctes(source_table)
@@ -1976,16 +1821,16 @@ FROM _transformed
 _ROUND_TIME_COLUMN = "round_time_from_freeze_end"
 _ROUND_TIME_SOURCE_COLUMN = "round_time_from_freeze_end_source"
 _TEAM_ROUND_TIME_RAW_VIEW = "_bronze_team_states_round_time_raw"
-_TEAM_ROUND_TIME_TABLE = "_team_states_round_time_chunk"
+_TEAM_ROUND_TIME_TABLE = "_team_states_round_time_day"
 
 
-class PlayerStatesDuckDBPipeline(_NonPlayerSourceMixin, DuckDBBaseEntityPipeline):
+class PlayerStatesDuckDBPipeline(_NonPlayerSourceMixin, _ArrowDayChunkedEntityPipeline):
     """player_states with inventory STRUCT converted to JSON string.
 
     Round time: the parser's periodic player sampler never sets
     ``round_time_from_freeze_end`` (bronze holds 0.0 with an empty source), while
-    the same tick's team snapshot carries the round clock. Per match chunk the
-    loader joins bronze ``team_states`` on the raw key ``(map_partition, round_num,
+    the same tick's team snapshot carries the round clock. Per day the source view
+    joins bronze ``team_states`` on the raw key ``(match_id, map_partition, round_num,
     tick)`` (before round renumbering and instance stamping, which use the raw
     bronze keys) and takes the team value for every row whose own source is
     empty. The team value is used only when all team rows of the tick agree on
@@ -1994,9 +1839,10 @@ class PlayerStatesDuckDBPipeline(_NonPlayerSourceMixin, DuckDBBaseEntityPipeline
     is never replaced.
     """
 
+    BRONZE_SOURCE_ENTITIES = ("player_states", "team_states")
+
     def __init__(self, con: duckdb.DuckDBPyConnection, config: PipelineConfig, **kw):
         super().__init__(con, config, "player_states", **kw)
-        self._cached_chunk_specs: Optional[List[Tuple[str, str]]] = None
         self._team_states_delta_table: Any = None
         self._team_round_time_ready: Optional[bool] = None
 
@@ -2023,10 +1869,10 @@ class PlayerStatesDuckDBPipeline(_NonPlayerSourceMixin, DuckDBBaseEntityPipeline
             from deltalake import DeltaTable
 
             team_path = self._normalize_path(self.config.get_bronze_table_path("team_states"))
-            self._team_states_delta_table = DeltaTable(
+            self._team_states_delta_table = self._window_source_table(team_path) or DeltaTable(
                 team_path, storage_options=self._get_storage_options()
             )
-            team_columns = {field.name for field in self._team_states_delta_table.schema().fields}
+            team_columns = set(self._table_column_names(self._team_states_delta_table))
         except Exception as exc:  # noqa: BLE001 - bronze team_states missing or unreadable
             return unavailable(f"bronze_team_states_unreadable: {exc}")
         required = {"match_id", "map_partition", "round_num", "tick", _ROUND_TIME_COLUMN, _ROUND_TIME_SOURCE_COLUMN}
@@ -2040,12 +1886,12 @@ class PlayerStatesDuckDBPipeline(_NonPlayerSourceMixin, DuckDBBaseEntityPipeline
     def _player_states_have_round_time_columns(self) -> bool:
         return {_ROUND_TIME_COLUMN, _ROUND_TIME_SOURCE_COLUMN} <= set(self._get_arrow_source_columns())
 
-    def _register_team_round_time_chunk(self, match_date_value: str, match_id_value: str) -> bool:
-        """Build the per-tick team round-time lookup of one match chunk.
+    def _register_team_round_time(self, match_date_value: str) -> bool:
+        """Build the per-tick team round-time lookup of one day.
 
         Returns False when bronze player_states has no round time columns (the
         projection is left as is). Otherwise the lookup table holds one row per
-        ``(map_partition, round_num, tick)`` whose team rows all carry the same
+        ``(match_id, map_partition, round_num, tick)`` whose team rows all carry the same
         non-empty source and the same value; keys with disagreeing, NULL or empty
         team values are absent, so the player rows of that tick end up with NULL. When
         team_states is unavailable the lookup is empty.
@@ -2058,21 +1904,20 @@ class PlayerStatesDuckDBPipeline(_NonPlayerSourceMixin, DuckDBBaseEntityPipeline
             self.con.execute(
                 f"""
 CREATE OR REPLACE TEMP TABLE {_TEAM_ROUND_TIME_TABLE} AS
-SELECT CAST(NULL AS BIGINT) AS _tr_map_partition, CAST(NULL AS BIGINT) AS _tr_round_num,
-       CAST(NULL AS BIGINT) AS _tr_tick, CAST(NULL AS DOUBLE) AS _tr_round_time,
-       CAST(NULL AS VARCHAR) AS _tr_source
+SELECT CAST(NULL AS BIGINT) AS _tr_match_id, CAST(NULL AS BIGINT) AS _tr_map_partition,
+       CAST(NULL AS BIGINT) AS _tr_round_num, CAST(NULL AS BIGINT) AS _tr_tick,
+       CAST(NULL AS DOUBLE) AS _tr_round_time, CAST(NULL AS VARCHAR) AS _tr_source
 WHERE FALSE
 """
             )
             return True
-        try:
-            match_id_filter_value: Any = int(match_id_value)
-        except ValueError:
-            match_id_filter_value = match_id_value
-        team_table = self._team_states_delta_table.to_pyarrow_table(
+        team_table = self._read_bronze_arrow(
+            self._team_states_delta_table,
             partitions=[("match_date", "=", match_date_value)],
-            columns=["map_partition", "round_num", "tick", _ROUND_TIME_COLUMN, _ROUND_TIME_SOURCE_COLUMN],
-            filters=ds.field("match_id") == match_id_filter_value,
+            columns=[
+                "match_id", "map_partition", "round_num", "tick",
+                _ROUND_TIME_COLUMN, _ROUND_TIME_SOURCE_COLUMN,
+            ],
         )
         with contextlib.suppress(Exception):
             self.con.unregister(_TEAM_ROUND_TIME_RAW_VIEW)
@@ -2081,13 +1926,14 @@ WHERE FALSE
             f"""
 CREATE OR REPLACE TEMP TABLE {_TEAM_ROUND_TIME_TABLE} AS
 SELECT
+    match_id AS _tr_match_id,
     {partition_sql},
     round_num AS _tr_round_num,
     tick AS _tr_tick,
     MIN({_ROUND_TIME_COLUMN}) AS _tr_round_time,
     MIN({_ROUND_TIME_SOURCE_COLUMN}) AS _tr_source
 FROM {_TEAM_ROUND_TIME_RAW_VIEW}
-GROUP BY 1, 2, 3
+GROUP BY 1, 2, 3, 4
 HAVING COUNT(*) = COUNT({_ROUND_TIME_COLUMN})
    AND COUNT(*) = COUNT({_ROUND_TIME_SOURCE_COLUMN})
    AND MIN({_ROUND_TIME_COLUMN}) = MAX({_ROUND_TIME_COLUMN})
@@ -2097,72 +1943,32 @@ HAVING COUNT(*) = COUNT({_ROUND_TIME_COLUMN})
         )
         return True
 
-    def _release_team_round_time_chunk(self) -> None:
+    def _release_team_round_time(self) -> None:
         with contextlib.suppress(Exception):
             self.con.execute(f"DROP TABLE IF EXISTS {_TEAM_ROUND_TIME_TABLE}")
         with contextlib.suppress(Exception):
             self.con.unregister(_TEAM_ROUND_TIME_RAW_VIEW)
 
-    def _discover_chunk_specs(self) -> Tuple[List[Tuple[str, str]], int]:
-        delta_table = self._get_delta_table()
-        file_uris = delta_table.file_uris(partition_filters=self._build_partition_filters())
-        days = sorted(
-            {
-                match.group(1)
-                for uri in file_uris
-                for match in [re.search(r"/match_date=([^/]+)/", uri)]
-                if match is not None
-            }
-        )
+    def _build_day_source_sql(self, match_date_value: str, rows_relation: str) -> str:
+        with_team_round_time = self._register_team_round_time(match_date_value)
+        return self._build_projected_source_sql(rows_relation, with_team_round_time)
 
-        chunk_specs: List[Tuple[str, str]] = []
-        bronze_count = 0
-        for day in days:
-            key_table = delta_table.to_pyarrow_table(
-                partitions=[("match_date", "=", day)],
-                columns=["match_date", "match_id"],
+    def _prepare_day_shared_state(
+        self, match_date_value: str, day_source_view: Optional[str] = None
+    ) -> None:
+        # No shared steam-id or clan state: the transform builds those CTEs itself and takes the
+        # clan majority from the run's pooled registry.
+        self._ensure_non_players(match_date_value)
+
+    def _clear_day_shared_views(self) -> None:
+        super()._clear_day_shared_views()
+        self._release_team_round_time()
+
+    def _record_result_statistics(self, table: pa.Table) -> None:
+        if self._player_states_have_round_time_columns():
+            self.stats["team_round_time"]["rows_without_round_time"] += (
+                table.column(_ROUND_TIME_COLUMN).null_count
             )
-            bronze_count += key_table.num_rows
-            match_ids = sorted({str(value) for value in key_table.column("match_id").to_pylist() if value is not None})
-            chunk_specs.extend((day, match_id) for match_id in match_ids)
-        return chunk_specs, bronze_count
-
-    def _load_arrow_chunk(self, match_date_value: str, match_id_value: str) -> pa.Table:
-        match_id_filter_value: Any
-        try:
-            match_id_filter_value = int(match_id_value)
-        except ValueError:
-            match_id_filter_value = match_id_value
-
-        return self._get_delta_table().to_pyarrow_table(
-            partitions=[("match_date", "=", match_date_value)],
-            columns=self._get_arrow_source_columns(),
-            filters=ds.field("match_id") == match_id_filter_value,
-        )
-
-    def read_bronze(self) -> str:
-        empty_table = self._get_delta_table().to_pyarrow_table(
-            partitions=self._build_partition_filters(),
-            columns=self._get_arrow_source_columns(),
-            filters=ds.field("match_id") == -1,
-        )
-        raw_view_name = f"_bronze_{self.entity_name}_raw"
-        view_name = f"_bronze_{self.entity_name}"
-        with contextlib.suppress(Exception):
-            self.con.unregister(raw_view_name)
-        self.con.register(raw_view_name, empty_table)
-        self.con.execute(
-            f"CREATE OR REPLACE TEMP VIEW {view_name} AS {self._build_projected_source_sql(raw_view_name)}"
-        )
-
-        chunk_specs, bronze_count = self._discover_chunk_specs()
-        self._cached_chunk_specs = chunk_specs
-        self.stats["bronze_record_count"] = bronze_count
-        if self._has_date_window():
-            self.stats["match_date_start"] = self._match_date_start
-            self.stats["match_date_end"] = self._match_date_end
-        self.stats["steps_completed"].append("read_bronze")
-        return view_name
 
     def _get_source_projection_exprs(self, source_columns):
         projection_exprs = []
@@ -2200,7 +2006,8 @@ HAVING COUNT(*) = COUNT({_ROUND_TIME_COLUMN})
             )[0]
             from_sql = f"""FROM {source_relation}
 LEFT JOIN {_TEAM_ROUND_TIME_TABLE}
-    ON {join_partition} = _tr_map_partition
+    ON match_id = _tr_match_id
+   AND {join_partition} = _tr_map_partition
    AND round_num = _tr_round_num
    AND tick = _tr_tick"""
         select_body = ",\n        ".join(projection_exprs) if projection_exprs else "*"
@@ -2211,164 +2018,6 @@ SELECT
         {select_body}
 {from_sql}
 """.strip()
-
-    def _use_chunked_execution(self) -> bool:
-        return True
-
-    # Rows of one match_date written per Delta commit (see DayChunkBatcher). A commit loads
-    # the table snapshot (seconds over S3), so one commit per match made a date cost one load
-    # per match. About 400 bytes per row are held in memory on top of the chunk being computed
-    # (500,000 rows: about 0.2 GB).
-    _WRITE_BATCH_ROWS = 500_000
-
-    def _write_day_chunk_to_delta(
-        self,
-        arrow_table: pa.Table,
-        match_date_value: str,
-        output_path: Optional[str],
-        target_exists: bool,
-        day_initialized: bool,
-    ) -> bool:
-        from .delta_snapshots import write_deltalake
-
-        # Bounded retry/backoff around the idempotent match_date
-        # partition-OVERWRITE delta-rs writes in the chunked write path (the
-        # largest/longest-running entities, most exposed to a transient
-        # S3/MinIO blip). Applied PER-CALL to the overwrite writes only; the
-        # append write below is NOT idempotent and is deliberately left
-        # unwrapped. Happy path is an identical pass-through.
-        _retrying_write = retry_with_backoff()(write_deltalake)
-
-        silver_path = self._resolve_output_path(output_path=output_path)
-        storage_opts = self._get_storage_options()
-        partition_cols = self.entity_config.partition_columns or []
-
-        if not target_exists:
-            _retrying_write(
-                silver_path,
-                arrow_table,
-                mode="overwrite",
-                partition_by=partition_cols if partition_cols else None,
-                storage_options=storage_opts,
-                schema_mode="merge",
-            )
-            return True
-
-        if not day_initialized:
-            _retrying_write(
-                silver_path,
-                arrow_table,
-                mode="overwrite",
-                partition_by=partition_cols if partition_cols else None,
-                storage_options=storage_opts,
-                schema_mode="merge",
-                predicate=self._build_match_date_predicate([match_date_value]),
-            )
-            return True
-
-        write_deltalake(
-            silver_path,
-            arrow_table,
-            mode="append",
-            partition_by=partition_cols if partition_cols else None,
-            storage_options=storage_opts,
-            schema_mode="merge",
-        )
-        return True
-
-    def _run_chunked(
-        self,
-        source_view: str,
-        write_output: bool,
-        output_path: Optional[str],
-    ) -> pa.Table:
-        chunk_specs = self._cached_chunk_specs or []
-        self.stats["chunks_processed"] = len(chunk_specs)
-        self.stats["silver_record_count"] = 0
-
-        if not chunk_specs:
-            sql = self._build_transform_sql(source_view)
-            return self._schema_preview_table(sql)
-
-        preview_table: Optional[pa.Table] = None
-        write_mode = (
-            self._resolve_date_batch_write_mode()
-            if write_output and self._has_date_window()
-            else None
-        )
-        target_exists = False
-        day_initialized: set[str] = set()
-        batcher = DayChunkBatcher(self._WRITE_BATCH_ROWS)
-        if write_output:
-            from .delta_snapshots import table_exists as snapshot_table_exists
-
-            target_exists = snapshot_table_exists(
-                self._resolve_output_path(output_path=output_path),
-                storage_options=self._get_storage_options(),
-            )
-
-        def write_released(batches: List[Tuple[str, pa.Table]]) -> None:
-            nonlocal target_exists
-            for batch_day, batch_table in batches:
-                target_exists = self._write_day_chunk_to_delta(
-                    batch_table,
-                    match_date_value=batch_day,
-                    output_path=output_path,
-                    target_exists=target_exists,
-                    day_initialized=batch_day in day_initialized,
-                )
-                day_initialized.add(batch_day)
-
-        raw_chunk_view_name = "_bronze_player_states_chunk_raw"
-        chunk_view_name = "_bronze_player_states_chunk"
-        for match_date_value, match_id_value in chunk_specs:
-            try:
-                self._ensure_non_players(match_date_value)
-                chunk_arrow = self._load_arrow_chunk(match_date_value, match_id_value)
-                with contextlib.suppress(Exception):
-                    self.con.unregister(raw_chunk_view_name)
-                self.con.register(raw_chunk_view_name, chunk_arrow)
-                with_team_round_time = self._register_team_round_time_chunk(match_date_value, match_id_value)
-                self.con.execute(
-                    f"CREATE OR REPLACE TEMP VIEW {chunk_view_name} AS "
-                    f"{self._build_projected_source_sql(raw_chunk_view_name, with_team_round_time)}"
-                )
-                sql = self._build_transform_sql(chunk_view_name)
-                chunk_table = self._materialize_arrow_result(self.con.execute(sql).arrow())
-                if with_team_round_time:
-                    self.stats["team_round_time"]["rows_without_round_time"] += (
-                        chunk_table.column(_ROUND_TIME_COLUMN).null_count
-                    )
-                silver_count = chunk_table.num_rows
-                self.stats["silver_record_count"] += silver_count
-                if preview_table is None:
-                    preview_table = chunk_table.slice(0, 0)
-                if write_output and silver_count > 0:
-                    if write_mode == "by_day":
-                        write_released(batcher.add(match_date_value, chunk_table))
-                    elif write_mode == "whole_window":
-                        # Fall back to immediate writes to avoid unbounded memory growth.
-                        self._write_arrow_to_delta(chunk_table, output_path=output_path)
-                    else:
-                        self._write_arrow_to_delta(chunk_table, output_path=output_path)
-            except Exception as exc:
-                chunk_id = f"match_date={match_date_value}, match_id={match_id_value}"
-                self.stats["errors"].append(f"{chunk_id}: {exc}")
-                raise RuntimeError(
-                    f"DuckDB chunk failed for {self.entity_name} ({chunk_id}): {exc}"
-                ) from exc
-
-        try:
-            write_released(batcher.drain())
-        except Exception as exc:
-            self.stats["errors"].append(f"final day batch: {exc}")
-            raise RuntimeError(
-                f"DuckDB chunk failed for {self.entity_name} (final day batch): {exc}"
-            ) from exc
-
-        self._release_team_round_time_chunk()
-        self.stats["steps_completed"].append("transform")
-        return preview_table or self._schema_preview_table(self._build_transform_sql(source_view))
 
     def _build_transform_sql(self, source_table: str) -> str:
         pre_transform_ctes, source_relation = self._build_pre_transform_ctes(source_table)
@@ -2461,7 +2110,8 @@ class MatchMetadataDuckDBPipeline(DuckDBBaseEntityPipeline):
         super().__init__(con, config, "match_metadata", **kw)
 
     def read_bronze(self) -> str:
-        bronze_table = self._get_delta_table().to_pyarrow_table(
+        bronze_table = self._read_bronze_arrow(
+            self._get_delta_table(),
             partitions=self._build_partition_filters(),
             columns=self._get_arrow_source_columns(),
         )
@@ -2605,107 +2255,21 @@ class BombEventsDuckDBPipeline(_ArrowBackedEntityPipeline):
     def __init__(self, con: duckdb.DuckDBPyConnection, config: PipelineConfig, **kw):
         super().__init__(con, config, "bomb_events", **kw)
 
-    def _write_split_table(
+    def _output_split_table(
         self,
         arrow: pa.Table,
         table_name: str,
         output_path: Optional[str],
     ) -> None:
-        from .delta_snapshots import table_exists as snapshot_table_exists, write_deltalake
-
-        # Bounded retry/backoff around the idempotent partition-OVERWRITE
-        # delta-rs writes AND the is_deltatable existence probe for the bomb split
-        # tables. Happy path is an identical pass-through; transient S3/commit blips
-        # are retried; permanent errors (e.g. SchemaMismatchError) propagate.
-        write_deltalake = retry_with_backoff()(write_deltalake)
-        is_deltatable = retry_with_backoff()(snapshot_table_exists)
-
         if output_path:
             path = self._normalize_path(output_path.rstrip("/") + f"/{table_name}/")
         else:
             base = self.config.delta.silver_base_path or ""
             path = self._normalize_path(base.rstrip("/") + f"/{table_name}/")
         self._require_lake_settings_for(path)
+        self._output_table(path, replace=Replace.TABLE).append(arrow)
 
-        partition_cols = self.entity_config.partition_columns or []
-        storage_opts = self._get_storage_options()
-        table_exists = is_deltatable(path, storage_options=storage_opts)
-
-        if arrow.num_rows == 0 and self._has_date_window():
-            logger.info(
-                "Skipping date-window write for %s: no rows matched %s → %s",
-                table_name,
-                self._match_date_start or "earliest",
-                self._match_date_end or "latest",
-            )
-            return
-
-        if self._has_date_window():
-            touched_dates = self._collect_match_dates(arrow)
-            if not touched_dates:
-                logger.info(
-                    "Skipping date-window write for %s: no match_date values in batch",
-                    table_name,
-                )
-                return
-
-            write_mode = self._resolve_date_batch_write_mode()
-            if not table_exists:
-                logger.info("Writing %d rows to %s", arrow.num_rows, path)
-                write_deltalake(
-                    path,
-                    arrow,
-                    mode="overwrite",
-                    partition_by=partition_cols if partition_cols else None,
-                    storage_options=storage_opts,
-                    schema_mode="merge",
-                )
-            elif write_mode == "whole_window":
-                logger.info("Overwriting %s match_date window %s", path, touched_dates)
-                write_deltalake(
-                    path,
-                    arrow,
-                    mode="overwrite",
-                    partition_by=partition_cols if partition_cols else None,
-                    storage_options=storage_opts,
-                    schema_mode="merge",
-                    predicate=self._build_match_date_predicate(touched_dates),
-                )
-            else:
-                for day in touched_dates:
-                    day_table = self._filter_table_for_day(arrow, day)
-                    logger.info(
-                        "Overwriting %s match_date=%s (%d rows)",
-                        path,
-                        day,
-                        day_table.num_rows,
-                    )
-                    write_deltalake(
-                        path,
-                        day_table,
-                        mode="overwrite",
-                        partition_by=partition_cols if partition_cols else None,
-                        storage_options=storage_opts,
-                        schema_mode="merge",
-                        predicate=self._build_match_date_predicate([day]),
-                    )
-            return
-
-        logger.info("Writing %d rows to %s", arrow.num_rows, path)
-        write_deltalake(
-            path,
-            arrow,
-            mode="overwrite",
-            partition_by=partition_cols if partition_cols else None,
-            storage_options=storage_opts,
-            schema_mode="merge",
-        )
-
-    def run(  # type: ignore[override]
-        self,
-        write_output: bool = True,
-        output_path: Optional[str] = None,
-    ) -> pa.Table:
+    def _execute(self, write_output: bool, output_path: Optional[str]) -> pa.Table:
         import time as _time
 
         t0 = _time.time()
@@ -2754,16 +2318,10 @@ _enum AS (
             defuses_count = defuses_arrow.num_rows
 
             if write_output:
-                if plants_count > 0:
-                    self._write_split_table(plants_arrow, "bomb_pickup_drop_events", output_path)
-                if plant_events_count > 0:
-                    self._write_split_table(
-                        plant_events_arrow,
-                        "bomb_plant_events",
-                        output_path,
-                    )
-                if defuses_count > 0:
-                    self._write_split_table(defuses_arrow, "bomb_defuses", output_path)
+                # A table without a row is handed over too: the run's result for it is empty.
+                self._output_split_table(plants_arrow, "bomb_pickup_drop_events", output_path)
+                self._output_split_table(plant_events_arrow, "bomb_plant_events", output_path)
+                self._output_split_table(defuses_arrow, "bomb_defuses", output_path)
 
             self.stats.update({
                 "silver_record_count": plants_count + plant_events_count + defuses_count,
@@ -2811,13 +2369,19 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
     definition.  Reading the silver Delta outputs preserves byte-identical parity.
 
     Pattern mirrors EventStateAvailabilityDuckDBPipeline (multi-source registration
-    + _run_single_sql write + run() override), but the source paths resolve to the
-    SILVER Delta outputs via config.get_silver_table_path(...).
+    + own flow), but the source paths resolve to the SILVER Delta outputs via
+    config.get_silver_table_path(...). A source that an earlier entity of the same run
+    writes is read from the rows the run holds for it (``run_outputs``).
 
     It also defers matches (``match_deferral``) when ``identity_resolution.defer_unresolved_matches`` is on:
     every map of a deferred match gets an ``unresolved_player`` row and is purged, and ``deferred_match_maps``
-    (second output table) holds what blocks it. Order of writes: ``deferred_match_maps``, this table, the purge,
-    then the history of held matches, which records every match with a rejected map, with deferral on or off.
+    (second output table) holds what blocks it.
+
+    The verdicts are computed before anything is committed, so in a window run the rows of rejected maps are left
+    out of the commit of every table the run holds (``rejected_maps_purge``). ``deferred_match_maps``, this table
+    and the signature table are committed with those tables; after every commit succeeded come the purge of the
+    tables the run does not write, then the history of held matches, which records every match with a rejected map,
+    with deferral on or off.
 
     Run ordering: MUST run AFTER all silver event tables for the window are written.
     Run order follows CONFIG INSERTION ORDER (config.get_enabled_entities()), NOT
@@ -2835,6 +2399,10 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
     # to a silver Delta directory ({silver_base_path}/{table_name}/), including the
     # three bomb sub-tables (bomb_pickup_drop_events, bomb_plant_events, bomb_defuses).
     _SOURCE_TABLE_NAMES = _DQ_SOURCE_TABLE_NAMES
+
+    # Its rows come from silver; the bronze tables it reads are the window's round rows and the map keys of the
+    # two state tables (the whole-table kill read is a separate scan).
+    BRONZE_SOURCE_ENTITIES = ("round_events", "team_states", "player_states")
 
     def __init__(
         self,
@@ -2855,6 +2423,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
         self._recording_overlap_views: Dict[str, str] = {}
         self._state_table_views: Dict[str, str] = {}
         self._duplicate_recording_views: Dict[str, str] = {}
+        self._map_signatures: Optional[MapSignatures] = None
         # Output root of the current run (``run(output_path=...)``): where the other entities of the run
         # wrote, so where the detection reads and the purge deletes. None = the configured silver prefix.
         self._silver_root: Optional[str] = None
@@ -2931,7 +2500,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
             for column in detection_columns(table_name)
         )
         return (
-            f"SELECT {select_list} FROM delta_scan('{self._sql_quote(silver_path)}') "
+            f"SELECT {select_list} FROM {self._scan_source_sql(silver_path)} "
             f"WHERE {self._build_date_window_where_sql()}"
         )
 
@@ -3010,7 +2579,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
             decided = f"{'AND' if window else 'WHERE'} start_tick > 0 AND end_tick > 0 AND round_num IS NOT NULL"
             self.con.execute(
                 f"CREATE OR REPLACE TEMP TABLE {bronze_relation} AS "
-                f"SELECT DISTINCT {bronze_select} FROM delta_scan('{self._sql_quote(bronze_path)}') {window} {decided}"
+                f"SELECT DISTINCT {bronze_select} FROM {self._scan_source_sql(bronze_path)} {window} {decided}"
             )
             self._materialized_sources.append(bronze_relation)
             metadata_select = ", ".join(
@@ -3019,7 +2588,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
             )
             self.con.execute(
                 f"CREATE OR REPLACE TEMP TABLE {metadata_relation} AS "
-                f"SELECT {metadata_select} FROM delta_scan('{self._sql_quote(metadata_path)}') {window}"
+                f"SELECT {metadata_select} FROM {self._scan_source_sql(metadata_path)} {window}"
             )
             self._materialized_sources.append(metadata_relation)
         except Exception as exc:
@@ -3067,7 +2636,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
                     raise RuntimeError(f"bronze {table_name} cannot be scanned on this connection")
                 self.con.execute(
                     f"CREATE OR REPLACE TEMP TABLE {relation} AS "
-                    f"SELECT DISTINCT {select_list} FROM delta_scan('{self._sql_quote(bronze_path)}') {window}"
+                    f"SELECT DISTINCT {select_list} FROM {self._scan_source_sql(bronze_path)} {window}"
                 )
                 self._materialized_sources.append(relation)
                 counts[table_name] = self._count_rows(f"SELECT * FROM {relation}")
@@ -3088,50 +2657,54 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
         self.stats["state_tables"] = {"checked": True, "bronze_map_keys": counts}
 
     def _materialize_duplicate_recording_sources(self) -> None:
-        """Choose the duplicate recordings from all of bronze ``kill_events`` (``duplicate_recordings``).
+        """Choose the duplicate recordings from the map signatures of all dates (``duplicate_recordings``).
 
-        The two keys of one game can lie in different date windows, so every bronze kill row is read, once per
-        run, into memory (``_read_all_bronze_kills``); only the verdicts are scoped to the window. The same read
-        feeds the check of the map names against the kill layout: a map whose name it rejects and that is not a
-        rejected duplicate gets the ``mislabelled_map_name`` verdict, which keeps its rows. When the table cannot
-        be read both are skipped with a warning and ``stats["duplicate_recordings"]`` says why.
+        The two keys of one game can lie in different date windows, so the window's maps are compared with the
+        signatures of every date (``map_kill_signatures``): the stored ones of the other dates and the ones
+        computed from the window's bronze kill rows (``refresh_map_signatures``). Only the verdicts are
+        scoped to the window. The same signatures feed the check of the map names against the kill layout: a map
+        whose name it rejects and that is not a rejected duplicate gets the ``mislabelled_map_name`` verdict,
+        which keeps its rows. When bronze cannot be read both are skipped with a warning and
+        ``stats["duplicate_recordings"]`` says why.
         """
         self._duplicate_recording_views = {}
-        bronze_relation = "_dq_rejmaps_duplicate_kills"
-        rows_relation = "_dq_rejmaps_duplicate_kill_rows"
+        self._map_signatures = None
+        signatures_relation = "_dq_rejmaps_map_signatures"
         rejected_relation = "_dq_rejmaps_duplicate_keys"
         mislabelled_relation = "_dq_rejmaps_mislabelled_keys"
         started = time.perf_counter()
         try:
-            rows = self._read_all_bronze_kills()
+            bronze_table = self._open_bronze_kill_table()
+            bronze_dates = set(partition_files(bronze_table))
+            stored = self._read_stored_map_signatures()
         except Exception as exc:
-            logger.warning(
-                "dq_rejected_maps: the duplicate-recording and map-name checks are skipped (%s); maps that "
-                "hold another map's demo are not rejected in this run.",
-                exc,
-            )
-            self.stats["duplicate_recordings"] = {"checked": False, "reason": str(exc)}
+            self._skip_duplicate_recording_checks(exc)
             return
-        select_list = ", ".join(
-            normalized_map_partition_projection_sql() if column == "map_partition" else column
-            for column in BRONZE_KILL_COLUMNS
-        )
-        self.con.register(rows_relation, rows)
+        # Outside the guard: a run that cannot apply the definition of "the same game" must fail.
+        kill_sequences_sql = load_kill_sequences_sql()
         try:
-            self.con.execute(
-                f"CREATE OR REPLACE TEMP VIEW {bronze_relation} AS SELECT {select_list} FROM {rows_relation}"
-            )
-            report = find_duplicate_recordings(
+            signatures = refresh_map_signatures(
                 self.con,
-                bronze_relation,
-                rejected_relation,
-                mislabelled_relation,
-                self._match_date_start,
-                self._match_date_end,
+                signatures_relation,
+                kill_sequences_sql=kill_sequences_sql,
+                bronze_dates=bronze_dates,
+                read_kills=lambda dates: self._read_signature_kills(bronze_table, dates),
+                stored=stored,
+                window=self._signature_window(),
             )
-        finally:
-            self.con.execute(f"DROP VIEW IF EXISTS {bronze_relation}")
-            self.con.unregister(rows_relation)
+        except Exception as exc:
+            self._skip_duplicate_recording_checks(exc)
+            return
+        self._materialized_sources.append(signatures_relation)
+        report = find_duplicate_recordings(
+            self.con,
+            signatures_relation,
+            rejected_relation,
+            mislabelled_relation,
+            self._match_date_start,
+            self._match_date_end,
+        )
+        self._map_signatures = signatures
         self._materialized_sources.extend([rejected_relation, mislabelled_relation])
         self._duplicate_recording_views = {
             "duplicate_keys_view": rejected_relation,
@@ -3139,35 +2712,129 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
         }
         seconds = round(time.perf_counter() - started, 1)
         logger.info(
-            "dq_rejected_maps: checked %d bronze kill rows for duplicate recordings and map names in %ss",
-            rows.num_rows,
+            "dq_rejected_maps: checked %d map signatures (%d bronze dates read) for duplicate recordings and "
+            "map names in %ss",
+            signatures.maps,
+            signatures.recomputed_dates,
             seconds,
         )
         self.stats["duplicate_recordings"] = {
             "checked": True,
-            "bronze_kill_rows": rows.num_rows,
+            "signature_maps": signatures.maps,
+            "signature_dates_read": signatures.recomputed_dates,
+            "signatures_rebuilt": signatures.rebuilt,
             "seconds": seconds,
             **report,
         }
 
-    def _read_all_bronze_kills(self) -> pa.Table:
-        """``BRONZE_KILL_COLUMNS`` of every bronze ``kill_events`` row, through the delta-rs dataset.
+    def _signature_window(self) -> Tuple[Optional[date], Optional[date]]:
+        return (
+            date.fromisoformat(self._match_date_start) if self._match_date_start else None,
+            date.fromisoformat(self._match_date_end) if self._match_date_end else None,
+        )
 
-        Not ``delta_scan``: over the object store DuckDB needed about 9 minutes for the whole table, the
-        delta-rs dataset with many files in flight about 40 seconds.
-        """
+    def _skip_duplicate_recording_checks(self, exc: Exception) -> None:
+        logger.warning(
+            "dq_rejected_maps: the duplicate-recording and map-name checks are skipped (%s); maps that "
+            "hold another map's demo are not rejected in this run.",
+            exc,
+        )
+        self.stats["duplicate_recordings"] = {"checked": False, "reason": str(exc)}
+
+    def _read_stored_map_signatures(self) -> Optional[pa.Table]:
+        """The signature table (``SIGNATURE_TABLE_NAME`` under the run's silver root); None when there is none."""
+        from .delta_snapshots import open_table
+
+        table = open_table(
+            self._resolve_silver_source_path(SIGNATURE_TABLE_NAME), self._get_storage_options()
+        )
+        return table.to_pyarrow_table() if table is not None else None
+
+    def _open_bronze_kill_table(self) -> Any:
         from deltalake import DeltaTable
 
-        bronze_path = self._require_lake_settings_for(
-            self._normalize_path(self.config.get_bronze_table_path("kill_events"))
-        )
-        dataset = DeltaTable(bronze_path, storage_options=self._get_storage_options()).to_pyarrow_dataset()
+        bronze_path = self._require_lake_settings_for(self._bronze_kill_path())
+        return DeltaTable(bronze_path, storage_options=self._get_storage_options())
+
+    def _bronze_kill_path(self) -> str:
+        return self._normalize_path(self.config.get_bronze_table_path("kill_events"))
+
+    def _read_signature_kills(self, bronze_table: Any, dates: Optional[Set[date]]) -> pa.Table:
+        """The bronze kill rows of ``dates`` (all rows when None) for the map signatures.
+
+        A window run has read the kill rows of its window already (``window_sources``): the dates of the window
+        come from that copy. The lake is read for the other dates, and for all of bronze when the signature table
+        is built.
+        """
+        source = self._window_source_table(self._bronze_kill_path()) if dates is not None else None
+        if source is None:
+            return self._read_bronze_kills(bronze_table, dates)
+        held = source.read_arrow(columns=BRONZE_KILL_COLUMNS)
+        window = self._signature_window()
+        other_dates = {day for day in dates if not in_window(day, window)}
+        if not other_dates:
+            return held
+        return pa.concat_tables([held, self._read_bronze_kills(bronze_table, other_dates).cast(held.schema)])
+
+    @staticmethod
+    def _read_bronze_kills(bronze_table: Any, dates: Optional[Set[date]]) -> pa.Table:
+        """``BRONZE_KILL_COLUMNS`` of the bronze ``kill_events`` rows of ``dates`` (all rows when None).
+
+        Through the delta-rs dataset, not ``delta_scan``: over the object store DuckDB needed about 9 minutes
+        for the whole table, the delta-rs dataset with many files in flight about 40 seconds. Only the files
+        of the given ``match_date`` partitions are read.
+        """
+        import pyarrow.dataset as ds
+
+        dataset = bronze_table.to_pyarrow_dataset()
         io_threads = pa.io_thread_count()
         pa.set_io_thread_count(max(io_threads, _BRONZE_KILL_READ_IO_THREADS))
         try:
-            return dataset.to_table(columns=list(BRONZE_KILL_COLUMNS), fragment_readahead=_BRONZE_KILL_READ_FILES)
+            return dataset.to_table(
+                columns=list(BRONZE_KILL_COLUMNS),
+                filter=None if dates is None else ds.field("match_date").isin(sorted(dates)),
+                fragment_readahead=_BRONZE_KILL_READ_FILES,
+            )
         finally:
             pa.set_io_thread_count(io_threads)
+
+    def _output_map_signatures(self, output_path: Optional[str]) -> None:
+        """Replace the window's rows of the signature table (the whole table after a build from bronze)."""
+        signatures = self._map_signatures
+        if signatures is None:
+            return
+        self._output_table(
+            self._resolve_output_path(entity_name=SIGNATURE_TABLE_NAME, output_path=output_path),
+            partition_by=["match_date"],
+            replace=Replace.TABLE,
+            keep_empty=True,
+            replace_schema=signatures.replace_all,
+        ).append(signatures.to_store)
+        self.stats["steps_completed"].append("write_map_signatures")
+
+    def rebuild_map_signatures(self, output_path: Optional[str] = None) -> int:
+        """Build the whole signature table from all of bronze ``kill_events``, replacing the stored one.
+
+        Returns the number of maps stored. ``output_path`` is the silver root (the configured prefix when None).
+        """
+        relation = "_dq_rejmaps_map_signatures_rebuild"
+        bronze_table = self._open_bronze_kill_table()
+        try:
+            signatures = refresh_map_signatures(
+                self.con,
+                relation,
+                kill_sequences_sql=load_kill_sequences_sql(),
+                bronze_dates=set(partition_files(bronze_table)),
+                read_kills=lambda dates: self._read_bronze_kills(bronze_table, dates),
+                stored=None,
+                window=(None, None),
+            )
+            self._map_signatures = signatures
+            with self._collecting_outputs():
+                self._output_map_signatures(output_path)
+        finally:
+            self.con.execute(f"DROP TABLE IF EXISTS {relation}")
+        return signatures.maps
 
     def _materialize_deferral_sources(self) -> Dict[str, str]:
         """Read what deferral needs from the silver tables of the run, before the purge removes rows.
@@ -3183,9 +2850,11 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
 
         def silver_rows(table_name: str, select_sql: str, empty_columns: str, optional: Tuple[str, ...] = ()) -> str:
             path = self._resolve_silver_source_path(table_name)
-            if not DeltaTable.is_deltatable(path, storage_options=self._get_storage_options()):
+            if self._run_output_relation(path) is None and not DeltaTable.is_deltatable(
+                path, storage_options=self._get_storage_options()
+            ):
                 return f"SELECT {empty_columns} WHERE false"
-            source = f"delta_scan('{self._sql_quote(path)}'){window}"
+            source = f"{self._scan_source_sql(path)}{window}"
             available = set(self._get_source_columns(path)) if optional else set()
             missing = [f"CAST(NULL AS BOOLEAN) AS {column}" for column in optional if column not in available]
             if missing:
@@ -3256,23 +2925,16 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
 
         With deferral off the table is only emptied for the window, and never created.
         """
-        from .delta_snapshots import table_exists, write_deltalake
+        from .delta_snapshots import table_exists
 
         target_path = self._resolve_output_path(entity_name=DEFERRED_MATCH_MAPS_TABLE, output_path=output_path)
         storage_options = self._get_storage_options()
-        exists = table_exists(target_path, storage_options=storage_options)
-        if not self._defers_matches and not exists:
+        if not self._defers_matches and not table_exists(target_path, storage_options=storage_options):
             return
-        retry_with_backoff()(write_deltalake)(
-            target_path,
-            pa.Table.from_pylist(list(self._deferral.map_rows), schema=DEFERRED_MATCH_MAPS_SCHEMA),
-            mode="overwrite",
-            partition_by=["match_date"],
-            storage_options=storage_options,
-            schema_mode="merge",
-            predicate=self._build_run_predicate(),
-            configuration=None if exists else load_properties(),
-        )
+        # Without file statistics: ``non_player_steam_ids`` is often empty in every row and must read as [].
+        self._output_table(
+            target_path, partition_by=["match_date"], replace=Replace.TABLE, keep_empty=True, file_statistics=False
+        ).append(pa.Table.from_pylist(list(self._deferral.map_rows), schema=DEFERRED_MATCH_MAPS_SCHEMA))
 
     def _record_held_matches(self, output_path: Optional[str]) -> None:
         record_history(
@@ -3382,14 +3044,13 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
         The generic window writer cannot do this: it derives the dates to replace
         from the result rows and skips the write when the result is empty.
         """
-        from .delta_snapshots import write_deltalake
-
         result = self._materialize_arrow_result(self.con.execute(sql).arrow())
         self.stats["steps_completed"].append("transform")
         if not write_output:
             self.stats["silver_record_count"] = result.num_rows
             return result.slice(0, 0)
 
+        self._output_map_signatures(output_path)
         self._deferral = WindowDeferral()
         if self._defers_matches:
             self._deferral = self._judge_deferrals(result.to_pylist())
@@ -3419,7 +3080,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
 
         self.stats["silver_record_count"] = result.num_rows
         self._verdict_rows = result.to_pylist()
-        # Before the rejected-maps rows and the purge: a run that dies in between leaves the record of what blocks.
+        # Committed in the same phase as the tables that leave the rows out: the run records what blocks.
         self._refresh_deferred_match_maps(output_path)
         target_path = self._resolve_output_path(output_path=output_path)
         predicate = self._build_run_predicate()
@@ -3429,25 +3090,43 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
             predicate or "the full snapshot",
             result.num_rows,
         )
-        retry_with_backoff()(write_deltalake)(
-            target_path,
-            result,
-            mode="overwrite",
-            partition_by=self.entity_config.partition_columns or None,
-            storage_options=self._get_storage_options(),
-            schema_mode="merge",
-            predicate=predicate,
-        )
+        self._output_table(target_path, replace=Replace.TABLE, keep_empty=True).append(result)
         self.stats["steps_completed"].append("write_silver")
         return result.slice(0, 0)
 
-    def _purge_rejected_maps(self) -> None:
-        """Delete the rows of maps whose rejection reason makes their rows unusable from every silver table."""
+    def _leave_rejected_maps_out(self) -> Dict[str, OutputTable]:
+        """Keep the rows of purged maps out of the commits of the silver tables the run holds.
+
+        Returns those tables by name; a run without a date window has none (``RunOutputs.filter_rows``).
+        """
+        keys = purged_map_keys(self._verdict_rows)
+        if not keys:
+            return {}
+        held: Dict[str, OutputTable] = {}
+        for name in PURGED_SILVER_TABLES:
+            table = self._run_outputs.filter_rows(
+                self._resolve_silver_source_path(name), partial(rows_kept, keys), owner=self.entity_name
+            )
+            if table is not None:
+                held[name] = table
+        return held
+
+    def _purge_rejected_maps(self, held: Dict[str, OutputTable]) -> None:
+        """After the commits: delete the rows of purged maps from the silver tables not in ``held``, and report.
+
+        ``held`` were committed, and copied by a run that keeps its window, without those rows
+        (``_leave_rejected_maps_out``).
+        """
         keys = purged_map_keys(self._verdict_rows)
         table_paths = {
-            name: self._resolve_silver_source_path(name) for name in PURGED_SILVER_TABLES
+            name: self._resolve_silver_source_path(name) for name in PURGED_SILVER_TABLES if name not in held
         }
         deleted = purge_rejected_maps(self.con, table_paths, keys, self._get_storage_options())
+        # A local copy of the window the run keeps is read in place of these tables.
+        copies = self._run_outputs.window_copy_paths(table_paths)
+        if copies:
+            purge_rejected_maps(self.con, copies, keys, None)
+        deleted.update({name: table.filtered_rows for name, table in held.items()})
         self.stats["purged_maps"] = len(
             {
                 (row["match_id"], row["map_partition"], row["match_date"])
@@ -3458,11 +3137,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
         self.stats["purged_rows_by_table"] = deleted
         self.stats["steps_completed"].append("purge_rejected_maps")
 
-    def run(
-        self,
-        write_output: bool = True,
-        output_path: Optional[str] = None,
-    ) -> pa.Table:
+    def _execute(self, write_output: bool, output_path: Optional[str]) -> pa.Table:
         import time as _time
 
         t0 = _time.time()
@@ -3493,9 +3168,16 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
             finally:
                 self._release_materialized_sources()
             if write_output:
-                self._purge_rejected_maps()
-                # Last: the history says what a finished run published and held.
-                self._record_held_matches(output_path)
+                # The last thing handed over: a failure before it leaves the other tables complete.
+                held = self._leave_rejected_maps_out()
+
+                # Both need the committed tables, so they wait for the run's commits.
+                def finish_refresh() -> None:
+                    self._purge_rejected_maps(held)
+                    # Last: the history says what a finished run published and held.
+                    self._record_held_matches(output_path)
+
+                self._run_outputs.after_commit(self.entity_name, finish_refresh)
             self.stats["duration_seconds"] = _time.time() - t0
             return result
         except Exception as exc:

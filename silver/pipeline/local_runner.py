@@ -49,6 +49,17 @@ def _import_duckdb_runner():
 
 
 DUCKDB_ENGINE = "duckdb"
+AUTHORITY_LAYERS = ("bronze", "silver")
+
+
+def _entity_authority_layer(value: str):
+    """Parse ``ENTITY=LAYER`` of ``--steam-id-authority-layer-for``."""
+    entity, separator, layer = value.partition("=")
+    if not separator or not entity or layer not in AUTHORITY_LAYERS:
+        raise argparse.ArgumentTypeError(
+            f"expected ENTITY=LAYER with LAYER one of {', '.join(AUTHORITY_LAYERS)}, got '{value}'"
+        )
+    return entity, layer
 
 
 def build_argument_parser():
@@ -99,8 +110,26 @@ def build_argument_parser():
         "--steam-id-authority-layer",
         type=str,
         default="bronze",
-        choices=["bronze", "silver"],
+        choices=list(AUTHORITY_LAYERS),
         help="Authoritative SteamID repair table layer.",
+    )
+    parser.add_argument(
+        "--steam-id-authority-layer-for",
+        type=_entity_authority_layer,
+        action="append",
+        default=[],
+        metavar="ENTITY=LAYER",
+        help=(
+            "Authority layer of one entity, overriding --steam-id-authority-layer for it; repeatable. "
+            "One run can build the authority source entity from bronze and read its silver table "
+            "for every other entity: the source entity is then built first."
+        ),
+    )
+    parser.add_argument(
+        "--window-copy-directory",
+        type=str,
+        default=None,
+        help="Local directory that gets the written window too, one Delta table per output (window runs only).",
     )
     parser.add_argument("--no-write", action="store_true", help="Skip writing output files")
     parser.add_argument(
@@ -177,6 +206,8 @@ def main():
         match_date_to=args.match_date_to,
         steam_id_authority_source=args.steam_id_authority_source,
         steam_id_authority_layer=args.steam_id_authority_layer,
+        steam_id_authority_layer_by_entity=dict(args.steam_id_authority_layer_for),
+        window_copy_directory=args.window_copy_directory,
     )
     if any(r.get("status") == "failed" for r in results.values()):
         sys.exit(1)

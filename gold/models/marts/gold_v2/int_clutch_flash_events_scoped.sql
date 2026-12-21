@@ -37,7 +37,7 @@ WITH flash_events_scoped AS (
         fe.flashed_team_id,
         fe.flashed_team,
         fe.flashed_clan_name
-    FROM {{ source('silver', 'flash_events') }} AS fe
+    FROM {{ source('silver_window', 'flash_events') }} AS fe
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON fe.match_id = rs.match_id
         AND fe.map_partition = rs.map_partition

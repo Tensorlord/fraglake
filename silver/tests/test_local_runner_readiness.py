@@ -15,7 +15,6 @@ from silver.pipeline import duckdb_runner as duckdb_runner_module
 from silver.pipeline import local_runner as local_runner_module
 from silver.pipeline.duckdb_base_pipeline import (
     AUTHORITATIVE_PLAYER_STATE_COLUMNS,
-    DuckDBBaseEntityPipeline,
 )
 from silver.pipeline.duckdb_entity_pipelines import (
     BombEventsDuckDBPipeline,
@@ -50,39 +49,6 @@ from silver.pipeline.local_runner import build_argument_parser
 PIPELINE_DIR = Path(__file__).resolve().parent.parent / "pipeline"
 
 
-class RecordingChunkedWritePipeline(DuckDBBaseEntityPipeline):
-    def __init__(self, con, config, match_date_start="2026-04-11", match_date_end="2026-04-12"):
-        super().__init__(
-            con,
-            config,
-            "player_states",
-            match_date_start=match_date_start,
-            match_date_end=match_date_end,
-        )
-        self.recorded_writes = []
-
-    def _use_chunked_execution(self) -> bool:
-        return True
-
-    def _build_transform_sql(self, source_table: str) -> str:
-        return f"SELECT match_date, match_id, chunk_value FROM {source_table}"
-
-    def _write_arrow_to_delta(
-        self,
-        arrow_table,
-        entity_name=None,
-        output_path=None,
-    ) -> None:
-        self.recorded_writes.append(
-            {
-                "rows": arrow_table.num_rows,
-                "match_dates": self._collect_match_dates(arrow_table),
-                "match_ids": sorted(set(arrow_table.column("match_id").to_pylist())),
-                "chunk_values": arrow_table.column("chunk_value").to_pylist(),
-            }
-        )
-
-
 class RecordingBombSplitPipeline(BombEventsDuckDBPipeline):
     def __init__(self, con, config):
         super().__init__(con, config)
@@ -91,10 +57,7 @@ class RecordingBombSplitPipeline(BombEventsDuckDBPipeline):
     def read_bronze(self):
         return "bomb_source"
 
-    def _write_query_to_delta(self, query, entity_name=None, output_path=None):
-        self.recorded_tables[entity_name] = self.con.execute(query).fetch_arrow_table()
-
-    def _write_split_table(self, arrow, table_name, output_path):
+    def _output_split_table(self, arrow, table_name, output_path):
         self.recorded_tables[table_name] = arrow
 
 
@@ -228,10 +191,8 @@ def test_config_local_freeze_events_uses_bronze_override():
     assert config.monitoring.track_metrics is False
     assert config.data_quality.enable_notebook_filters is False
     assert config.advanced.spark_conf["spark.default.parallelism"] == "2"
-    assert config.cdf.date_batch_write_mode_default == "whole_window"
     assert config.get_entity_config("player_states").repartition_columns == []
     assert config.get_entity_config("player_states").repartition_partitions is None
-    assert config.get_entity_config("player_states").date_batch_write_mode == "by_day"
     assert config.get_entity_config("player_states").write_repartition_columns == [
         "match_date",
         "match_id",
@@ -239,7 +200,6 @@ def test_config_local_freeze_events_uses_bronze_override():
         "round_num",
     ]
     assert config.get_entity_config("player_states").write_repartition_partitions == 64
-    assert config.get_entity_config("team_states").date_batch_write_mode == "whole_window"
     assert config.get_entity_config("team_states").write_repartition_columns == [
         "match_date",
         "match_id",
@@ -247,7 +207,6 @@ def test_config_local_freeze_events_uses_bronze_override():
         "round_num",
     ]
     assert config.get_entity_config("team_states").write_repartition_partitions == 16
-    assert config.get_entity_config("weapon_fire_events").date_batch_write_mode == "by_day"
     assert config.resolve_bronze_source_name("freeze_events") == "freeze_time_changed_events"
     assert config.get_bronze_table_name("freeze_events") == "bronze.freeze_time_changed_events"
     assert config.get_silver_table_name("freeze_events") == "silver.freeze_events"
@@ -613,71 +572,6 @@ SELECT
     assert "is_scoped" in sql
 
 
-def test_player_states_chunked_by_day_writes_buffer_one_day_at_a_time():
-    config = load_config(str(PIPELINE_DIR / "config_local.yaml"))
-    con = duckdb.connect(":memory:")
-    pipeline = RecordingChunkedWritePipeline(con, config)
-
-    con.execute(
-        """
-CREATE OR REPLACE TEMP VIEW chunk_source AS
-SELECT DATE '2026-04-11' AS match_date, 1001::BIGINT AS match_id, 1::INTEGER AS chunk_value
-UNION ALL
-SELECT DATE '2026-04-11' AS match_date, 1002::BIGINT AS match_id, 2::INTEGER AS chunk_value
-UNION ALL
-SELECT DATE '2026-04-12' AS match_date, 2001::BIGINT AS match_id, 3::INTEGER AS chunk_value
-"""
-    )
-
-    pipeline._run_chunked("chunk_source", write_output=True, output_path=None)
-
-    assert pipeline.stats["silver_record_count"] == 3
-    assert pipeline.recorded_writes == [
-        {
-            "rows": 2,
-            "match_dates": ["2026-04-11"],
-            "match_ids": [1001, 1002],
-            "chunk_values": [1, 2],
-        },
-        {
-            "rows": 1,
-            "match_dates": ["2026-04-12"],
-            "match_ids": [2001],
-            "chunk_values": [3],
-        },
-    ]
-
-
-def test_player_states_chunked_whole_window_writes_buffer_full_window_once():
-    config = load_config(str(PIPELINE_DIR / "config_local.yaml"))
-    config.get_entity_config("player_states").date_batch_write_mode = "whole_window"
-    con = duckdb.connect(":memory:")
-    pipeline = RecordingChunkedWritePipeline(con, config)
-
-    con.execute(
-        """
-CREATE OR REPLACE TEMP VIEW chunk_source AS
-SELECT DATE '2026-04-11' AS match_date, 1001::BIGINT AS match_id, 1::INTEGER AS chunk_value
-UNION ALL
-SELECT DATE '2026-04-11' AS match_date, 1002::BIGINT AS match_id, 2::INTEGER AS chunk_value
-UNION ALL
-SELECT DATE '2026-04-12' AS match_date, 2001::BIGINT AS match_id, 3::INTEGER AS chunk_value
-"""
-    )
-
-    pipeline._run_chunked("chunk_source", write_output=True, output_path=None)
-
-    assert pipeline.stats["silver_record_count"] == 3
-    assert pipeline.recorded_writes == [
-        {
-            "rows": 3,
-            "match_dates": ["2026-04-11", "2026-04-12"],
-            "match_ids": [1001, 1002, 2001],
-            "chunk_values": [1, 2, 3],
-        }
-    ]
-
-
 def test_duckdb_source_select_defaults_to_star_when_projection_not_overridden():
     config = load_config(str(PIPELINE_DIR / "config_local.yaml"))
     con = duckdb.connect(":memory:")
@@ -726,7 +620,6 @@ def test_weapon_fire_events_duckdb_pipeline_uses_arrow_day_chunking():
     config = load_config(str(PIPELINE_DIR / "config_local.yaml"))
     con = duckdb.connect(":memory:")
 
-    assert config.get_entity_config("weapon_fire_events").date_batch_write_mode == "by_day"
     assert WeaponFireEventsDuckDBPipeline(con, config)._use_chunked_execution() is True
 
 

@@ -10,8 +10,9 @@ gold_layer:
       # Override with DBT_DUCKDB_PATH env var if needed.
       path: "{{ env_var('DBT_DUCKDB_PATH', '/tmp/gold_dbt.duckdb') }}"
       schema: gold
-      # Default to 1 thread to match documented safety posture — concurrent Delta writes
-      # on a single-node setup can corrupt state. Set DBT_THREADS=N to enable parallelism.
+      # One thread unless DBT_THREADS says otherwise. gold_v2 builds may use more: each model
+      # writes its own Delta table. A lake run sets it from the host configuration; the legacy
+      # driver passes --threads 1.
       threads: "{{ env_var('DBT_THREADS', 1) | int }}"
       # Memory and spill configuration
       settings:

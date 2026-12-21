@@ -9,7 +9,7 @@
   collapses the 7-branch roster UNION to (round, player) itself).
 
   Mart-local scoped ints follow every int rule (specs/int_intermediates.md §2,
-  _crosscutting.md pushdown invariant): source('silver', ...) only,
+  _crosscutting.md pushdown invariant): source('silver_window', ...) only,
   gold_scope_predicate in the FIRST CTE (partition pruning),
   INNER JOIN int_run_scope on round keys (round-scope + rejected-maps
   inheritance).
@@ -32,7 +32,7 @@ WITH economy_events_scoped AS (
         ee.player_team_id,
         ee.player_team,
         ee.player_clan_name
-    FROM {{ source('silver', 'economy_events') }} AS ee
+    FROM {{ source('silver_window', 'economy_events') }} AS ee
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON ee.match_id = rs.match_id
         AND ee.map_partition = rs.map_partition

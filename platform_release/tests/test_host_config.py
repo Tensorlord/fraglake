@@ -38,10 +38,15 @@ def test_a_valid_configuration_loads(tmp_path):
     assert config.base_dir.as_posix() == "/srv/data/cs-platform"
     assert config.resources["gold"].duckdb_memory_limit == "6GB"
     assert config.release_retention == 3
+    assert config.gold_dbt_threads == 4
     assert config.airflow.bind_address == "192.0.2.10"
     assert (config.airflow.uid, config.airflow.gid, config.airflow.docker_gid) == (1000, 1000, 107)
     assert config.airflow.memory["scheduler"] == "3g"
     assert (config.airflow.parallelism, config.airflow.max_active_tasks_per_dag) == (8, 4)
+
+
+def test_the_number_of_concurrent_runs_is_the_one_the_file_names(tmp_path):
+    assert _load(tmp_path, _changed(["max_concurrent_runs"], 2)).max_concurrent_runs == 2
 
 
 def test_the_example_configuration_loads_and_holds_placeholders():
@@ -55,7 +60,7 @@ def test_the_example_configuration_loads_and_holds_placeholders():
 @pytest.mark.parametrize(
     "path, value",
     [
-        (["version"], 1),
+        (["version"], 2),
         (["base_dir"], "relative/dir"),
         (["base_dir"], ""),
         (["base_dir"], "/srv/with:colon"),
@@ -64,6 +69,11 @@ def test_the_example_configuration_loads_and_holds_placeholders():
         (["release_retention"], 0),
         (["release_retention"], "3"),
         (["release_retention"], True),
+        (["max_concurrent_runs"], 0),
+        (["max_concurrent_runs"], 9),
+        (["max_concurrent_runs"], "2"),
+        (["max_concurrent_runs"], True),
+        (["max_concurrent_runs"], None),
         (["resources", "silver", "duckdb_threads"], 0),
         (["resources", "silver", "duckdb_threads"], True),
         (["resources", "silver", "duckdb_memory_limit"], "lots"),
@@ -71,6 +81,10 @@ def test_the_example_configuration_loads_and_holds_placeholders():
         (["resources", "gold", "container_memory"], "9GB"),
         (["resources", "gold", "container_memory"], "5g"),
         (["resources", "replay"], None),
+        (["gold_dbt_threads"], 0),
+        (["gold_dbt_threads"], "4"),
+        (["gold_dbt_threads"], True),
+        (["gold_dbt_threads"], None),
         (["airflow", "bind_address"], "0.0.0.0"),
         (["airflow", "bind_address"], "my-server"),
         (["airflow", "bind_address"], 192),
@@ -96,7 +110,9 @@ def test_an_invalid_value_is_refused_naming_its_key(tmp_path, path, value):
         ["base_dir"],
         ["docker_network"],
         ["release_retention"],
+        ["max_concurrent_runs"],
         ["resources", "gold", "container_memory"],
+        ["gold_dbt_threads"],
         ["airflow"],
         ["airflow", "bind_address"],
         ["airflow", "docker_gid"],

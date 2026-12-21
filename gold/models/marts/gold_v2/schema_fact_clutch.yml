@@ -171,7 +171,7 @@ models:
               - {name: round_end_reason_name, data_type: VARCHAR}
               - {name: clutch_win, data_type: INTEGER}
               - {name: clutcher_player_resolved, data_type: INTEGER}
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
       # Grain uniqueness (card §1 monotone-crossing proof): at most one clutch

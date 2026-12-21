@@ -36,7 +36,7 @@ WITH damage_events_scoped AS (
         de.match_date,
         de.attacker_steam_id,
         de.victim_steam_id
-    FROM {{ source('silver', 'damage_events') }} AS de
+    FROM {{ source('silver_window', 'damage_events') }} AS de
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON de.match_id = rs.match_id
         AND de.map_partition = rs.map_partition
@@ -51,7 +51,7 @@ flash_events_scoped AS (
         fe.match_date,
         fe.flasher_steam_id,
         fe.flashed_steam_id
-    FROM {{ source('silver', 'flash_events') }} AS fe
+    FROM {{ source('silver_window', 'flash_events') }} AS fe
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON fe.match_id = rs.match_id
         AND fe.map_partition = rs.map_partition

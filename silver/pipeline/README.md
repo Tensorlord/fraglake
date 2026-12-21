@@ -59,7 +59,7 @@ Bronze Layer (Delta Lake, OVH Object Storage)
    │  • player/team alias normalization    │
    └───────────────────────────────────────┘
          ↓
-   Silver Layer (Delta Lake, OVH Object Storage) — per-day `replaceWhere` partition overwrite
+   Silver Layer (Delta Lake, OVH Object Storage) — `replaceWhere` overwrite of the run's `match_date` window
 ```
 
 ### Implementation
@@ -118,7 +118,7 @@ config's `silver_base_path`). Pass `--output s3://<bucket>/<prefix>` to write el
 Windows against the real lake (scratch or live) run on the batch host through `lake_runs`. See `LOCAL_TESTING_GUIDE.md` for local development
 setup and troubleshooting, and `../RUNBOOK_windowed_silver_gold_rebuild.md` for the production windowed
 full-rebuild recipe (silver + gold), including the `economy_events`-first SteamID-authority ordering
-(`--steam-id-authority-source economy_events --steam-id-authority-layer bronze`).
+(`--steam-id-authority-source economy_events --steam-id-authority-layer silver --steam-id-authority-layer-for economy_events=bronze`).
 
 Notes:
 - `--config` defaults to `pipeline/config_local.yaml` — the same config file used by the legacy
@@ -126,8 +126,9 @@ Notes:
 - PostgreSQL/JDBC enrichment (`postgres_enrichment.py`, legacy Spark only) is not supported in
   DuckDB mode; if the config has it enabled, the DuckDB runner disables it with a warning.
   Identity resolution (`identity_resolution.py`) still runs for both engines.
-- Writes are **per-`match_date` partition overwrite** (`replaceWhere` for the first chunk of a
-  day, `append` for subsequent chunks of the same day) — re-running a date window is idempotent.
+- Writes are **one commit per output table and run**, replacing the run window's `match_date`
+  partitions (`replaceWhere`), the tables concurrently, after the last entity (`run_outputs.py`) —
+  re-running a date window is idempotent.
 
 ---
 

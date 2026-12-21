@@ -40,7 +40,7 @@ The layer rule: **bronze records what happened, silver decides what it means, go
 - **An LLM agent that structurally cannot write SQL.** The model fills a typed intent; a checksum-pinned registry (36 metrics, 25 accepted) and a deterministic compiler produce read-only SQL. Layering across five wheels is enforced by import-linter. See [analytics agent](docs/components/analytics-agent.md#safety-model-and-tool-allow-list) and [`agent/README.md`](agent/README.md).
 - **ML with leakage control and machine-checked release gates.** Rolling out-of-time backtests against popularity baselines, train/serve feature-contract hashes, and go/no-go release bundles with manual, audited promotion. Results are reported as offline backtests only. See [machine learning](docs/components/machine-learning.md#leakage-prevention).
 - **Fail-closed configuration.** One validated lake contract, no credential defaults anywhere, secrets redacted in every display path, tests inject their environment. See [development guide](docs/development.md#configuration-and-secrets) and [`common/README.md`](common/README.md).
-- **Resource-aware operation on a small host.** One lake run at a time (a start lock and a one-slot Airflow pool), bounded DuckDB memory and spill, single-writer Delta with one-thread dbt, and detached, resumable window runs. See [deployment](docs/deployment.md#resource-discipline).
+- **Resource-aware operation on a small host.** A bounded number of lake runs (a start lock, the host's limit on runs at once and an Airflow pool of that many slots), bounded DuckDB memory and spill, concurrent runs kept to different dates, and detached, resumable window runs. See [deployment](docs/deployment.md#resource-discipline).
 
 ## Tech stack
 

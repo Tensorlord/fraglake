@@ -33,9 +33,9 @@ def model(dbt, con):
         tags=["gold"],
     )
 
-    # Window dates: dbt 1.11.8 prohibits Jinja in Python models, so --vars cannot be
-    # read directly here.  The SINGLE SOURCE OF TRUTH is the env vars below, which the
-    # run wrapper (Airflow/Makefile) MUST set to the same values passed via --vars.
+    # Window dates: dbt 1.11.8 prohibits Jinja in Python models, so the window is read
+    # from the environment here.  The SQL models read the same variables (the
+    # gold_window_* macros), so the run wrapper (Airflow/Makefile) sets them once.
     # Raised immediately on missing/empty values to prevent silent divergence (C1 fix).
     window_start, window_end = require_window_dates()
 

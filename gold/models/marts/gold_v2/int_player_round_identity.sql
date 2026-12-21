@@ -78,7 +78,7 @@ WITH player_states_scoped AS (
         COALESCE(ps.is_alive, false) AS is_alive,
         COALESCE(ps.is_post_round, false) AS is_post_round,
         COALESCE(ps.is_aborted_instance, false) AS is_aborted_instance
-    FROM {{ source('silver', 'player_states') }} AS ps
+    FROM {{ source('silver_window', 'player_states') }} AS ps
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON ps.match_id = rs.match_id
         AND ps.map_partition = rs.map_partition

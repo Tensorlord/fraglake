@@ -212,10 +212,10 @@ def _module_constant(source: str, name: str):
 
 
 def test_run_silver_maintenance_joins_the_pool_of_the_lake_run_tasks():
-    """The writer task takes the 1-slot pool every lake run task takes
+    """The writer task takes the pool every lake run task takes
     (`LAKE_RUNS_POOL` of tasks/lake_run_tasks.py, created by airflow-init), so
     it never runs beside a silver window started by Airflow (intent,
-    pool `lake_runs`). Static: lake_run_tasks imports the
+    pool `lake_runs`; the DAG gives it all slots, test_dag_folder_imports.py). Static: lake_run_tasks imports the
     real Airflow, which this file's stubs do not provide."""
     tasks_source = (PIPELINE_ROOT / "dags" / "tasks" / "silver_delta_maintenance_tasks.py").read_text(
         encoding="utf-8"

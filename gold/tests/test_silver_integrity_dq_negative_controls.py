@@ -13,12 +13,12 @@ import re
 
 import duckdb
 from jinja2 import Environment
+from window_macros import install_window, macro_source
 import pytest
 
 from gold_pipeline.freeze_spend import ROUND_ONE_START_MONEY
 
 TESTS = Path(__file__).resolve().parent / "gold"
-MACROS = Path(__file__).resolve().parents[1] / "macros"
 SCOPE_MACROS = ("gold_scope_predicate.sql", "gold_scope_predicate_optional.sql")
 
 TEAM_ROUND = "match_id VARCHAR, map_partition INT, round_num INT, team_id INT, team_hltv_id INT"
@@ -42,32 +42,39 @@ TEAM_STATE_ALIVE = (
     "fe_exact_alive_players INT"
 )
 
+# The queries that read the window slice of silver (silver_window) and require the window, and the
+# relations they scope: a valid case builds these tables without match_date and the harness gives
+# them one inside the window (a table of the case that carries its own match_date keeps it).
+WINDOW_REQUIRED_QUERIES = ("dq_kills_before_live_start.sql", "dq_map_partition_within_best_of.sql")
+WINDOW_SCOPED_TABLES = ("match_metadata", "kill_events")
+
 RELATIONS = {
     "{{ ref('fact_team_round') }}": "fact_team_round",
     "{{ ref('int_round_base') }}": "int_round_base",
     "{{ ref('fact_player_round') }}": "fact_player_round",
-    "{{ source('silver', 'match_metadata') }}": "match_metadata",
-    "{{ source('silver', 'kill_events') }}": "kill_events",
+    "{{ source('silver_window', 'match_metadata') }}": "match_metadata",
+    "{{ source('silver_window', 'kill_events') }}": "kill_events",
     "{{ ref('platform_pg_dim_matches') }}": "platform_pg_dim_matches",
     "{{ ref('int_player_round_state') }}": "int_player_round_state",
     "{{ ref('fact_economy_round') }}": "fact_economy_round",
     "{{ ref('int_team_round_state') }}": "int_team_round_state",
-    "{{ ref('gold_rejected_maps_keys') }}": "gold_rejected_maps_keys",
+    "{{ ref('int_rejected_map_keys') }}": "int_rejected_map_keys",
 }
 
 
 def _sql(name: str, window: dict | None = None) -> str:
     """The query with relations as table names and the window macros rendered.
 
-    Without ``window`` the scope macro renders ``true`` (a run without window vars).
+    Without ``window`` the scope macro renders ``true`` (a run without a window).
     """
     sql = (TESTS / name).read_text(encoding="utf-8")
     sql = re.sub(r"\{\{\s*config\(.*?\)\s*\}\}", "", sql, flags=re.S)
     for token, relation in RELATIONS.items():
         sql = sql.replace(token, relation)
-    macros = "\n".join((MACROS / macro).read_text(encoding="utf-8") for macro in SCOPE_MACROS)
+    macros = macro_source(*SCOPE_MACROS)
     env = Environment()
     env.globals["var"] = lambda var_name, default=None: (window or {}).get(var_name, default)
+    install_window(env, window)
     return env.from_string(macros + "\n" + sql).render()
 
 
@@ -76,13 +83,19 @@ def _offending_rows(sql_name: str, tables: dict, window: dict | None = None) -> 
 
 
 def _query_rows(sql_name: str, tables: dict, window: dict | None = None) -> list:
+    requires_window = sql_name in WINDOW_REQUIRED_QUERIES
+    if requires_window and window is None:
+        window = WINDOW
     con = duckdb.connect(":memory:")
     try:
         for table, (columns, rows) in tables.items():
+            names = [column.split()[0] for column in columns.split(",")]
+            if requires_window and table in WINDOW_SCOPED_TABLES and "match_date" not in names:
+                columns = f"{columns}, match_date DATE DEFAULT DATE '{IN_WINDOW}'"
             con.execute(f"CREATE TABLE {table} ({columns})")
             if rows:
                 marks = ", ".join("?" for _ in rows[0])
-                con.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)
+                con.executemany(f"INSERT INTO {table} ({', '.join(names)}) VALUES ({marks})", rows)
         return con.execute(_sql(sql_name, window)).fetchall()
     finally:
         con.close()
@@ -124,6 +137,14 @@ def _map_partition_within_best_of():
     }
 
 
+def _two_matches_within_best_of():
+    # Two maps, both within the best_of of their match: the case the window run starts from.
+    return {
+        "match_metadata": ("match_id INT, map_partition INT", [[42, 3]]),
+        "platform_pg_dim_matches": ("hltv_match_id INT, best_of INT", [[42, 3], [43, 3]]),
+    }
+
+
 def _kills_at_or_after_live_start():
     # map 42: kill exactly at live start. map 43: split demo, kill below the map live start
     # but at its own round start. map 44: pre-live kill on a rejected map. map 45: pre-live
@@ -142,7 +163,7 @@ def _kills_at_or_after_live_start():
                 [45, 1, 1, 50, 40, True],
             ],
         ),
-        "gold_rejected_maps_keys": (MAP_KEYS, [[44, 1]]),
+        "int_rejected_map_keys": (MAP_KEYS, [[44, 1]]),
     }
 
 
@@ -280,7 +301,7 @@ CASES = {
     "pre_live_kill_on_accepted_map": (
         "dq_kills_before_live_start.sql",
         _kills_at_or_after_live_start,
-        _drop_rows("gold_rejected_maps_keys"),
+        _drop_rows("int_rejected_map_keys"),
     ),
     "pre_live_kill_in_live_instance": (
         "dq_kills_before_live_start.sql",
@@ -423,6 +444,20 @@ WINDOW_CASES = {
         "fact_economy_round",
         [1, 3, 2, 2, FTS, FTE, 4000, 3200, 800],
     ),
+    # The kill precedes the live start of its map; the map is accepted.
+    "kills_before_live_start": (
+        "dq_kills_before_live_start.sql",
+        _kills_at_or_after_live_start,
+        "kill_events",
+        [42, 1, 1, 99, 90, False],
+    ),
+    # The map's partition is above the best_of of its match (the second map of a best of 3 is 5).
+    "map_partition_within_best_of": (
+        "dq_map_partition_within_best_of.sql",
+        _two_matches_within_best_of,
+        "match_metadata",
+        [43, 5],
+    ),
     "economy_round_non_negative": (
         "dq_economy_round_freeze_spend_non_negative.sql",
         _team_freeze_spend_non_negative,
@@ -444,6 +479,21 @@ def test_window_run_flags_the_same_row_inside_the_window(case):
     sql_name, build, mart, extra_row = WINDOW_CASES[case]
     tables = _dated(build(), mart, extra_row, IN_WINDOW)
     assert _offending_rows(sql_name, tables, WINDOW) == 1
+
+
+# The guard that fired and the variables it names, not the wording of its message.
+MISSING_WINDOW_ERROR = r"gold_scope_predicate\b.*DBT_WINDOW_START_DATE.*DBT_WINDOW_END_DATE"
+
+
+@pytest.mark.parametrize("sql_name", WINDOW_REQUIRED_QUERIES)
+def test_query_over_the_window_slice_of_silver_fails_without_a_window(sql_name):
+    # The gold_v2 chain always runs with a window, like the key model these queries read next to
+    # (int_rejected_map_keys): a run without one fails at compile instead of reading a slice that
+    # belongs to another window.
+    with pytest.raises(RuntimeError, match=MISSING_WINDOW_ERROR):
+        _sql(sql_name)
+    with pytest.raises(RuntimeError, match=MISSING_WINDOW_ERROR):
+        _sql(sql_name, {"window_start_date": "2026-03-30", "window_end_date": ""})
 
 
 def _dated_team_and_player_votes(extra_date: str) -> dict:

@@ -5,6 +5,7 @@ import re
 import unittest
 
 import duckdb
+from window_macros import install_window, macro_source
 
 from gold_pipeline.rejected_maps import CLAN_IDENTITY_SOURCE_COLUMNS
 
@@ -166,7 +167,7 @@ class RejectedMapsTests(unittest.TestCase):
             REPO_ROOT / "models" / "marts" / "gold_v2" / "int_round_base.sql"
         ).read_text(encoding="utf-8")
         self.assertIn("ref('gold_rejected_maps_keys')", rejected_macro)
-        self.assertIn("ref('gold_rejected_maps_keys')", int_round_base)
+        self.assertIn("ref('int_rejected_map_keys')", int_round_base)
         self.assertNotIn("rejection_reason", rejected_macro)
         self.assertNotIn("rejection_reason", int_round_base)
 
@@ -261,7 +262,7 @@ class RejectedMapsTests(unittest.TestCase):
             ).read_text(encoding="utf-8")
             self.assertIn("ref('gold_rejected_maps_keys')", staging)
             self.assertIn("NOT EXISTS", staging)
-            self.assertIn("ref('gold_rejected_maps_keys')", int_round_base)
+            self.assertIn("ref('int_rejected_map_keys')", int_round_base)
             self.assertIn("WHERE NOT EXISTS", int_round_base)
         finally:
             con.close()
@@ -310,6 +311,260 @@ class RejectedMapsTests(unittest.TestCase):
         ):
             self.assertIn(model_name, blank_identity_sql)
             self.assertIn(column_name, blank_identity_sql)
+
+
+# ---------------------------------------------------------------------------
+# Window-scoped key set of the gold_v2 models (int_rejected_map_keys).
+# ---------------------------------------------------------------------------
+
+GOLD_V2_DIR = REPO_ROOT / "models" / "marts" / "gold_v2"
+LEGACY_KEYS_MODEL = REPO_ROOT / "models" / "marts" / "gold" / "gold_rejected_maps_keys.sql"
+WINDOWED_KEYS_MODEL = GOLD_V2_DIR / "int_rejected_map_keys.sql"
+SCOPE_MACRO = REPO_ROOT / "macros" / "gold_scope_predicate.sql"
+
+# Two maps per date on two dates (2026-03-01 and 2026-03-02); every map has one match_date.
+DATE_ONE, DATE_TWO = "2026-03-01", "2026-03-02"
+REJECTION_ROWS = [
+    # (match_id, map_partition, match_date, rejection_reason)
+    (201, 1, DATE_ONE, "blank_clan_identity"),
+    (202, 1, DATE_ONE, "unresolved_player"),
+    (202, 2, DATE_ONE, "unresolved_player"),
+    (203, 1, DATE_TWO, "duplicate_recording"),
+    (204, 1, DATE_TWO, "no_usable_round"),
+    (204, 1, DATE_TWO, "foreign_demo"),
+    # A reason outside the configured list rejects nothing in gold.
+    (205, 1, DATE_ONE, "reason_outside_the_list"),
+    (206, 1, DATE_TWO, "reason_outside_the_list"),
+]
+ROUND_EVENT_ROWS = [
+    # (match_id, map_partition, match_date, map_incomplete)
+    (207, 1, DATE_ONE, True),
+    (207, 1, DATE_ONE, True),
+    (208, 1, DATE_ONE, False),
+    (209, 1, DATE_TWO, True),
+    (210, 1, DATE_TWO, None),
+    (210, 1, DATE_TWO, False),
+    # Also rejected by reason: the key appears once in the result.
+    (203, 1, DATE_TWO, True),
+]
+
+
+def _rejection_reasons(model_sql: str) -> set[str]:
+    """The quoted reasons of the model's ``rejection_reason IN (...)`` list."""
+    match = re.search(r"rejection_reason\s+IN\s*\((.*?)\)", model_sql, flags=re.S)
+    assert match is not None, "no rejection_reason IN (...) list"
+    return set(re.findall(r"'([a-z_]+)'", match.group(1)))
+
+
+def _render_windowed_keys_sql(window: dict[str, str]) -> str:
+    """The model SQL with dbt's source/var/config calls replaced by test stand-ins.
+
+    ``window`` holds ``window_start_date`` / ``window_end_date`` (handed to the macros through
+    the environment, as dbt gets them from the driver) and may hold ``match_id`` /
+    ``map_partition`` (the single-map vars of ``gold_scope_predicate``).
+    """
+    from jinja2 import Environment  # noqa: PLC0415 — dbt dependency, used only here
+
+    env = Environment()
+    env.globals["config"] = lambda **_kwargs: ""
+    env.globals["source"] = lambda _schema, table: table
+    install_window(env, window)
+    env.globals["var"] = lambda name, default=None: window.get(name, default)
+    macros = macro_source(SCOPE_MACRO.name)
+    body = WINDOWED_KEYS_MODEL.read_text(encoding="utf-8")
+    return env.from_string(macros + "\n" + body).render()
+
+
+def _unwindowed_keys_sql() -> str:
+    """The legacy model's query (unchanged by this work) with its sources as table names."""
+    keys_model = LEGACY_KEYS_MODEL.read_text(encoding="utf-8")
+    query = keys_model.split("#}", maxsplit=1)[1]
+    query = re.sub(r"\{\{\s*config\([^}]+\)\s*\}\}", "", query)
+    return query.replace(
+        "{{ source('silver', 'dq_rejected_maps') }}", "dq_rejected_maps"
+    ).replace("{{ source('silver', 'round_events') }}", "round_events")
+
+
+def _silver_fixture() -> duckdb.DuckDBPyConnection:
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "CREATE TABLE dq_rejected_maps (match_id BIGINT, map_partition BIGINT, "
+        "match_date DATE, rejection_reason VARCHAR)"
+    )
+    con.executemany("INSERT INTO dq_rejected_maps VALUES (?, ?, ?, ?)", REJECTION_ROWS)
+    con.execute(
+        "CREATE TABLE round_events (match_id BIGINT, map_partition BIGINT, "
+        "match_date DATE, map_incomplete BOOLEAN)"
+    )
+    con.executemany("INSERT INTO round_events VALUES (?, ?, ?, ?)", ROUND_EVENT_ROWS)
+    return con
+
+
+class WindowedRejectedMapKeysTests(unittest.TestCase):
+    def _windowed(self, con: duckdb.DuckDBPyConnection, start: str, end: str) -> set[tuple]:
+        sql = _render_windowed_keys_sql({"window_start_date": start, "window_end_date": end})
+        return set(con.execute(sql).fetchall())
+
+    def test_window_keys_equal_the_unwindowed_keys_restricted_to_the_window(self) -> None:
+        con = _silver_fixture()
+        try:
+            unwindowed = con.execute(
+                "SELECT k.match_id, k.map_partition, d.match_date FROM ("
+                + _unwindowed_keys_sql()
+                + ") AS k INNER JOIN ("
+                "SELECT match_id, map_partition, match_date FROM dq_rejected_maps "
+                "UNION SELECT match_id, map_partition, match_date FROM round_events"
+                ") AS d ON d.match_id = k.match_id AND d.map_partition = k.map_partition"
+            ).fetchall()
+            # The unwindowed set is all seven keys of the fixture (one per rejected or incomplete map).
+            self.assertEqual(
+                {(match_id, partition) for match_id, partition, _ in unwindowed},
+                {(201, 1), (202, 1), (202, 2), (203, 1), (204, 1), (207, 1), (209, 1)},
+            )
+            by_date = {
+                DATE_ONE: {(201, 1), (202, 1), (202, 2), (207, 1)},
+                DATE_TWO: {(203, 1), (204, 1), (209, 1)},
+            }
+            for start, end, expected_dates in (
+                (DATE_ONE, DATE_ONE, [DATE_ONE]),
+                (DATE_TWO, DATE_TWO, [DATE_TWO]),
+                (DATE_ONE, DATE_TWO, [DATE_ONE, DATE_TWO]),
+                ("2026-02-01", "2026-02-28", []),
+            ):
+                with self.subTest(window=(start, end)):
+                    expected = set().union(*(by_date[d] for d in expected_dates)) if expected_dates else set()
+                    windowed = {(m, p) for m, p, _ in self._windowed(con, start, end)}
+                    self.assertEqual(windowed, expected)
+                    restricted = {
+                        (m, p) for m, p, d in unwindowed if start <= str(d) <= end
+                    }
+                    self.assertEqual(windowed, restricted)
+        finally:
+            con.close()
+
+    def test_every_key_carries_its_match_date_once(self) -> None:
+        con = _silver_fixture()
+        try:
+            rows = sorted(self._windowed(con, DATE_ONE, DATE_TWO), key=lambda r: (r[0], r[1]))
+        finally:
+            con.close()
+        self.assertEqual(
+            [(m, p, str(d)) for m, p, d in rows],
+            [
+                (201, 1, DATE_ONE),
+                (202, 1, DATE_ONE),
+                (202, 2, DATE_ONE),
+                (203, 1, DATE_TWO),
+                (204, 1, DATE_TWO),
+                (207, 1, DATE_ONE),
+                (209, 1, DATE_TWO),
+            ],
+        )
+
+    def test_a_single_map_run_keeps_only_that_map(self) -> None:
+        con = _silver_fixture()
+        try:
+            sql = _render_windowed_keys_sql(
+                {
+                    "window_start_date": DATE_ONE,
+                    "window_end_date": DATE_TWO,
+                    "match_id": 202,
+                    "map_partition": 2,
+                }
+            )
+            self.assertEqual({(m, p) for m, p, _ in con.execute(sql).fetchall()}, {(202, 2)})
+        finally:
+            con.close()
+
+    def test_both_reads_of_the_model_carry_the_window_predicate(self) -> None:
+        # No read of a silver table in the model is unscoped; a window is required (no optional form).
+        # The reads are those of the window slice the run prefetched (silver_window), never the lake.
+        sql = WINDOWED_KEYS_MODEL.read_text(encoding="utf-8")
+        sources = re.findall(r"source\('silver_window', '([a-z_]+)'\)", sql)
+        self.assertEqual(sorted(sources), ["dq_rejected_maps", "round_events"])
+        self.assertNotIn("source('silver',", sql)
+        self.assertNotIn("delta_scan(", sql)
+        self.assertEqual(sql.count("gold_scope_predicate("), len(sources))
+        self.assertNotIn("gold_scope_predicate_optional", sql)
+
+    def test_reason_list_equals_the_legacy_model_list(self) -> None:
+        legacy = _rejection_reasons(LEGACY_KEYS_MODEL.read_text(encoding="utf-8"))
+        windowed = _rejection_reasons(WINDOWED_KEYS_MODEL.read_text(encoding="utf-8"))
+        self.assertEqual(windowed, legacy)
+        # And the list is the one of the spec: ten reasons.
+        self.assertEqual(
+            windowed,
+            {
+                "blank_clan_identity",
+                "partition_out_of_range",
+                "no_usable_round",
+                "foreign_demo",
+                "overlapping_recordings",
+                "no_state_tables",
+                "duplicate_recording",
+                "mislabelled_map_name",
+                "mislabelled_player_side",
+                "unresolved_player",
+            },
+        )
+
+    def test_incomplete_maps_are_read_from_round_events(self) -> None:
+        sql = WINDOWED_KEYS_MODEL.read_text(encoding="utf-8")
+        self.assertIn("COALESCE(re.map_incomplete, FALSE)", sql)
+
+
+class GoldV2ReadsTheWindowedKeysTests(unittest.TestCase):
+    """Every gold_v2 consumer of the rejected-map key set reads int_rejected_map_keys."""
+
+    def test_no_gold_v2_model_reads_the_unwindowed_keys(self) -> None:
+        needles = ("ref('gold_rejected_maps_keys')", 'dbt.ref("gold_rejected_maps_keys")')
+        offenders = [
+            path.name
+            for path in sorted(GOLD_V2_DIR.glob("*"))
+            if path.suffix in (".sql", ".py")
+            and any(needle in path.read_text(encoding="utf-8") for needle in needles)
+        ]
+        self.assertEqual(offenders, [])
+
+    def test_gold_v2_models_use_the_windowed_leakage_test(self) -> None:
+        import yaml  # noqa: PLC0415
+
+        for path in sorted(GOLD_V2_DIR.glob("schema_*.yml")):
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            for model in doc.get("models", []):
+                for test_entry in model.get("tests", []):
+                    with self.subTest(model=model["name"]):
+                        self.assertNotIn("no_rejected_map_leakage", _test_names(test_entry))
+
+    def test_windowed_leakage_test_reads_the_windowed_keys_on_both_sides(self) -> None:
+        macro = (
+            REPO_ROOT / "macros" / "test_no_rejected_map_leakage_windowed.sql"
+        ).read_text(encoding="utf-8")
+        self.assertIn("{% test no_rejected_map_leakage_windowed(", macro)
+        self.assertIn("ref('int_rejected_map_keys')", macro)
+        self.assertNotIn("gold_rejected_maps_keys')", macro)
+        self.assertIn("gold_scope_predicate('g')", macro)
+
+    def test_legacy_leakage_test_keeps_the_unwindowed_keys(self) -> None:
+        macro = (REPO_ROOT / "macros" / "test_no_rejected_map_leakage.sql").read_text(encoding="utf-8")
+        self.assertIn("ref('gold_rejected_maps_keys')", macro)
+        self.assertNotIn("int_rejected_map_keys", macro)
+
+    def test_the_kill_timing_query_reads_the_windowed_keys(self) -> None:
+        sql = (REPO_ROOT / "tests" / "gold" / "dq_kills_before_live_start.sql").read_text(encoding="utf-8")
+        self.assertIn("ref('int_rejected_map_keys')", sql)
+        self.assertNotIn("ref('gold_rejected_maps_keys')", sql)
+        # The chain always runs with a window: the query requires it, like the model it reads.
+        self.assertIn("gold_scope_predicate('kills')", sql)
+        self.assertNotIn("gold_scope_predicate_optional", sql)
+        self.assertNotIn("source('silver',", sql)
+
+
+def _test_names(test_entry: object) -> set[str]:
+    """The names of a schema-yaml test entry: a bare name or a one-key mapping."""
+    if isinstance(test_entry, dict):
+        return set(test_entry)
+    return {str(test_entry)}
 
 
 if __name__ == "__main__":

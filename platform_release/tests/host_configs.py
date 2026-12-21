@@ -8,15 +8,17 @@ from pathlib import PurePosixPath
 def valid_config(base_dir: PurePosixPath | str) -> dict:
     resources = {"duckdb_threads": 2, "duckdb_memory_limit": "6GB", "container_memory": "9g"}
     return {
-        "version": 2,
+        "version": 3,
         "base_dir": PurePosixPath(base_dir).as_posix(),
         "docker_network": "host",
         "release_retention": 3,
+        "max_concurrent_runs": 1,
         "resources": {
             "silver": dict(resources),
             "gold": dict(resources),
             "replay": dict(resources),
         },
+        "gold_dbt_threads": 4,
         "airflow": {
             "bind_address": "192.0.2.10",
             "port": 8081,

@@ -7,7 +7,7 @@ Owns the DDL surface: exposes :func:`schema_sql` and applies it via
 from __future__ import annotations
 
 from ._common import _CollaboratorBase, _close_if_needed, _cursor, _rollback
-from ._sql import schema_sql
+from ._sql import IDENTITY_WRITE_LOCK_SQL, schema_sql
 
 
 class SchemaManager(_CollaboratorBase):
@@ -21,6 +21,7 @@ class SchemaManager(_CollaboratorBase):
         conn, should_close = self._connect()
         try:
             with _cursor(conn) as cur:
+                cur.execute(IDENTITY_WRITE_LOCK_SQL)
                 for statement in self.schema_sql():
                     cur.execute(statement)
             conn.commit()

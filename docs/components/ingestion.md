@@ -104,7 +104,7 @@ Split demos (a map recorded in several files) use a stricter sibling DAG, `cs2_d
 
 - **Executor.** Airflow 3 with the LocalExecutor: tasks run inside the scheduler, so there is no broker or worker fleet. Parallelism limits of the host configuration and per-task caps bound the load.
 - **Fan-out guardrails.** Per run: maximum demos, maximum matches, warnings for matches with many demos, optional payload size cap; per task type: maximum concurrent mapped instances.
-- **Heavy lake work is serialised.** Silver and gold are built by the `lake_runs` supervisor, which allows one run at a time on the host; the demo DAGs bound their own parallelism.
+- **Heavy lake work is serialised.** Silver and gold are built by the `lake_runs` supervisor, which bounds how many runs the host takes at once; the demo DAGs bound their own parallelism.
 - **Observability.** Each run emits a structured run artifact (guardrail snapshot, per-match upload outcomes, failure reasons) to the task log, failures post to Slack, and `demo_run_health.py` reports on processing health.
 
 ## Key design decisions

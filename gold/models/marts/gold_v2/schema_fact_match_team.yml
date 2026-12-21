@@ -133,7 +133,7 @@ models:
               - {name: plants, data_type: BIGINT}
               - {name: defuse_attempts, data_type: BIGINT}
               - {name: successful_defuses, data_type: BIGINT}
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
       - unique_combination_windowed:

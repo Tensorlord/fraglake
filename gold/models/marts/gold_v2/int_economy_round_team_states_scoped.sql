@@ -10,7 +10,7 @@
 
   Same mart-local scoped-int rules as the other fact_*_scoped ints
   (specs/int_intermediates.md §2, _crosscutting.md pushdown invariant):
-  source('silver', ...) only, gold_scope_predicate in the FIRST CTE
+  source('silver_window', ...) only, gold_scope_predicate in the FIRST CTE
   (partition pruning), INNER JOIN int_run_scope on round keys.
 
   Projection: per-tick rows with the columns needed for tick-mode identity
@@ -38,7 +38,7 @@ WITH team_states_scoped AS (
             COALESCE(ts.is_aborted_instance, false)
             OR COALESCE(ts.is_post_round, false)
         ) AS is_live_row
-    FROM {{ source('silver', 'team_states') }} AS ts
+    FROM {{ source('silver_window', 'team_states') }} AS ts
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON ts.match_id = rs.match_id
         AND ts.map_partition = rs.map_partition

@@ -99,7 +99,6 @@ class EntityConfig:
     enabled: bool = True
     bronze_source_name: Optional[str] = None
     grain: Optional[str] = None
-    date_batch_write_mode: Optional[str] = None
     partition_columns: List[str] = field(default_factory=list)
     deduplication_keys: List[str] = field(default_factory=list)
     merge_keys: List[str] = field(default_factory=list)
@@ -154,7 +153,6 @@ class CdfConfig:
     offsets_table: str = "cdf_offsets"
     starting_version: Optional[int] = None
     change_types: List[str] = field(default_factory=lambda: ["insert", "update_postimage"])
-    date_batch_write_mode_default: str = "by_day"
 
 
 @dataclass(frozen=True)
@@ -301,15 +299,6 @@ class PipelineConfig:
                 if entity_config.merge_keys and not entity_config.merge_sequence_by:
                     raise ValueError(
                         f"merge_sequence_by is required when merge_keys are set for {entity_name}"
-                    )
-                valid_date_batch_write_modes = ["by_day", "whole_window"]
-                effective_write_mode = (
-                    entity_config.date_batch_write_mode or self.cdf.date_batch_write_mode_default
-                )
-                if effective_write_mode not in valid_date_batch_write_modes:
-                    raise ValueError(
-                        f"Invalid date_batch_write_mode for {entity_name}: {effective_write_mode}. "
-                        f"Must be one of {valid_date_batch_write_modes}"
                     )
 
         logger.info("Configuration validation passed")

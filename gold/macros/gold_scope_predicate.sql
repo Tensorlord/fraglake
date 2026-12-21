@@ -11,8 +11,11 @@
     {%- if alias is not none and (alias | string | trim) != '' -%}
         {%- set column_prefix = (alias | string | trim) ~ '.' -%}
     {%- endif -%}
-    {%- set window_start_date = var('window_start_date') -%}
-    {%- set window_end_date = var('window_end_date') -%}
+    {%- set window_start_date = gold_window_start_date() -%}
+    {%- set window_end_date = gold_window_end_date() -%}
+    {%- if execute and (window_start_date | length == 0 or window_end_date | length == 0) -%}
+        {{- exceptions.raise_compiler_error('gold_scope_predicate requires DBT_WINDOW_START_DATE and DBT_WINDOW_END_DATE') -}}
+    {%- endif -%}
     {%- set match_id = var('match_id', none) -%}
     {%- set map_partition = var('map_partition', none) -%}
 (

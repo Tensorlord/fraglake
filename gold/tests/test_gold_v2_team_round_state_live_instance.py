@@ -27,10 +27,10 @@ from pathlib import Path
 import duckdb
 import pytest
 from jinja2 import Environment
+from window_macros import install_window, macro_source
 
 GOLD_ROOT = Path(__file__).resolve().parents[1]
 MODEL = GOLD_ROOT / "models" / "marts" / "gold_v2" / "int_team_round_state.sql"
-MACROS_DIR = GOLD_ROOT / "macros"
 
 MATCH_ID = 1
 MAP_PARTITION = 1
@@ -93,13 +93,14 @@ BASE_TYPES = {
 
 
 def _render() -> str:
-    macros = (MACROS_DIR / "gold_scope_predicate.sql").read_text(encoding="utf-8")
+    macros = macro_source("gold_scope_predicate.sql")
     body = MODEL.read_text(encoding="utf-8")
     env = Environment()
     env.globals["config"] = lambda **_kw: ""
     env.globals["source"] = lambda _schema, table: f"silver_{table}"
     env.globals["ref"] = lambda name: name
     env.globals["var"] = lambda name, default=None: WINDOW.get(name, default)
+    install_window(env, WINDOW)
     return env.from_string(macros + "\n" + body).render()
 
 

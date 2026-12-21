@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pyarrow as pa
@@ -21,7 +21,7 @@ from deltalake import DeltaTable, write_deltalake
 
 from duckdb_golden_helpers import build_round_events_bronze_table, write_bronze_table
 from fake_lake_settings import fake_lake_environment
-from silver.pipeline import identity_resolution
+from silver.pipeline import identity_resolution, window_selection
 from silver.pipeline.window_selection import (
     MODE_BACKFILL,
     MODE_INCREMENTAL,
@@ -222,11 +222,11 @@ def _select(config: str, tmp_path: Path, capsys, mode: str, *extra: str):
     return json.loads(line[len(SELECTION_OUTPUT_PREFIX):])
 
 
-def _hold_back(tmp_path: Path, maps) -> None:
+def _hold_back(tmp_path: Path, maps, built: datetime = datetime(2026, 6, 2, 3, 0)) -> None:
     """A silver run over 06-01 that defers the matches with a blocking id, with bronze holding every map."""
     lake = _Lake(tmp_path)
     lake.build(maps)
-    _stamp_build_time(lake.silver_root, datetime(2026, 6, 2, 3, 0))
+    _stamp_build_time(lake.silver_root, built)
     lake.run(maps)
     _land_bronze(tmp_path, maps, D1)
 
@@ -246,6 +246,35 @@ def test_an_override_releases_the_match_and_selects_its_date(tmp_path, monkeypat
     assert (held["dates"], held["released_matches"]) == ([], [])
     assert (released["dates"], released["released_matches"]) == ([D1.isoformat()], [10])
     assert released["ranges"] == [[D1.isoformat(), D1.isoformat()]]
+
+
+def test_a_released_match_is_selected_though_no_file_of_its_date_changed_since_the_build(
+    tmp_path, monkeypatch, capsys
+):
+    # Silver is stamped as built ten days from now, so no bronze file of 06-01 was written after the build and
+    # nothing was ingested near it: only the deferral rows put the date in front of the rule.
+    _hold_back(tmp_path, _three_map_match_and_a_clean_match(), built=datetime.now() + timedelta(days=10))
+    config = _write_config(tmp_path, defer=True)
+    repository = OverrideRepository(*TEAM_A, *TEAM_B)
+    monkeypatch.setattr(identity_resolution, "build_identity_repository", lambda _config: (repository, {}))
+    reads = []
+    read_bronze_state = window_selection.read_bronze_state
+
+    def recording(*args, **kwargs):
+        reads.append(kwargs.get("dates"))
+        return read_bronze_state(*args, **kwargs)
+
+    monkeypatch.setattr(window_selection, "read_bronze_state", recording)
+
+    held = _select(config, tmp_path, capsys, MODE_INCREMENTAL)
+    repository.map_player(UNKNOWN_ID)
+    released = _select(config, tmp_path, capsys, MODE_INCREMENTAL)
+    full = _select(config, tmp_path, capsys, MODE_INCREMENTAL, "--full-read")
+
+    assert (held["dates"], held["released_matches"]) == ([], [])
+    assert (released["dates"], released["released_matches"]) == ([D1.isoformat()], [10])
+    assert full == released
+    assert reads == [[D1], [D1], None]  # the date of the deferral rows is compared; the full read limits nothing
 
 
 def test_a_do_not_map_entry_releases_the_match_and_selects_its_date(tmp_path, monkeypatch, capsys):

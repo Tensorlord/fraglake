@@ -95,7 +95,7 @@ models:
               - {name: sample_time_delta_seconds, data_type: DOUBLE}
               - {name: sample_selection_method, data_type: VARCHAR}
               - {name: player_last_place_name, data_type: VARCHAR}
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
       # Grain-key uniqueness (card §1/§6): 1:1 per 5-col key by the

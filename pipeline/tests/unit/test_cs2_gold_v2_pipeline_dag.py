@@ -1,10 +1,9 @@
-"""The cs2_gold_v2_pipeline DAG as Airflow loads it: Asset schedule, Params, pool, Asset outlet.
+"""The cs2_gold_v2_pipeline DAG as Airflow loads it: no schedule, Params, pool, Asset outlet.
 
-Expected: scheduled on the Asset
-``lake://silver/windows``; ``lake_runs start gold --write-live warehouse/gold_v2 --silver live``
-for the same windows; manual runs keep a window Param; emits ``lake://gold_v2/windows``. What the
-tasks do with a run of ``lake_runs`` (targets, windows of the triggering events) is tested in
-test_lake_run_tasks.py.
+Expected: a gold-only DAG with no schedule; ``lake_runs start gold --write-live warehouse/gold_v2
+--silver live`` for the window Params, taking every slot of the pool ``lake_runs`` (the host's
+``max_concurrent_runs``); emits ``lake://gold_v2/windows``. What the tasks do with a
+run of ``lake_runs`` (targets, the window of the Params) is tested in test_lake_run_tasks.py.
 
 Loads the DAG file with an in-process DagBag: needs a real Airflow (TESTING.md job 9, its own
 pytest run); without ``airflow.sdk`` the module is skipped (TESTING.md job 3).
@@ -12,6 +11,7 @@ pytest run); without ``airflow.sdk`` the module is skipped (TESTING.md job 3).
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from pathlib import Path
 
@@ -20,16 +20,24 @@ import pytest
 pytest.importorskip("airflow.sdk")
 
 PIPELINE_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = PIPELINE_DIR.parent
 DAGS_DIR = PIPELINE_DIR / "dags"
 DAG_PATH = DAGS_DIR / "cs2_gold_v2_pipeline.py"
 
 
 @pytest.fixture(scope="module")
-def dag():
+def dag(tmp_path_factory):
     from airflow.models import DagBag
 
     with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(str(REPO_ROOT))
         patch.syspath_prepend(str(DAGS_DIR))
+        from platform_release.tests.host_configs import valid_config
+
+        config = tmp_path_factory.mktemp("host") / "host.json"
+        document = {**valid_config("/srv/cs-platform"), "max_concurrent_runs": 2}
+        config.write_text(json.dumps(document), encoding="utf-8")
+        patch.setenv("CS_PLATFORM_HOST_CONFIG", str(config))
         bag = DagBag(dag_folder=str(DAG_PATH), include_examples=False)
     assert bag.import_errors == {}
     return bag.dags["cs2_gold_v2_pipeline"]
@@ -39,9 +47,8 @@ def _callbacks(value) -> list:
     return value if isinstance(value, list) else [value]
 
 
-def test_scheduled_on_the_silver_windows_asset_one_run_at_a_time(dag):
-    assert type(dag.timetable).__name__ == "AssetTriggeredTimetable"
-    assert [asset.uri for _, asset in dag.timetable.asset_condition.iter_assets()] == ["lake://silver/windows"]
+def test_it_has_no_schedule_and_runs_one_at_a_time(dag):
+    assert type(dag.timetable).__name__ == "NullTimetable"
     assert dag.max_active_runs == 1
 
 
@@ -60,8 +67,10 @@ def test_one_gold_lake_run_in_the_lake_runs_pool_with_a_bounded_poll_and_retries
 
     assert build.upstream_task_ids == {"resolve_windows"}
     assert build.pool == "lake_runs"
+    # Both slots of a host that allows two runs: no window task runs beside it.
+    assert build.pool_slots == 2
     assert build.execution_timeout is not None and build.execution_timeout > timedelta(minutes=5)
-    # A gold Asset event while a manual lake run is active: the start is refused and retried.
+    # A run started while another lake run is active: the start is refused and retried.
     assert build.retries >= 1
     assert build.retry_delay >= timedelta(minutes=5)
 

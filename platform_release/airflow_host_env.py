@@ -33,6 +33,8 @@ def variables(config: HostConfig, commit: str, release_id: str) -> dict[str, str
         "DOCKER_GID": str(airflow.docker_gid),
         "AIRFLOW_PARALLELISM": str(airflow.parallelism),
         "AIRFLOW_MAX_ACTIVE_TASKS_PER_DAG": str(airflow.max_active_tasks_per_dag),
+        # The slots of the pool lake_runs; the DAG files read the same value when they are parsed.
+        "AIRFLOW_LAKE_RUNS_POOL_SLOTS": str(config.max_concurrent_runs),
     }
     values.update({memory_variable(s): airflow.memory[s] for s in AIRFLOW_SERVICES})
     return values

@@ -7,10 +7,11 @@ bodies:
 
   * ``_ArrowDayChunkedEntityPipeline``  (silver/pipeline/duckdb_entity_pipelines.py:99)
     -- shared base for kill_events / damage_events (via ``_ArrowDayBatchEntityPipeline``)
+    and for player_states
   * ``_ArrowBackedEntityPipeline``      (silver/pipeline/duckdb_entity_pipelines.py:595)
     -- shared base for bomb_events
   * ``PlayerStatesDuckDBPipeline``      (silver/pipeline/duckdb_entity_pipelines.py:1775)
-    -- its own copy, does NOT extend either helper above
+    -- now inherits the ``_ArrowDayChunkedEntityPipeline`` helpers
   * ``MatchMetadataDuckDBPipeline``     (silver/pipeline/duckdb_entity_pipelines.py:2095)
     -- its own copy, does NOT extend either helper above
 
@@ -61,7 +62,7 @@ def _describe_delta_table(pipeline) -> dict:
 
 
 def test_helper_parity_for_player_states_entity(tmp_path):
-    """PlayerStatesDuckDBPipeline's own helper copy vs the two shared helper classes,
+    """PlayerStatesDuckDBPipeline's helpers vs the two shared helper classes,
     all pointed at entity_name='player_states', must agree exactly."""
     bronze_root = tmp_path / "bronze"
     write_bronze_table(bronze_root, "player_states", build_player_states_bronze_table())

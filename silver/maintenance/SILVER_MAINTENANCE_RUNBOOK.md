@@ -1239,6 +1239,11 @@ What was corrected here was the strength of the "preventing" claim.
 
 ### Real mutual exclusion, landed
 
+**Today:** the pool is `lake_runs`, with as many slots as the host
+configuration's `max_concurrent_runs`. A silver window task takes one slot and
+the maintenance task takes all of them, so the two never run at once. The text
+below records the decision as it was made, with the earlier pool.
+
 **Mechanism chosen: option (a), join the existing `silver_pool`.** The
 maintenance DAG's `run_silver_maintenance` task
 (`pipeline/dags/tasks/silver_delta_maintenance_tasks.py`) now declares

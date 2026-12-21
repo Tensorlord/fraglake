@@ -126,13 +126,13 @@ def run_silver_maintenance(plan: Dict[str, Any]) -> Dict[str, Any]:
     passed-in config object -- see module docstring), then either previews
     (dry_run) or executes guard-check + run_maintenance().
 
-    Takes the 1-slot pool `lake_runs` (`LAKE_RUNS_POOL` in
+    Takes the pool `lake_runs` (`LAKE_RUNS_POOL` in
     `tasks/lake_run_tasks.py`), the pool of every task that runs a lake run,
     `cs2_silver_duckdb`'s `build_window` among them (an earlier change used the
-    retired `silver_pool` the same way). Airflow enforces pool
-    membership globally, so this task and a silver window started by Airflow
-    never run at the same time: whichever takes the slot first runs to
-    completion. This does NOT cover a lake run started by hand with
+    retired `silver_pool` the same way). The DAG gives this task every slot of
+    the pool (`pool_slots`), and Airflow enforces pool slots globally, so this
+    task and a silver window started by Airflow never run at the same time:
+    whichever gets its slots first runs to completion. This does NOT cover a lake run started by hand with
     `python -m lake_runs` or an ad-hoc CLI invocation
     (`python -m silver.maintenance.silver_delta_maintenance run`), which never
     go through Airflow's pools -- those paths rely solely on

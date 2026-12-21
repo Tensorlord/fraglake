@@ -14,8 +14,8 @@
 
   Invariants (specs/_crosscutting.md):
   - gold_scope_predicate in the FIRST CTE (partition pruning).
-  - Map-exclusion anti-join: NOT EXISTS on the shared, unwindowed
-    gold_rejected_maps_keys relation so every rejected or incomplete map is excluded.
+  - Map-exclusion anti-join: NOT EXISTS on the window's int_rejected_map_keys
+    relation so every rejected or incomplete map of the window is excluded.
   - match_datetime standardized to plain TIMESTAMP (v2 contract — legacy yml's
     TIMESTAMP WITH TIME ZONE was wrong; every old model cast plain).
   - match_date_key from match_metadata DROPPED (documented: redundant with
@@ -45,7 +45,7 @@ WITH round_events_scoped AS (
         r.objective,
         r.ct_clan_name,
         r.t_clan_name
-    FROM {{ source('silver', 'round_events') }} AS r
+    FROM {{ source('silver_window', 'round_events') }} AS r
     WHERE {{ gold_scope_predicate('r') }}
 ),
 match_metadata_dedup AS (
@@ -66,7 +66,7 @@ match_metadata_dedup AS (
         MAX(mm.team2_name) AS team2_name,
         MAX(mm.team1_hltv_id) AS team1_hltv_id,
         MAX(mm.team2_hltv_id) AS team2_hltv_id
-    FROM {{ source('silver', 'match_metadata') }} AS mm
+    FROM {{ source('silver_window', 'match_metadata') }} AS mm
     WHERE {{ gold_scope_predicate('mm') }}
     GROUP BY
         mm.match_id,
@@ -84,7 +84,7 @@ freeze_events_scoped AS (
             COALESCE(fe.is_aborted_instance, false)
             OR COALESCE(fe.is_post_round, false)
         ) AS is_live_row
-    FROM {{ source('silver', 'freeze_events') }} AS fe
+    FROM {{ source('silver_window', 'freeze_events') }} AS fe
     WHERE {{ gold_scope_predicate('fe') }}
 ),
 freeze_end_markers AS (
@@ -134,12 +134,14 @@ freeze_markers AS (
         em.round_num
 ),
 rejected_maps AS (
-    -- Shared reason-list key set, unwindowed by design. The key relation is
-    -- small and deduplicated, and covers every configured rejection reason.
+    -- The window's key set of rejected and incomplete maps (every configured
+    -- rejection reason). It is built for this window only; this query reads
+    -- rounds of the same window, so the map of a round is in the set if and only
+    -- if the unwindowed set holds it.
     SELECT DISTINCT
         rm.match_id,
         rm.map_partition
-    FROM {{ ref('gold_rejected_maps_keys') }} AS rm
+    FROM {{ ref('int_rejected_map_keys') }} AS rm
 )
 
 SELECT

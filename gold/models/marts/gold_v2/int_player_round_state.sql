@@ -60,7 +60,7 @@ WITH player_event_states_scoped AS (
             COALESCE(pes.is_aborted_instance, false)
             OR COALESCE(pes.is_post_round, false)
         ) AS is_live_row
-    FROM {{ source('silver', 'player_event_states') }} AS pes
+    FROM {{ source('silver_window', 'player_event_states') }} AS pes
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON pes.match_id = rs.match_id
         AND pes.map_partition = rs.map_partition

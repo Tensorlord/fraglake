@@ -12,7 +12,7 @@
 
   Same mart-local scoped-int rules as the other fact_*_scoped ints
   (specs/int_intermediates.md §2, _crosscutting.md pushdown invariant):
-  source('silver', ...) only, gold_scope_predicate in the FIRST CTE
+  source('silver_window', ...) only, gold_scope_predicate in the FIRST CTE
   (partition pruning), INNER JOIN int_run_scope on round keys
   (round-scope + rejected-maps inheritance — int_run_scope is the DISTINCT key
   set of int_round_base, which carries the dq_rejected_maps anti-join).
@@ -51,7 +51,7 @@ WITH weapon_fire_events_scoped AS (
             WHEN LENGTH(TRIM(COALESCE(wf.weapon_class_name, ''))) = 0 THEN 'Unknown'
             ELSE CONCAT(UPPER(SUBSTR(TRIM(wf.weapon_class_name), 1, 1)), LOWER(SUBSTR(TRIM(wf.weapon_class_name), 2)))
         END AS weapon_class_name
-    FROM {{ source('silver', 'weapon_fire_events') }} AS wf
+    FROM {{ source('silver_window', 'weapon_fire_events') }} AS wf
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON wf.match_id = rs.match_id
         AND wf.map_partition = rs.map_partition

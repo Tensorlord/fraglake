@@ -27,7 +27,7 @@ WITH economy_events_scoped AS (
         ee.player_team_id,
         ee.player_team,
         ee.player_clan_name
-    FROM {{ source('silver', 'economy_events') }} AS ee
+    FROM {{ source('silver_window', 'economy_events') }} AS ee
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON ee.match_id = rs.match_id
         AND ee.map_partition = rs.map_partition

@@ -197,6 +197,8 @@ def test_ensure_schema_executes_all_ddl_and_commits():
     repository.ensure_schema()
 
     assert [sql for sql, _params in conn.cursor_obj.executed] == list(schema_sql())
+    # Taken before the first statement, so two runs never change the schema at once.
+    assert conn.cursor_obj.write_locks == [0]
     assert conn.commits == 1
     assert conn.rollbacks == 0
 
@@ -1331,6 +1333,9 @@ def test_run_and_persist_many_uses_one_commit_for_multiple_maps():
     assert set(results) == {(2389331, 1), (2389331, 2)}
     assert conn.commits == 1
     executed_sql = [sql for sql, _params in conn.cursor_obj.executed]
+    # One lock for the one transaction, taken before its first write.
+    first_write = next(i for i, sql in enumerate(executed_sql) if "INSERT INTO" in sql)
+    assert conn.cursor_obj.write_locks == [first_write]
     assert (
         _count_sql(
             executed_sql,
@@ -1634,9 +1639,15 @@ class FakeCursor:
         # scoreboard_rows and kept apart, so the scripted order of the other
         # queries does not depend on them
         self.scoreboard_executed = []
+        # for every write lock taken, the number of statements executed before it;
+        # kept apart for the same reason
+        self.write_locks = []
         self.closed = False
 
     def execute(self, sql, params=None):
+        if "pg_advisory_xact_lock" in sql:
+            self.write_locks.append(len(self.executed))
+            return
         if "player_match_performances" in sql:
             self.scoreboard_executed.append((sql, params))
             self.current_response = self.scoreboard_rows
@@ -1671,6 +1682,9 @@ class FailingCursor(FakeCursor):
         self.error_message = error_message
 
     def execute(self, sql, params=None):
+        if "pg_advisory_xact_lock" in sql:
+            self.write_locks.append(len(self.executed))
+            return
         self.executed.append((sql, params))
         if self.fail_pattern in sql:
             raise RuntimeError(self.error_message)

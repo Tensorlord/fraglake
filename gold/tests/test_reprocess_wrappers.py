@@ -88,8 +88,6 @@ DBT_EXE = "dbt"
 TARGET = "duckdb"
 THREADS = 1
 
-VARS_STR = "{window_start_date: 2026-01-24, window_end_date: 2026-01-31}"
-
 
 class CombatGoldenArgvTests(unittest.TestCase):
     """0.2 golden-argv matrix for build_dbt_argv(selector=COMBAT_SELECTOR)."""
@@ -127,7 +125,6 @@ class CombatGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -140,7 +137,6 @@ class CombatGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -153,7 +149,6 @@ class CombatGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -166,7 +161,6 @@ class CombatGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -196,7 +190,6 @@ class EconomyGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -209,7 +202,6 @@ class EconomyGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -222,7 +214,6 @@ class EconomyGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -235,7 +226,6 @@ class EconomyGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -270,7 +260,6 @@ class MatchSummaryGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -283,7 +272,6 @@ class MatchSummaryGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -296,7 +284,6 @@ class MatchSummaryGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -309,7 +296,6 @@ class MatchSummaryGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -346,7 +332,6 @@ class TradesGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -359,7 +344,6 @@ class TradesGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -372,7 +356,6 @@ class TradesGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -385,7 +368,6 @@ class TradesGoldenArgvTests(unittest.TestCase):
                 "--target", "duckdb",
                 "--threads", "1",
                 "--select", self.SELECTOR,
-                "--vars", VARS_STR,
             ],
         )
 
@@ -506,14 +488,12 @@ class DryRunStdoutGoldenTests(unittest.TestCase):
             "--target", "duckdb",
             "--threads", "1",
             "--select", selector,
-            "--vars", "{window_start_date: 2026-01-24, window_end_date: 2026-01-31}",
         ]
         window2_argv = [
             rebuild.DEFAULT_DBT_EXE, "run",
             "--target", "duckdb",
             "--threads", "1",
             "--select", selector,
-            "--vars", "{window_start_date: 2026-02-01, window_end_date: 2026-02-08}",
         ]
         expected_line1 = f"[window 1] 2026-01-24..2026-01-31  argv: {window1_argv!r}"
         expected_line2 = f"[window 2] 2026-02-01..2026-02-08  argv: {window2_argv!r}"
@@ -552,14 +532,12 @@ class DryRunStdoutGoldenTests(unittest.TestCase):
             "--target", "duckdb",
             "--threads", "1",
             "--select", selector,
-            "--vars", "{window_start_date: 2026-01-24, window_end_date: 2026-01-31}",
         ]
         window2_argv = [
             rebuild.DEFAULT_DBT_EXE, "run",
             "--target", "duckdb",
             "--threads", "1",
             "--select", selector,
-            "--vars", "{window_start_date: 2026-02-01, window_end_date: 2026-02-08}",
         ]
         expected_line1 = f"[window 1] 2026-01-24..2026-01-31  argv: {window1_argv!r}"
         expected_line2 = f"[window 2] 2026-02-01..2026-02-08  argv: {window2_argv!r}"
@@ -747,7 +725,7 @@ class TeamTradesGoldenArgvTests(unittest.TestCase):
         argv = ["dbt", verb]
         if full_refresh:
             argv.append("--full-refresh")
-        argv += ["--target", "duckdb", "--threads", "1", "--select", selector, "--vars", VARS_STR]
+        argv += ["--target", "duckdb", "--threads", "1", "--select", selector]
         return argv
 
     def test_round_matrix(self) -> None:
@@ -787,7 +765,6 @@ class TeamTradesDryRunStdoutGoldenTests(unittest.TestCase):
             "--target", "duckdb",
             "--threads", "1",
             "--select", selector,
-            "--vars", f"{{window_start_date: {ws}, window_end_date: {we}}}",
         ]
 
     def test_phase_both_round_then_summary_same_windows(self) -> None:

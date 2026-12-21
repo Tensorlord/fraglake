@@ -25,12 +25,12 @@ from __future__ import annotations
 import duckdb
 import pytest
 from jinja2 import Environment
+from window_macros import install_window, macro_source
 
 from test_gold_v2_replayed_round_live_attempt import (
     ARCADE,
     CT,
     DECLARED,
-    MACROS_DIR,
     MATCH_DATE,
     MATCH_ID,
     MAP_PARTITION,
@@ -584,13 +584,14 @@ def _freeze_transition(round_num, kind, tick, *, aborted=False, post_round=False
 
 def _round_base_markers(rounds: dict[int, int], freezes: list[dict]) -> dict[int, tuple[int, int]]:
     """Run the REAL int_round_base SQL; rounds = {round_num: start_tick}; returns the markers."""
-    macros = (MACROS_DIR / "gold_scope_predicate.sql").read_text(encoding="utf-8")
+    macros = macro_source("gold_scope_predicate.sql")
     body = (MODELS_DIR / "int_round_base.sql").read_text(encoding="utf-8")
     env = Environment()
     env.globals["config"] = lambda **_kw: ""
     env.globals["source"] = lambda _schema, table: f"silver_{table}"
     env.globals["ref"] = lambda name: name
     env.globals["var"] = lambda name, default=None: WINDOW.get(name, default)
+    install_window(env, WINDOW)
     sql = env.from_string(macros + "\n" + body).render()
     con = duckdb.connect(":memory:")
     try:
@@ -617,7 +618,7 @@ def _round_base_markers(rounds: dict[int, int], freezes: list[dict]) -> dict[int
             [{"match_id": MATCH_ID, "map_partition": MAP_PARTITION, "match_date": MATCH_DATE}],
         )
         _create(con, "silver_freeze_events", FREEZE_EVENTS_TYPES, freezes)
-        _create(con, "gold_rejected_maps_keys", {"match_id": "BIGINT", "map_partition": "BIGINT"}, [])
+        _create(con, "int_rejected_map_keys", {"match_id": "BIGINT", "map_partition": "BIGINT"}, [])
         out = con.execute(sql).fetchall()
         names = [d[0] for d in con.description]
     finally:

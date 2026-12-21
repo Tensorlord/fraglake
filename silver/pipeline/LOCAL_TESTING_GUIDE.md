@@ -125,10 +125,10 @@ Notes:
 - Writes are **per-`match_date` partition overwrite** (`replaceWhere` on the first chunk of a day,
   `append` on later chunks of the same day) — re-running a date window is idempotent; it only
   replaces the days in that window.
-- `economy_events` should be run first for a window when using
-  `--steam-id-authority-source economy_events --steam-id-authority-layer bronze` (the SteamID
-  authority source); see `../RUNBOOK_windowed_silver_gold_rebuild.md` for the full two-phase,
-  per-window production recipe and the OOM-shrink fallback.
+- `economy_events` is built first for a window when it is run with `--steam-id-authority-source economy_events`
+  and `--steam-id-authority-layer-for economy_events=bronze` next to `--steam-id-authority-layer silver` (the
+  other entities then read the `economy_events` rows the same run wrote); see
+  `../RUNBOOK_windowed_silver_gold_rebuild.md` for the per-window production recipe and the OOM-shrink fallback.
 
 ### Freeze events
 

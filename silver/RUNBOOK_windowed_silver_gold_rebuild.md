@@ -16,21 +16,22 @@ untouched — this is a *rebuild from bronze*, NOT a `.dem` re-parse.
 
 ## 1. Do we need to change the silver runner? → **No.**
 
-Verified in `pipeline/duckdb_entity_pipelines.py :: _write_day_chunk_to_delta` (~L323):
+See `pipeline/run_outputs.py`:
 
-- first time the table doesn't exist → `mode="overwrite"` (creates it)
-- table exists, first chunk of a `match_date` → `mode="overwrite"` **with `predicate=(match_date = <day>)`** → **replaceWhere, one day's partition only**
-- later chunks of the same day → `mode="append"`
+- the entities keep their rows on local disk (the DuckDB temp directory) until the last one has finished;
+- each output table then gets one commit, `mode="overwrite"` **with `predicate=(match_date within the window)`**
+  (**replaceWhere, the window's partitions only**), also when the commit creates the table.
 
-**Consequence:** writes are **per-day partition-scoped**. Windows of any size are safe, idempotent, and
-composable — a window only replaces *its own* days; re-running a window after an OOM just re-overwrites
-those days (no duplicates). Windowing is orchestration, not a code change.
+**Consequence:** writes are **scoped to the window's `match_date` partitions**. Windows of any size are safe,
+idempotent, and composable — a window only replaces *its own* days; a run that dies before its commits leaves
+the lake as it was, and re-running a window after an OOM replaces those days (no duplicates). Windowing is
+orchestration, not a code change.
 
 ---
 
 ### Update: which dates, and dates that now yield nothing
 
-- Choosing the dates is not manual: `lr start select --silver live --mode incremental|backfill [--window FROM:TO]` runs `pipeline.window_selection`, whose log prints `SILVER_SELECTION_JSON={"dates": [...], "ranges": [[from, to], ...]}` from bronze `round_events` (`ingest_date`) and silver `match_metadata` (`transformation_timestamp`). With deferral on it also reads silver `deferred_match_maps`, judges those maps again against the identity database (`identity-resolution.env`; the run fails without it) and adds the dates of released matches, listed as `released_matches` in the line ([deferred matches](README.md#deferred-matches)). Pass each range as a `--window`. With a window only that match_date range is read from bronze and silver (the cost follows the range); without one the whole tables are read. Rules: an unpublished wiki page, section "Coverage".
+- Choosing the dates is not manual: `lr start select --silver live --mode incremental|backfill [--window FROM:TO]` runs `pipeline.window_selection`, whose log prints `SILVER_SELECTION_JSON={"dates": [...], "ranges": [[from, to], ...]}` from bronze `round_events` (`ingest_date`) and silver `match_metadata` (`transformation_timestamp`). With deferral on it also reads silver `deferred_match_maps`, judges those maps again against the identity database (`identity-resolution.env`; the run fails without it) and adds the dates of released matches, listed as `released_matches` in the line ([deferred matches](README.md#deferred-matches)). Pass each range as a `--window`. The selection lists the files of the two Delta logs and reads rows only for the dates that could be selected (a date silver built from files that have not changed since is left out); with a window only that match_date range is considered. `--full-read` (a flag of `pipeline.window_selection`) reads both tables whole, and is the check for a bronze file removed without a replacement, which the logs cannot show. Rules: an unpublished wiki page, section "Coverage".
 - A window run also deletes the dates of its window that its entities no longer produce (log line "Clearing ... match_date partition(s) not produced by this run"). Re-running a window after bronze lost or moved a map therefore removes the stale rows; it is still safe to re-run any window.
 
 ---
@@ -45,10 +46,10 @@ those days (no duplicates). Windowing is orchestration, not a code change.
       included.
 - [ ] The replay gate has judged the current silver (`lr start replay --silver live`).
 - [ ] (Confirm once) `EconomyEventsDuckDBPipeline` does not self-repair from `silver.economy_events`
-      (would be circular in Phase 1). Phase A1 pins authority to `bronze` to be safe.
+      (would be circular). `economy_events` is therefore built with authority `bronze`.
 
 **Resource knobs** come from the host configuration (`--config` or `CS_PLATFORM_HOST_CONFIG`; keys as in
-`deploy/hosts/home_server.example.json`): DuckDB threads and memory limit, container memory cap. Spill goes to `/srv/cs-platform`.
+`deploy/hosts/home_server.example.json`): DuckDB threads and memory limit, container memory cap, gold dbt threads. Spill goes to `/srv/cs-platform`.
 
 ---
 
@@ -80,22 +81,26 @@ lr start silver --scratch NAME --window 2026-01-24:2026-01-31 --window 2026-02-0
 lr start silver --write-live silver --window 2026-01-24:2026-01-31      # deliberate: rewrites live silver
 ```
 
-For each window the container (`silver/docker/run_silver_window.sh`) runs the two phases below, retrying each up
-to 8 times, and writes under the one target of the run. Windows run in the order given; the first failed window
+For each window the container (`silver/docker/run_silver_window.sh`) runs one build process, retrying the whole
+process up to 8 times (a run is idempotent), and writes under the one target of the run. Windows run in the order given; the first failed window
 ends the run.
 
-### A1 — `economy_events` first (the SteamID authority)
-`--entities economy_events --steam-id-authority-source economy_events --steam-id-authority-layer bronze`
-> authority pinned to `bronze` so economy is **not** contaminated by `player_states`; it is the source of truth.
+**Several runs at once.** The host configuration's `max_concurrent_runs` allows that many runs of one kind to run
+beside each other, each under its own memory cap. Give each run its own dates: a start that shares a date with a
+running run writing the same prefix is refused. A match of an unmapped player is judged against the identity data
+as it is when its window starts, so a window does not see what a window running beside it adds.
 
-### A2 — everything else, repaired from `silver.economy_events`
-`--entities kill_events damage_events flash_events grenade_events weapon_fire_events player_states
+### One process: `economy_events` first (the SteamID authority), then everything else
+`--entities economy_events kill_events damage_events flash_events grenade_events weapon_fire_events player_states
 player_event_states event_state_availability team_states team_event_states event_index bomb_events round_events
-freeze_events dq_rejected_maps --steam-id-authority-source economy_events --steam-id-authority-layer silver`
-> `economy_events` is excluded (built in A1). `match_metadata` auto-prepends and `dq_rejected_maps` is forced last;
+freeze_events dq_rejected_maps --steam-id-authority-source economy_events --steam-id-authority-layer silver
+--steam-id-authority-layer-for economy_events=bronze`
+> `economy_events` has its authority pinned to `bronze` so economy is **not** contaminated by `player_states`; it is
+> the source of truth. Every other entity repairs from `silver.economy_events` **of the run's target for the same
+> days**, which the same process has just written: the runner builds the authority source entity before the entities
+> that read it, and skips them if it failed. `match_metadata` auto-prepends and `dq_rejected_maps` is forced last;
 > it rewrites the rejected-maps rows of every date in the window (even when none are rejected), so a window run
-> without it leaves stale verdicts. The repair reads `economy_events` **of the run's target for the same days**, so
-> A1 must precede A2 for each window.
+> without it leaves stale verdicts.
 
 **Smoke test first (strongly recommended):** one day (`--window 2026-04-11`) into a scratch prefix, confirm silver
 looks right and that the SteamID repair fired (authority line shows registered rows; spot-check a known mislabeled
@@ -110,13 +115,29 @@ still ran); fix and re-run just that window (idempotent).
 
 ## 5. Phase B — Gold V2 (after the matching silver windows are done)
 
+**Silver and gold of a window in one run.** The daily DAG builds both with one command, and a rebuild can too
+instead of Phase A followed by Phase B:
+
+```bash
+lr start silver-gold --scratch NAME --window 2026-04-01:2026-04-30
+lr start silver-gold --write-live silver --write-live-gold warehouse/gold_v2 --window 2026-04-01:2026-04-30
+```
+
+Each window is a silver step and then a gold step; the gold step reads the silver window from a copy the silver
+step wrote on the host's disk (removed after the gold step), not from the lake. The container gets the larger of
+the silver and gold memory caps, each step its own DuckDB limits; `--test` runs the dbt tests of each window. When
+gold fails, the run fails with that window's silver already written: start the window again, which rebuilds both.
+
+**Gold only** (silver already built, or after a change of the gold code):
+
 ```bash
 lr start gold --scratch NAME --silver scratch:NAME --window 2026-04-01:2026-04-30
 lr start gold --write-live warehouse/gold_v2 --silver live --window 2026-04-01:2026-04-30 --test
 ```
 
 For each `--window` the container runs `gold/scripts/rebuild_gold_v2_dbt_weekly.py`, which splits it into weekly
-build windows (`DBT_THREADS=1`, selector `+tag:gold_v2`). Marts partition-overwrite by `match_date`, so re-running a
+build windows (one dbt process per window, selector `+tag:gold_v2`, dbt threads from the host configuration's
+`gold_dbt_threads`). Marts partition-overwrite by `match_date`, so re-running a
 window is idempotent. Legacy gold (`tag:gold`) is frozen and is not built. A change of a gold table schema needs the
 driver's `--schema-evolution`, which `lake_runs` does not pass.
 
@@ -142,14 +163,14 @@ driver's `--schema-evolution`, which `lake_runs` does not pass.
 | Run fails with **`identity_resolution_failed`** | The identity database is down, unreachable or not populated, or `identity-resolution.env` lacks the DSN or is stale (rerun the host provisioning's `secrets` step). Fix before continuing. |
 | Lake reads/writes hang, 403, or exit 2 | Check the five `OVH_S3_*` values (`secrets/ovh-s3.env` from the host provisioning's `secrets` step; exit 2 names a missing one), the https OVH endpoint and that the key may write the bucket. |
 | One entity fails, others ok | Per-entity isolation — re-run just that window; only the failed entity's days need redoing (idempotent). |
-| A window partially wrote then died | Start the same (or a smaller) window again — per-day replaceWhere makes it safe; no dedup needed. |
-| `start` says another run is running | `lr status`; wait, or `docker stop cs-lake-run-<run_id>`. |
+| A window partially wrote then died | Start the same (or a smaller) window again — every table's commit replaces the window's dates; no dedup needed. |
+| `start` says other runs are running | `lr status`; wait, or `docker stop cs-lake-run-<run_id>`. The host takes `max_concurrent_runs` runs of one kind, never two writing the same dates. |
 
 ---
 
 ## 8. Why this is safe to restart anywhere
 
-Silver writes are **per-day `replaceWhere`** (overwrite that day's partition, then append within the day),
+Silver writes are **one `replaceWhere` commit per table over the window's days**,
 and gold marts are **incremental partition-overwrite by `match_date`**. So at both layers, *the unit of
 idempotency is one `match_date`*. Any window (or sub-window) can be re-run at will; it replaces exactly its
 days and leaves every other day intact. That is what makes the OOM-shrink fallback free.

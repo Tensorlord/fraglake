@@ -238,11 +238,9 @@ class CommandBuilderTests(unittest.TestCase):
         self.assertIn("1", argv)
         self.assertIn("--select", argv)
         self.assertIn("+tag:gold", argv)
-        # vars must contain window dates
-        vars_idx = argv.index("--vars")
-        vars_val = argv[vars_idx + 1]
-        self.assertIn("window_start_date: 2026-01-24", vars_val)
-        self.assertIn("window_end_date: 2026-01-31", vars_val)
+        # The window travels in the environment (build_window_env), not --vars.
+        self.assertNotIn("--vars", argv)
+        self.assertFalse(any("2026-01-24" in tok or "2026-01-31" in tok for tok in argv))
         # no container path in argv
         self.assertFalse(any("/workspace" in tok for tok in argv))
 
@@ -558,6 +556,42 @@ class WindowEnvInjectionTests(unittest.TestCase):
         env = self._window_env(calls, 0)
         self.assertIn("DBT_WINDOW_END_DATE", env)
         self.assertEqual(env["DBT_WINDOW_END_DATE"], "2026-03-17")
+
+    def test_window_env_forces_partial_parse_on(self) -> None:
+        """Every dbt invocation may reuse the project parse an earlier one saved."""
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, {"DBT_PARTIAL_PARSE": "false"}):
+            calls = self._run_single_window("2026-03-17", "2026-03-17")
+        self.assertEqual(self._window_env(calls, 0)["DBT_PARTIAL_PARSE"], "true")
+
+    def test_window_env_replaces_a_window_left_in_the_host_environment(self) -> None:
+        from unittest.mock import patch
+
+        stale = {"DBT_WINDOW_START_DATE": "1999-01-01", "DBT_WINDOW_END_DATE": "1999-01-02"}
+        with patch.dict(os.environ, stale):
+            calls = self._run_single_window("2026-03-17", "2026-03-18")
+        env = self._window_env(calls, 0)
+        self.assertEqual(env["DBT_WINDOW_START_DATE"], "2026-03-17")
+        self.assertEqual(env["DBT_WINDOW_END_DATE"], "2026-03-18")
+
+    def test_final_full_history_test_sees_no_window(self) -> None:
+        """The closing ``dbt test`` reads accumulated history: a window exported in the
+        operator's shell must not narrow it."""
+        from unittest.mock import patch
+
+        stale = {"DBT_WINDOW_START_DATE": "1999-01-01", "DBT_WINDOW_END_DATE": "1999-01-02"}
+        with patch.dict(os.environ, stale):
+            calls = self._run_single_window("2026-03-17", "2026-03-17")
+        final = calls[-1]
+        self.assertIn("test", final.args[0])
+        env = final.kwargs["env"]
+        self.assertNotIn("DBT_WINDOW_START_DATE", env)
+        self.assertNotIn("DBT_WINDOW_END_DATE", env)
+
+    def test_unwindowed_env_keeps_the_rest_of_the_environment(self) -> None:
+        base = {"PATH": "/bin", "DBT_WINDOW_START_DATE": "a", "DBT_WINDOW_END_DATE": "b", "X": "1"}
+        self.assertEqual(rebuild.build_unwindowed_env(base), {"PATH": "/bin", "X": "1"})
 
     def test_window_env_inherits_host_environment(self) -> None:
         """The subprocess env must include existing host env vars (PATH etc.)."""

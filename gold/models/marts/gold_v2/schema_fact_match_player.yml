@@ -89,7 +89,7 @@ models:
               - {name: rounds_4k, data_type: BIGINT}
               - {name: rounds_5k, data_type: BIGINT}
               - {name: kdr_ratio, data_type: DOUBLE}
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
       - unique_combination_windowed:

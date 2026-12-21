@@ -17,6 +17,8 @@ class ContainerLayout:
     pipeline_dir: Path = Path("/opt/CS_data_pipeline")
     common_dir: Path = Path("/opt/cs-platform-common")
     gold_dir: Path = Path("/opt/gold")
+    # The silver libraries of the gold image, apart from gold's (a silver-gold run).
+    silver_libraries_dir: Path = Path("/opt/silver-venv")
     # Host disk: status, logs and reports of the run.
     run_dir: Path = Path("/run/lake-run")
     # Host disk: DuckDB spill and database files, emptied when the run ends.

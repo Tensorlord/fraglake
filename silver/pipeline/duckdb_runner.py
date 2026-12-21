@@ -24,7 +24,7 @@ import sys
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Mapping, Optional
 
 # Ensure the package root is on sys.path so relative imports resolve
 _silver_dir = Path(__file__).resolve().parent.parent
@@ -39,10 +39,12 @@ from cs_platform_common.lake_access import connect as connect_lake
 from cs_platform_common.lake_access import storage_options as lake_storage_options
 
 from .config_loader import load_config
+from .duckdb_base_pipeline import STEAM_ID_AUTHORITY_LAYERS, STEAM_ID_AUTHORITY_SOURCE_SPECS
 from .delta_snapshots import run_with_open_tables
 from .duckdb_entity_pipelines import DUCKDB_PIPELINE_REGISTRY
 from .identity_resolution import initialize_duckdb_identity_resolution
-from .owned_date_clearing import OwnedDateClearing
+from .run_outputs import RunOutputs, open_run_outputs
+from .window_sources import open_window_sources
 
 logger = logging.getLogger(__name__)
 
@@ -63,14 +65,18 @@ def _resolve_entity_run_order(
     enabled_entities: List[str],
     *,
     write_output: bool,
+    authority_producer: Optional[str] = None,
 ) -> List[str]:
     """Resolve the final, ordered entity run list.
 
-    Run order otherwise follows config insertion order. Two positional guarantees
+    Run order otherwise follows config insertion order. These positional guarantees
     are enforced here, independent of where the entities sit in config.yaml:
 
       * ``match_metadata`` is force-PREPENDED (when writing, enabled, and not the
         sole requested entity) because every other entity enriches from it.
+      * ``authority_producer`` (the entity whose silver table the other entities read as
+        their SteamID authority, when this run writes it) is moved right behind
+        ``match_metadata``, so the entities that read it find this run's rows.
       * ``dq_rejected_maps`` is force-APPENDED to the very end because it reads the
         SILVER outputs of every event entity and must run after they are written.
 
@@ -86,11 +92,54 @@ def _resolve_entity_run_order(
     ):
         ordered = [FORCE_FIRST_ENTITY, *ordered]
 
+    if authority_producer is not None and authority_producer in ordered:
+        others = [e for e in ordered if e != authority_producer]
+        position = 1 if others and others[0] == FORCE_FIRST_ENTITY else 0
+        ordered = [*others[:position], authority_producer, *others[position:]]
+
     # Move dq_rejected_maps to the end (only meaningful when other entities run too).
     if FORCE_LAST_ENTITY in ordered and len(ordered) > 1:
         ordered = [e for e in ordered if e != FORCE_LAST_ENTITY] + [FORCE_LAST_ENTITY]
 
     return ordered
+
+
+def _validate_authority_layer_overrides(overrides: Mapping[str, str]) -> Dict[str, str]:
+    """The per-entity SteamID authority layers, checked: known entities, known layers."""
+    checked: Dict[str, str] = {}
+    for entity_name, layer in overrides.items():
+        if entity_name not in DUCKDB_PIPELINE_REGISTRY:
+            raise ValueError(
+                f"Authority layer given for unknown entity '{entity_name}'. "
+                f"Expected one of: {', '.join(sorted(DUCKDB_PIPELINE_REGISTRY))}"
+            )
+        if layer not in STEAM_ID_AUTHORITY_LAYERS:
+            raise ValueError(
+                f"Unsupported steam id authority layer '{layer}' for '{entity_name}'. "
+                f"Expected one of: {', '.join(sorted(STEAM_ID_AUTHORITY_LAYERS))}"
+            )
+        checked[entity_name] = layer
+    return checked
+
+
+def _authority_producer(
+    entity_names: List[str],
+    *,
+    steam_id_authority_source: str,
+    layer_of: Mapping[str, str],
+) -> Optional[str]:
+    """The entity this run builds first because later entities of the run read its silver table.
+
+    That is the SteamID authority source entity, when it reads the bronze authority itself
+    and at least one other entity of the run reads the silver one. ``None`` otherwise: a run
+    where every entity uses one layer keeps its order.
+    """
+    producer = STEAM_ID_AUTHORITY_SOURCE_SPECS[steam_id_authority_source]["entity_name"]
+    if producer not in entity_names or layer_of[producer] != "bronze":
+        return None
+    if any(layer_of[name] == "silver" for name in entity_names if name != producer):
+        return producer
+    return None
 
 
 def _output_table_paths(
@@ -102,10 +151,10 @@ def _output_table_paths(
     start_date: Optional[str],
     end_date: Optional[str],
     steam_id_authority_source: str,
-    steam_id_authority_layer: str,
+    authority_layer_of: Mapping[str, str],
     output_path: Optional[str],
 ) -> List[str]:
-    """Silver table paths the entities of this run write (the paths the owned-date clearing uses).
+    """Silver table paths the entities of this run write.
 
     An entity whose pipeline cannot be built here is skipped; the run loop builds it again
     and reports the failure for that entity as before.
@@ -123,13 +172,67 @@ def _output_table_paths(
                 match_date_start=start_date,
                 match_date_end=end_date,
                 steam_id_authority_source=steam_id_authority_source,
-                steam_id_authority_layer=steam_id_authority_layer,
+                steam_id_authority_layer=authority_layer_of[entity_name],
             )
             base = (output_path or config.delta.silver_base_path or "").rstrip("/")
             paths.extend(pipeline._normalize_path(f"{base}/{table}/") for table in pipeline.output_table_names)
         except Exception as exc:  # noqa: BLE001 - reported by the run loop
             logger.warning("Cannot list output tables of %s up front: %s", entity_name, exc)
     return paths
+
+
+# Bronze tables that several entities read besides their own: the round-instance registry and the round numbering
+# (round_events, event_index, freeze_events, kill_events), the identity reference and the non-player detection
+# (player_states, player_event_states, kill_events).
+_SHARED_BRONZE_SOURCES = (
+    "round_events",
+    "event_index",
+    "freeze_events",
+    "kill_events",
+    "player_states",
+    "player_event_states",
+)
+
+
+def _window_source_paths(
+    entity_names: List[str],
+    *,
+    config,
+    steam_id_authority_source: str,
+    authority_layers: Iterable[str],
+) -> List[str]:
+    """Normalized paths of the bronze tables the entities of a window run read.
+
+    The window sources read them together at the start, so their reads overlap; a table the list leaves out
+    is read when its first reader asks for it. ``authority_layers`` are the SteamID authority layers of the
+    entities of the run: the bronze authority table is read when any entity reads that layer.
+    """
+    sources: List[str] = list(_SHARED_BRONZE_SOURCES)
+    if "bronze" in authority_layers:
+        sources.append(STEAM_ID_AUTHORITY_SOURCE_SPECS[steam_id_authority_source]["entity_name"])
+    for entity_name in entity_names:
+        pipeline_class = DUCKDB_PIPELINE_REGISTRY.get(entity_name)
+        if pipeline_class is not None:
+            sources.extend(pipeline_class.bronze_source_entities(entity_name))
+    return list(dict.fromkeys(config.get_bronze_table_path(name).replace("s3a://", "s3://") for name in sources))
+
+
+def _commit_outputs(outputs: RunOutputs, results: Dict[str, dict]) -> None:
+    """Commit what the entities handed over, once per table, and put the outcome into ``results``.
+
+    An entity whose table was not committed, or whose step after the commits did not finish, is
+    ``failed``.
+    """
+    logger.info("=" * 80)
+    logger.info("COMMITTING silver tables")
+    logger.info("=" * 80)
+    report = outputs.commit()
+    for owner, cleared in report.cleared_dates.items():
+        results[owner]["stats"]["cleared_dates"] = cleared
+    for failure in report.failures:
+        result = results[failure.owner]
+        if result["status"] != "failed":
+            result.update(status="failed", error=str(failure.error))
 
 
 def _parse_iso_date(value: Optional[str], field_name: str) -> Optional[str]:
@@ -260,6 +363,8 @@ def run_pipeline_duckdb(
     match_date_to: Optional[str] = None,
     steam_id_authority_source: str = "player_states",
     steam_id_authority_layer: str = "bronze",
+    steam_id_authority_layer_by_entity: Optional[Mapping[str, str]] = None,
+    window_copy_directory: Optional[str] = None,
 ) -> Dict[str, dict]:
     """Run the bronze→silver pipeline using DuckDB.
 
@@ -279,6 +384,12 @@ def run_pipeline_duckdb(
         match_date_to: Inclusive ISO upper bound (YYYY-MM-DD).
         steam_id_authority_source: Authoritative SteamID repair source for DuckDB runs.
         steam_id_authority_layer: Authority table layer, ``bronze`` or ``silver``.
+        steam_id_authority_layer_by_entity: Entity name -> authority layer, for entities that
+            differ from ``steam_id_authority_layer``. With the authority source entity on
+            ``bronze`` and the rest on ``silver``, one run builds the authority table first and
+            the other entities then read the rows this run wrote.
+        window_copy_directory: Local directory that gets the written window too, one Delta table
+            per output table (``run_outputs``); window runs only.
 
     Returns:
         Dict mapping entity name → ``{"status": "success"|"failed", "stats": ...}``.
@@ -316,11 +427,24 @@ def run_pipeline_duckdb(
     # Enforce positional guarantees: match_metadata first, dq_rejected_maps last.
     # Run order otherwise follows config insertion order, which does NOT guarantee
     # dq_rejected_maps runs after its silver sources — so we re-position it here.
+    layer_by_entity = _validate_authority_layer_overrides(steam_id_authority_layer_by_entity or {})
+    layer_of = {
+        name: layer_by_entity.get(name, steam_id_authority_layer) for name in entity_names
+    }
+    authority_producer = _authority_producer(
+        entity_names,
+        steam_id_authority_source=steam_id_authority_source,
+        layer_of=layer_of,
+    )
     entity_names = _resolve_entity_run_order(
         entity_names,
         enabled_entities,
         write_output=write_output,
+        authority_producer=authority_producer,
     )
+    layer_of = {
+        name: layer_by_entity.get(name, steam_id_authority_layer) for name in entity_names
+    }
 
     logger.info("DuckDB engine - entities: %s", ', '.join(entity_names))
     if start_date or end_date:
@@ -328,6 +452,9 @@ def run_pipeline_duckdb(
     else:
         logger.info("  Date window: full snapshot")
     logger.info("  SteamID authority: %s.%s", steam_id_authority_layer, steam_id_authority_source)
+    for name, layer in layer_by_entity.items():
+        if name in layer_of:
+            logger.info("    %s reads the %s authority", name, layer)
 
     # Create DuckDB connection (shared across all entities)
     con = create_duckdb_connection(
@@ -337,28 +464,60 @@ def run_pipeline_duckdb(
         temp_directory=temp_directory,
     )
 
-    logger.info("Identity resolution:")
-    identity_resolution_stats = initialize_duckdb_identity_resolution(
-        con=con,
-        config=config,
-        match_date_start=start_date,
-        match_date_end=end_date,
-    )
-    if identity_resolution_stats.get("skipped"):
-        logger.info("  Skipped: %s", identity_resolution_stats.get('reason', 'unknown'))
-    else:
-        logger.info(
-            "  Registered maps: %d player rows, %d team alias rows",
-            identity_resolution_stats.get('player_map_rows', 0),
-            identity_resolution_stats.get('team_alias_map_rows', 0),
-        )
-
     results: Dict[str, dict] = {}
 
-    # A window run that writes owns the output tables of every entity it runs. Open them all
-    # once, in parallel: the clearing and the writes then reuse the open tables instead of
-    # loading each snapshot again (seconds per load over S3).
+    storage_options = lake_storage_options(settings, allow_unsafe_rename=False)
+
     with contextlib.ExitStack() as run_stack:
+        # The entities hand their rows to the run's outputs; the tables are committed after the last one.
+        outputs = run_stack.enter_context(
+            open_run_outputs(
+                match_date_start=start_date,
+                match_date_end=end_date,
+                storage_options=storage_options,
+                staging_directory=temp_directory,
+                window_copy_directory=window_copy_directory,
+            )
+        )
+
+        # A window run reads each bronze table of the window from the lake once, up front and concurrently;
+        # identity resolution, the registries and every entity then read that copy. Without a date window
+        # (a whole-table run) the readers scan the lake themselves.
+        if start_date or end_date:
+            run_stack.enter_context(
+                open_window_sources(
+                    con,
+                    match_date_start=start_date,
+                    match_date_end=end_date,
+                    paths=_window_source_paths(
+                        entity_names,
+                        config=config,
+                        steam_id_authority_source=steam_id_authority_source,
+                        authority_layers=list(layer_of.values()),
+                    ),
+                    spill_directory=temp_directory,
+                )
+            )
+
+        logger.info("Identity resolution:")
+        identity_resolution_stats = initialize_duckdb_identity_resolution(
+            con=con,
+            config=config,
+            match_date_start=start_date,
+            match_date_end=end_date,
+        )
+        if identity_resolution_stats.get("skipped"):
+            logger.info("  Skipped: %s", identity_resolution_stats.get('reason', 'unknown'))
+        else:
+            logger.info(
+                "  Registered maps: %d player rows, %d team alias rows",
+                identity_resolution_stats.get('player_map_rows', 0),
+                identity_resolution_stats.get('team_alias_map_rows', 0),
+            )
+
+        # A window run that writes owns the output tables of every entity it runs. Open them all
+        # once, in parallel: the commits then reuse the open tables instead of loading each
+        # snapshot again (seconds per load over S3).
         if write_output and (start_date or end_date):
             run_stack.enter_context(
                 run_with_open_tables(
@@ -370,12 +529,12 @@ def run_pipeline_duckdb(
                         start_date=start_date,
                         end_date=end_date,
                         steam_id_authority_source=steam_id_authority_source,
-                        steam_id_authority_layer=steam_id_authority_layer,
+                        authority_layer_of=layer_of,
                         output_path=output_path,
                     ),
-                    # The pipelines' own delta-rs options (no unsafe rename): one snapshot
-                    # per table serves the clearing and the write of that table.
-                    lake_storage_options(settings, allow_unsafe_rename=False),
+                    # The pipelines' own delta-rs options (no unsafe rename).
+                    storage_options,
+                    match_date_window=(start_date, end_date),
                 )
             )
         for entity_name in entity_names:
@@ -389,6 +548,21 @@ def run_pipeline_duckdb(
                 results[entity_name] = {"status": "skipped"}
                 continue
 
+            if (
+                authority_producer is not None
+                and results.get(authority_producer, {}).get("status") == "failed"
+                and layer_of[entity_name] == "silver"
+            ):
+                # This entity repairs from the silver table the failed entity was to write;
+                # running it would read an older or partial table.
+                logger.error(
+                    "Skipping %s: %s failed, so its silver table is not this run's",
+                    entity_name,
+                    authority_producer,
+                )
+                results[entity_name] = {"status": "skipped"}
+                continue
+
             try:
                 pipeline = pipeline_class(
                     con=con,
@@ -397,38 +571,18 @@ def run_pipeline_duckdb(
                     match_date_start=start_date,
                     match_date_end=end_date,
                     steam_id_authority_source=steam_id_authority_source,
-                    steam_id_authority_layer=steam_id_authority_layer,
+                    steam_id_authority_layer=layer_of[entity_name],
+                    run_outputs=outputs,
                 )
-
-                # A window run owns every match_date in its window: dates this
-                # entity no longer produces (zero rows, map moved away) are cleared
-                # after a successful run so no stale rows stay behind.
-                clearing = None
-                if write_output and (start_date or end_date):
-                    clearing = OwnedDateClearing.begin(
-                        [
-                            pipeline._normalize_path(
-                                (output_path or config.delta.silver_base_path or "").rstrip("/")
-                                + f"/{table}/"
-                            )
-                            for table in pipeline.output_table_names
-                        ],
-                        start_date,
-                        end_date,
-                        pipeline._get_storage_options(),
-                    )
 
                 logger.info("Running DuckDB transformations...")
                 silver_table = pipeline.run(
                     write_output=write_output,
                     output_path=output_path,
                 )
-                cleared_dates = clearing.finish() if clearing else {}
 
                 stats = pipeline.get_statistics()
-                stats["cleared_dates"] = {
-                    path: [d.isoformat() for d in days] for path, days in cleared_dates.items()
-                }
+                stats["cleared_dates"] = {}
                 stats["identity_resolution_run"] = identity_resolution_stats
                 results[entity_name] = {"status": "success", "stats": stats}
 
@@ -449,14 +603,22 @@ def run_pipeline_duckdb(
                 if "chunks_processed" in stats:
                     logger.info("  Chunks:      %s", fmt(stats['chunks_processed']))
                 logger.info("  Duration:    %.1fs", stats.get('duration_seconds', 0))
-                logger.info("OK %s completed successfully!", entity_name)
+                logger.info(
+                    "OK %s transformed%s",
+                    entity_name,
+                    "; its tables are committed at the end of the run" if write_output else "",
+                )
 
             except Exception as exc:
                 logger.error("%s FAILED: %s", entity_name, exc)
                 import traceback
                 traceback.print_exc()
                 results[entity_name] = {"status": "failed", "error": str(exc)}
+                # Nothing of a failed entity is committed.
+                outputs.discard(entity_name)
 
+        if write_output:
+            _commit_outputs(outputs, results)
 
     # Summary
     logger.info("=" * 80)

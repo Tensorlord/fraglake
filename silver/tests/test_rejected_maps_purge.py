@@ -10,6 +10,9 @@ same way; ``mislabelled_map_name`` (user decision of 2026-12-03: maps the HLTV p
 found mislabelled) keeps its rows and gold excludes it, and so does ``mislabelled_player_side`` (user decision
 of 2026-12-05: 2395342/1 of 2026-06-21, where bronze labels one player with the opposing side from round 10).
 
+A window run judges the rows it still holds, so the rows of a purged map are left out of the one commit of
+each table; a table the run does not write is purged afterwards. Both give the same rows.
+
 The tests drive the real ``DuckDBRejectedMapsPipeline`` against tiny local Delta tables. Expected rows
 are written down here from that decision, not taken from the code under test.
 """
@@ -34,7 +37,9 @@ from silver.pipeline.rejected_maps_purge import (
     PURGED_SILVER_TABLES,
     maps_predicate,
     purged_map_keys,
+    rows_kept,
 )
+from silver.pipeline.run_outputs import open_run_outputs
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = REPO_ROOT / "silver" / "pipeline" / "config.yaml"
@@ -439,7 +444,9 @@ def test_retried_partition_rewrite_keeps_the_rows_of_the_clean_maps(lake, monkey
     failures: List[str] = []
 
     def write_that_fails_once_after_reading_the_stream(path, data, **kwargs):
-        if isinstance(data, pa.RecordBatchReader) and not failures:
+        # The run's commits stream too; only a rewrite of a purged table is failed.
+        purged = Path(str(path).rstrip("/")).name in PURGED_SILVER_TABLES
+        if isinstance(data, pa.RecordBatchReader) and purged and not failures:
             data.read_all()
             failures.append(str(path))
             raise OSError("connection reset during upload")
@@ -538,3 +545,113 @@ def test_only_the_unusable_reasons_select_maps_for_the_purge():
 )
 def test_maps_predicate_quotes_string_ids_and_leaves_numbers(match_id, expected):
     assert maps_predicate([(match_id, 80, D1)]) == expected
+
+
+# ---------------------------------------------------------------------------
+# A window run: the rows of purged maps are never written
+# ---------------------------------------------------------------------------
+
+
+def _run_holding(lake: _Lake, tables: Dict[str, pa.Table], start: str = "2026-06-01", end: str = "2026-06-02"):
+    """A window run as the runner makes it: ``tables`` are held by the run and committed after the verdicts."""
+    with open_run_outputs(match_date_start=start, match_date_end=end) as outputs:
+        for name, table in tables.items():
+            path = lake.config.get_silver_table_path(name)
+            outputs.table(path, owner=name, partition_by=["match_date"]).append(table)
+        pipeline = DuckDBRejectedMapsPipeline(
+            duckdb.connect(":memory:"),
+            lake.config,
+            match_date_start=start,
+            match_date_end=end,
+            run_outputs=outputs,
+        )
+        pipeline.run(write_output=True)
+        outputs.commit().raise_first()
+    return pipeline
+
+
+def _window_tables(maps: List[MapSpec]) -> Dict[str, pa.Table]:
+    return {"round_events": _round_events(maps), "match_metadata": _other_table(maps), "team_states": _other_table(maps)}
+
+
+def _sorted_rows(lake: _Lake, name: str) -> List[str]:
+    rows = DeltaTable(str(lake.silver_root / name)).to_pyarrow_table().to_pylist()
+    return sorted(repr(sorted(row.items())) for row in rows)
+
+
+def _version(lake: _Lake, name: str) -> int:
+    return DeltaTable(str(lake.silver_root / name)).version()
+
+
+WINDOW_MAPS = [CLEAN, OUT_OF_RANGE, ONLY_PLACEHOLDER, BLANK_CLAN, PLACEHOLDER_AND_DECIDED]
+KEPT_OF_WINDOW = {(1, 1), (4, 1), (5, 1)}
+
+
+def test_a_window_run_writes_the_rows_of_write_then_purge_with_one_commit_per_table(lake, tmp_path):
+    (tmp_path / "purged").mkdir()
+    purged = _Lake(tmp_path / "purged")
+    built = _window_tables(WINDOW_MAPS)
+    for name, table in built.items():
+        purged.write(name, table)
+    purged.run("2026-06-01", "2026-06-02")
+
+    pipeline = _run_holding(lake, _window_tables(WINDOW_MAPS))
+
+    for name in built:
+        assert _version(lake, name) == 0, name
+        assert lake.keys(name) == KEPT_OF_WINDOW, name
+        assert _sorted_rows(lake, name) == _sorted_rows(purged, name), name
+    assert lake.verdicts() == purged.verdicts()
+    assert pipeline.stats["purged_maps"] == 2
+    assert pipeline.stats["purged_rows_by_table"] == {"round_events": 2, "match_metadata": 2, "team_states": 2}
+
+
+def test_a_window_run_replaces_what_the_window_held_in_one_commit(lake):
+    for name, table in _window_tables(ALL_MAPS).items():
+        lake.write(name, table)  # an earlier build, before the maps were rejected
+
+    _run_holding(lake, _window_tables(WINDOW_MAPS))
+
+    for name in ("round_events", "match_metadata", "team_states"):
+        assert _version(lake, name) == 1, name
+        assert lake.keys(name) == KEPT_OF_WINDOW | {(6, 80)}, name  # (6, 80) is outside the window
+
+
+@pytest.mark.parametrize("built_before", [False, True], ids=["new-table", "existing-table"])
+def test_a_date_whose_maps_are_all_rejected_ends_empty(lake, built_before):
+    if built_before:
+        lake.write("match_metadata", _other_table([CLEAN]))
+
+    _run_holding(lake, _window_tables([OUT_OF_RANGE]))
+
+    assert lake.keys("match_metadata") == set()
+    assert _version(lake, "match_metadata") == (1 if built_before else 0)
+
+
+def test_a_table_the_run_does_not_write_is_still_purged(lake):
+    lake.write("team_states", _other_table(WINDOW_MAPS))  # for example the table of an entity that failed
+    held = _window_tables(WINDOW_MAPS)
+    del held["team_states"]
+
+    pipeline = _run_holding(lake, held)
+
+    assert lake.keys("team_states") == KEPT_OF_WINDOW
+    assert _version(lake, "match_metadata") == 0
+    assert pipeline.stats["purged_rows_by_table"] == {"round_events": 2, "match_metadata": 2, "team_states": 2}
+
+
+def test_rows_kept_are_the_rows_outside_the_maps_of_the_keys():
+    rows = [(1, 1, D1), (1, 2, D1), (1, 1, D2), (2, 80, D1), (2, 1, D1), (3, 1, D1)]
+    batch = pa.RecordBatch.from_arrays(
+        [
+            pa.array([r[0] for r in rows], pa.int64()),
+            pa.array([r[1] for r in rows], pa.int64()),
+            pa.array([r[2] for r in rows], pa.date32()),
+        ],
+        names=["match_id", "map_partition", "match_date"],
+    )
+
+    # one map of match 2, and every map match 1 has on D1 (a deferred match)
+    mask = rows_kept([(2, 80, D1), (1, None, D1)], batch)
+
+    assert [row for row, keep in zip(rows, mask.to_pylist()) if keep] == [(1, 1, D2), (2, 1, D1), (3, 1, D1)]

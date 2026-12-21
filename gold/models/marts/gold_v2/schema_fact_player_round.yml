@@ -284,7 +284,7 @@ models:
               - {name: end_state_event_id, data_type: VARCHAR}
               - {name: end_state_tick, data_type: BIGINT}
               - {name: end_state_tick_delta, data_type: BIGINT}
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
       - unique_combination_windowed:

@@ -2,8 +2,9 @@
 CS2 bronze_v2 Delta maintenance DAG.
 
 Schedule:
-- The Asset lake://gold_v2/windows, emitted by cs2_gold_v2_pipeline after live
-  gold_v2 windows were built: silver at 03:00 UTC, gold_v2, then the Delta maintenance DAGs.
+- The Asset lake://gold_v2/windows, emitted after live gold_v2 windows were built: by
+  cs2_silver_duckdb (at 03:00 UTC, silver and gold_v2 of the same windows) or by a gold-only run
+  of cs2_gold_v2_pipeline.
 - Slack alerts on task and DAG run failure.
 
 Defaults target highest-churn tables:

@@ -109,7 +109,7 @@ models:
               - {name: shots_fired, data_type: BIGINT}
               - {name: kills, data_type: BIGINT}
               - {name: headshot_kills, data_type: BIGINT}
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
       - unique_combination_windowed:

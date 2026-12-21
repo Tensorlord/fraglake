@@ -7,6 +7,13 @@ process's ``PYTHONPATH``), the same one path, lock and commit-pinned images as a
 The host configuration is the file ``CS_PLATFORM_HOST_CONFIG`` names in the task process: a task takes
 no ``--config`` argument. Unset or unreadable, the task fails naming the variable.
 
+Several runs: the pool ``lake_runs`` has as many slots as the host configuration's
+``max_concurrent_runs`` (``AIRFLOW_LAKE_RUNS_POOL_SLOTS`` of ``airflow-host.env``). A silver window
+task takes one slot and watches one run, so that many windows are built at once and a finished window
+frees its slot for the next. Every other task of the pool takes all of them, so it never runs beside a
+window task or beside each other. The DAG files read the number when they are parsed
+(:func:`host_max_concurrent_runs`).
+
 Outcomes of one run, by the exit codes of ``lake_runs/cli.py``:
 
 - ``start`` exit 2 while another lake run is active: :class:`LakeRunRefused`, an ordinary
@@ -16,14 +23,16 @@ Outcomes of one run, by the exit codes of ``lake_runs/cli.py``:
 - ``start`` exit 1 (the container could not start) or a run that ends ``failed``: the task fails
   without retry (``AirflowFailException``) naming the run id and its log directory.
 - After a run ends, ``prune --keep 20`` removes older finished run containers; a failed prune is
-  logged and does not change the task's outcome.
+  logged and does not change the task's outcome. Tasks that end at once may prune at once: ``prune``
+  holds the start lock of ``lake_runs``, so one follows the other, and it records the end of a run in
+  its status file before it removes the container.
 - The poll loop stops at its time budget, the task's ``execution_timeout`` less two poll intervals,
   naming the run, which keeps running on the host; a retry's start is refused until it ends.
 
-Write targets: a DAG writes a live prefix only through :func:`silver_window_args` and
+Write targets: a DAG writes a live prefix only through :func:`silver_gold_window_args` and
 :func:`gold_args`, and only when the run's ``scratch`` Param is empty; a set ``scratch`` always
 becomes ``--scratch NAME``. Asset events (:func:`publish_windows`) are emitted for live runs only,
-so a scratch run never triggers a live gold build or live maintenance.
+so a scratch run never triggers live maintenance.
 """
 
 from __future__ import annotations
@@ -44,19 +53,24 @@ from airflow.sdk import Asset
 
 log = logging.getLogger(__name__)
 
-# The Airflow pool of every task that runs a lake run or writes the lake (1 slot, airflow-init).
+# The Airflow pool of every task that runs a lake run or writes the lake, with max_concurrent_runs
+# slots (airflow-init).
 LAKE_RUNS_POOL = "lake_runs"
 
-# Emitted by cs2_silver_duckdb after live silver windows were built; schedules cs2_gold_v2_pipeline.
+# Emitted by cs2_silver_duckdb after live silver windows were built.
 SILVER_WINDOWS = Asset("lake://silver/windows")
-# Emitted by cs2_gold_v2_pipeline after live gold_v2 windows were built; schedules maintenance.
+# Emitted by cs2_silver_duckdb and cs2_gold_v2_pipeline after live gold_v2 windows were built;
+# schedules maintenance.
 GOLD_V2_WINDOWS = Asset("lake://gold_v2/windows")
 # Key of the event extra: the built windows as [[from, to], ...], inclusive ISO dates.
 WINDOWS_EXTRA_KEY = "windows"
 
 # Finished run containers kept by the prune after each run (spec: the newest 20).
 PRUNE_KEEP = 20
-POLL_INTERVAL = timedelta(minutes=1)
+# A run's end is seen at most one status call plus this interval after it happens (the end must show
+# within 5 s). Each poll is one short ``lake_runs status`` call that reads the run's status file and asks
+# docker, so a short fixed interval costs little; the budget in :func:`poll_budget` follows from it.
+POLL_INTERVAL = timedelta(seconds=2)
 # One lake_runs call (start, status, prune) takes seconds: it holds the start lock and asks docker.
 COMMAND_TIMEOUT = timedelta(minutes=10)
 
@@ -78,7 +92,7 @@ Window = list[str]
 
 
 class LakeRunRefused(AirflowException):
-    """Another lake run holds the host; the task is retried after its retry delay."""
+    """The host takes no further lake run now; the task is retried after its retry delay."""
 
 
 class LakeRunFailed(AirflowFailException):
@@ -96,15 +110,30 @@ def release_root() -> Path:
     return Path(spec.origin).resolve().parent.parent
 
 
-def host_config_path() -> str:
-    """The host configuration ``CS_PLATFORM_HOST_CONFIG`` names, checked by the release's loader."""
-    # Imported here: the release is on PYTHONPATH where a task runs, not wherever this file is parsed.
+def _host_config():
+    """``(path, configuration)`` of the file ``CS_PLATFORM_HOST_CONFIG`` names, read by the release's loader."""
+    # Imported here: a DAG file that imports this module only for its assets needs no release on PYTHONPATH.
     from platform_release.host_config import ConfigError, load_host_config
 
     try:
-        path, _ = load_host_config(None)
+        return load_host_config(None)
     except ConfigError as exc:
         raise AirflowFailException(str(exc)) from exc
+
+
+def host_max_concurrent_runs() -> int:
+    """How many lake runs of one kind the host runs at once (``max_concurrent_runs``).
+
+    Also the number of slots of the pool ``lake_runs``: a DAG file that takes the pool calls this when
+    it is parsed, so without a readable host configuration it does not import, and the import error
+    names ``CS_PLATFORM_HOST_CONFIG``.
+    """
+    return _host_config()[1].max_concurrent_runs
+
+
+def host_config_path() -> str:
+    """The host configuration ``CS_PLATFORM_HOST_CONFIG`` names, checked by the release's loader."""
+    path, _ = _host_config()
     # Absolute: lake_runs runs with the release root as its working directory.
     path = str(Path(path).absolute())
     log.info("host configuration %s", path)
@@ -200,7 +229,7 @@ class LakeRuns:
         return self._document(result, f"status {run_id}")
 
     def wait(self, run: StartedRun, timeout: timedelta) -> dict:
-        """Poll until the run ends or ``timeout`` has passed."""
+        """Poll until the run has ended or ``timeout`` has passed; its status document."""
         deadline = self.clock() + timeout.total_seconds()
         while True:
             document = self.status(run.run_id)
@@ -317,22 +346,20 @@ def _write_target(scratch: str, live_prefix: str) -> list[str]:
     return ["--scratch", scratch] if scratch else ["--write-live", live_prefix]
 
 
-def silver_window_args(window: Sequence[str], scratch: str) -> list[str]:
+def silver_gold_window_args(window: Sequence[str], scratch: str) -> list[str]:
+    """One run that builds silver and then gold_v2 of the window: both live prefixes or one scratch."""
     scratch = (scratch or "").strip()
-    return ["start", "silver", *_write_target(scratch, LIVE_SILVER_PREFIX), "--window", _window_text(window)]
+    target = _write_target(scratch, LIVE_SILVER_PREFIX)
+    if not scratch:
+        target += ["--write-live-gold", LIVE_GOLD_V2_PREFIX]
+    return ["start", "silver-gold", *target, "--window", _window_text(window)]
 
 
-def resolve_gold_windows(
-    params: Mapping, triggering_events: Mapping, today: date
-) -> list[Window]:
-    """The windows of every triggering silver event, else the run's window Params.
+def resolve_gold_windows(params: Mapping, today: date) -> list[Window]:
+    """The window of the run's Params.
 
-    A manual run without dates builds yesterday (UTC); a missing start or end is yesterday.
+    A run without dates builds yesterday (UTC); a missing start or end is yesterday.
     """
-    events = triggering_events.get(SILVER_WINDOWS, []) if triggering_events else []
-    if events:
-        found = {tuple(window) for event in events for window in (event.extra or {}).get(WINDOWS_EXTRA_KEY, [])}
-        return [list(window) for window in sorted(found)]
     yesterday = today - timedelta(days=1)
     start, end = _date_range(params)
     start, end = start or yesterday, end or yesterday

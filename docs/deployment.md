@@ -39,7 +39,7 @@ flowchart TB
 |---|---|---|
 | Orchestration | Airflow 3.0.2, LocalExecutor | Tasks run inside the scheduler; there are no worker or broker containers. The image ([`pipeline/docker/Dockerfile.airflow`](../pipeline/docker/Dockerfile.airflow)) holds only the pinned dependencies; DAGs and packages are mounted from the delivered release. DAGs are created paused and enabled explicitly. |
 | Delivery | `python -m platform_release` | Run on the workstation: sends a commit over SSH, builds the silver, gold and Airflow images tagged with it, switches the `current` link and recreates the stack. |
-| Silver and gold builds | One container per run | Rebuilt one date window at a time (DuckDB, dbt-duckdb) by [`lake_runs`](#the-batch-supervisor), which starts detached, resumable runs with a status file. |
+| Silver and gold builds | One container per run | Rebuilt by date window (DuckDB, dbt-duckdb) by [`lake_runs`](#the-batch-supervisor), which starts detached, resumable runs with a status file. Up to `max_concurrent_runs` runs of one kind work at once, never two that write the same dates. |
 | Demo parsing | Go binary run by the demo-processing DAG | The parser release workflow builds the binary and an image ([ci-cd.md](ci-cd.md)). Installing it on the host is not yet a release step (see [demo ingestion](#demo-ingestion-on-the-host)). |
 | Databases | Postgres 17 | The Airflow metadata database and the platform database (HLTV metadata, identity, ratings). The server itself is provisioned outside the repository. |
 | Lake | S3-compatible bucket, HTTPS only | Bronze, silver and gold Delta tables under fixed prefixes in one bucket. See [data-lakehouse](components/data-lakehouse.md). |
@@ -52,8 +52,9 @@ flowchart TB
 The DAGs under [`pipeline/dags`](../pipeline/dags):
 
 - **Lake chain.** `cs2_silver_duckdb` runs daily at 03:00 UTC, selects the dates that need building and builds them
-  window by window. When it has written live silver it emits an Airflow Asset that triggers `cs2_gold_v2_pipeline`,
-  whose own Asset triggers the two Delta maintenance DAGs.
+  window by window, silver and then gold_v2 of each window in one `silver-gold` run. When it has written them live it
+  emits the silver and gold_v2 Airflow Assets; the gold_v2 one triggers the two Delta maintenance DAGs.
+  `cs2_gold_v2_pipeline` has no schedule: it is for gold-only runs, by hand or after a change of the gold code.
 - **Demo processing** is event-driven: the processing DAG is triggered per batch by an external acquisition step
   (not part of the public repository).
 - **Match winner** DAGs (daily and monthly) run the jobs with code from `ml/`, which a release holds, but the
@@ -80,8 +81,12 @@ A run is pinned to the delivered commit's image, gets its memory cap and DuckDB 
 reads its secrets from files mounted into the container, and writes its status and logs to the host. A `select` run
 (which dates silver has to build) gets the lake and identity database secrets: with
 `identity_resolution.defer_unresolved_matches` on it also selects the dates of
-[matches released from deferral](../silver/README.md#deferred-matches). Writing a live
-prefix has to be typed out (`--write-live`); otherwise it writes under a scratch prefix. Procedure:
+[matches released from deferral](../silver/README.md#deferred-matches). A `silver-gold`
+run builds silver and then gold of each window in one container, and gold reads the silver window from a copy on
+the host's disk that the silver step wrote; the container is the gold image, which carries the silver libraries
+too. Writing a live
+prefix has to be typed out (`--write-live`, and `--write-live-gold` for the gold of a `silver-gold` run); otherwise
+the run writes under a scratch prefix. Procedure:
 [windowed rebuild runbook](../silver/RUNBOOK_windowed_silver_gold_rebuild.md).
 
 ## Delivering a commit
@@ -131,8 +136,15 @@ python -m platform_release --config <host-config.json> deliver \
 
 Because several heavy jobs share one host, limits are explicit rather than assumed:
 
-- **One lake run at a time.** `lake_runs` holds a start lock per host and refuses to start while another run is
-  active; in Airflow the lake DAG tasks share the one-slot pool `lake_runs` and retry a refused start.
+- **Bounded lake runs.** `lake_runs` holds a start lock per host and admits up to `max_concurrent_runs` runs at
+  once (host configuration, 1 to 8), only of one kind, and never two that write the same prefix for a shared date.
+  Each run takes the memory cap of its kind, so size the limit to the host's memory. In Airflow the lake DAG tasks
+  share the pool `lake_runs`, which has `max_concurrent_runs` slots, and retry a refused start. The silver DAG runs
+  one task per window, each taking one slot, so that many windows are built at once; every other lake task takes all
+  slots and runs alone. The DAG files read the number when they are parsed, the pool gets it from the delivery: after
+  changing it in the host configuration, deliver or activate a release at once. Until then the pool keeps the old
+  number, so a lower value would let a task that must run alone start beside a window, and a higher one would keep
+  it waiting.
 - **Bounded memory.** DuckDB threads and `memory_limit` and the container memory cap per run kind, the memory limit
   of each Airflow service and the Airflow parallelism are all set in `deploy/hosts/<host>.json`.
 - **Spill on a data disk.** Each run gets its own work directory, emptied when it ends.
@@ -155,7 +167,11 @@ is refused before anything is sent. The code relies on the compose file for the 
   release root and `common/src` on `PYTHONPATH`.
 - For the scheduler: the Docker socket, the `docker` group, and `<base_dir>/lake-runs` and `<base_dir>/secrets` at
   their host paths, so that `lake_runs` can start containers.
-- An Airflow pool `lake_runs` with one slot.
+- An Airflow pool `lake_runs` with `${AIRFLOW_LAKE_RUNS_POOL_SLOTS}` slots, set by the stack itself (for example
+  `airflow pools set lake_runs "$AIRFLOW_LAKE_RUNS_POOL_SLOTS" "lake runs"` in its init service). A task that asks
+  for more slots than the pool has never starts.
+- For the DAG processor and the scheduler: `CS_PLATFORM_HOST_CONFIG` naming the host configuration file, mounted
+  read-only. The lake DAG files read it when they are parsed and do not import without it.
 - `PARSER_SAMPLING_RATE` in the environment of the DAG processor and the scheduler: the demo-processing DAGs have no
   default for it and do not import without it.
 - On the host that writes bronze, the role file read by

@@ -116,7 +116,7 @@ models:
               - {name: trade_speed_bucket, data_type: VARCHAR}
               - {name: trade_killer_own_buy_type, data_type: VARCHAR}
               - {name: original_killer_own_buy_type, data_type: VARCHAR}
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
       # DD11 composite key: the grain is the PAIR, not the trade kill.

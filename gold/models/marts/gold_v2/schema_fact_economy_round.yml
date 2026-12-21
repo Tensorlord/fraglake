@@ -98,7 +98,7 @@ models:
               - {name: buy_type, data_type: VARCHAR}
               - {name: round_won, data_type: INTEGER}
               - {name: opponent_buy_type, data_type: VARCHAR}
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
       - unique_combination_windowed:
