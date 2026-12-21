@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Dict, List, Optional, Tuple
 
+import deltalake
 import duckdb
 import pyarrow as pa
 import pytest
@@ -39,7 +40,9 @@ from silver.pipeline.match_deferral import (
     held_matches,
     judge_map,
     judge_stored_maps,
+    record_history,
 )
+from silver.pipeline.run_outputs import open_run_outputs
 
 PIPELINE_DIR = Path(__file__).resolve().parent.parent / "pipeline"
 
@@ -204,6 +207,30 @@ def test_a_run_of_another_window_releases_nothing():
     opened = apply_history([], {10: _held()}, D1, D1, T0)
 
     assert apply_history(opened, {}, D2, D_OTHER, T1) == opened
+
+
+def test_the_history_created_by_another_run_meanwhile_keeps_that_runs_records(tmp_path, monkeypatch):
+    """Runs of other windows write the same history table; one may create it between check and write."""
+    path = str(tmp_path / "deferred_match_history")
+    now = datetime(2026, 6, 20, tzinfo=timezone.utc)
+    real_write = deltalake.write_deltalake
+    other_runs_write = []
+
+    def write_after_the_other_run(table_or_uri, data, **kwargs):
+        if not other_runs_write:
+            other_runs_write.append(True)
+            record_history(path, {20: _held(D_OTHER)}, D_OTHER, D_OTHER, now)
+        return real_write(table_or_uri, data, **kwargs)
+
+    monkeypatch.setattr(deltalake, "write_deltalake", write_after_the_other_run)
+
+    record_history(path, {10: _held(D1)}, D1, D1, now)
+
+    records = DeltaTable(path).to_pyarrow_table().to_pylist()
+    assert sorted((r["match_id"], r["match_date"], r["released_at"]) for r in records) == [
+        (10, D1, None),
+        (20, D_OTHER, None),
+    ]
 
 
 def test_every_match_with_a_rejected_map_is_held_with_its_reasons_and_maps():
@@ -379,6 +406,33 @@ class _Lake:
         pipeline.run(write_output=True, output_path=str(output_path) if output_path else None)
         return pipeline
 
+    def run_holding(self, maps: Maps, start=D1, end=D1, window_copy_directory=None) -> DuckDBRejectedMapsPipeline:
+        """A window run as the runner makes it: the silver rows are held by the run and committed after the
+        verdicts."""
+        con = duckdb.connect(":memory:")
+        _register_identity(con, maps)
+        with open_run_outputs(
+            match_date_start=start.isoformat(),
+            match_date_end=end.isoformat(),
+            window_copy_directory=window_copy_directory,
+        ) as outputs:
+            for name, rows in _silver_rows(maps, ()).items():
+                path = self.config.get_silver_table_path(name)
+                outputs.table(path, owner=name, partition_by=["match_date"]).append(
+                    pa.Table.from_pylist(rows, schema=SILVER_SCHEMAS[name])
+                )
+            pipeline = DuckDBRejectedMapsPipeline(
+                con,
+                self.config,
+                identity_repository=FakeRepository(),
+                match_date_start=start.isoformat(),
+                match_date_end=end.isoformat(),
+                run_outputs=outputs,
+            )
+            pipeline.run(write_output=True)
+            outputs.commit().raise_first()
+        return pipeline
+
     def rows(self, table: str, root: Optional[Path] = None) -> Optional[List[dict]]:
         path = str((root or self.silver_root) / table)
         if not DeltaTable.is_deltatable(path):
@@ -497,6 +551,16 @@ def test_rerun_after_the_blocking_id_resolves_leaves_no_deferral_row(lake):
     assert record["released_at"] is not None
 
 
+def test_a_deferral_row_of_a_map_without_non_players_holds_an_empty_list(lake):
+    maps = _three_map_match_and_a_clean_match()
+    for _run in ("creates the table", "replaces its rows"):
+        lake.build(maps)
+        lake.run(maps)
+
+        (row,) = lake.rows("deferred_match_maps")
+        assert row["non_player_steam_ids"] == []
+
+
 def test_a_do_not_map_entry_publishes_the_match(lake):
     maps = _three_map_match_and_a_clean_match()
     lake.build(maps)
@@ -564,7 +628,7 @@ def test_a_run_that_dies_after_the_deferral_rows_is_completed_by_the_rerun(lake,
     with pytest.raises(ValueError, match="died"):
         lake.run(maps)
 
-    # deferred_match_maps is written first; nothing is purged and no history is recorded yet.
+    # deferred_match_maps is committed on its own; nothing is purged and no history is recorded yet.
     assert len(lake.rows("deferred_match_maps")) == 1
     assert lake.maps_in("round_events") == MATCH_10 | {(20, 1)}
     assert lake.rows("deferred_match_history") is None
@@ -825,3 +889,55 @@ def test_the_switch_is_required_while_identity_resolution_is_enabled(tmp_path):
     raw["identity_resolution"]["enabled"] = False
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     assert load_config(str(path)).identity_resolution.defer_unresolved_matches is None
+
+
+# ---------------------------------------------------------------------------
+# A window run: rejected and deferred maps are never written
+# ---------------------------------------------------------------------------
+
+
+def _sorted_rows(lake: _Lake, table: str, without: Tuple[str, ...] = (), root: Optional[Path] = None) -> List[str]:
+    return sorted(repr(sorted((k, v) for k, v in row.items() if k not in without)) for row in lake.rows(table, root))
+
+
+def _with_a_rejected_map() -> Maps:
+    """The deferred match, a clean match, and a map number that is out of range."""
+    return {**_three_map_match_and_a_clean_match(), (30, 80): (D1, _seats())}
+
+
+def test_a_window_run_leaves_rejected_and_deferred_maps_out_of_its_one_commit(lake, tmp_path):
+    maps = _with_a_rejected_map()
+    (tmp_path / "purged").mkdir()
+    purged = _Lake(tmp_path / "purged")
+    purged.build(maps)
+    purged.run(maps)
+    copies = tmp_path / "copies"
+
+    lake.run_holding(maps, window_copy_directory=str(copies))
+
+    assert lake.verdicts() == DEFERRED_VERDICTS | {(30, 80, "partition_out_of_range")}
+    assert lake.verdicts() == purged.verdicts()
+    for table in SILVER_SCHEMAS:
+        assert lake.maps_in(table) == {(20, 1)}, table
+        assert DeltaTable(str(lake.silver_root / table)).version() == 0, table
+        assert _sorted_rows(lake, table) == _sorted_rows(purged, table), table
+    # The local copy of the window, which gold reads, holds what the lake holds (every row here is of the window).
+    for table in (*SILVER_SCHEMAS, "dq_rejected_maps", "deferred_match_maps"):
+        assert _sorted_rows(lake, table, root=copies) == _sorted_rows(lake, table), table
+    for table, run_time in (("deferred_match_maps", "written_at"), ("deferred_match_history", "held_since")):
+        assert _sorted_rows(lake, table, (run_time,)) == _sorted_rows(purged, table, (run_time,)), table
+
+
+def test_the_run_that_releases_a_match_writes_its_rows(lake):
+    maps = _three_map_match_and_a_clean_match()
+    lake.run_holding(maps)
+
+    maps[(10, 2)] = (D1, _seats(replace(BLOCKER, mapped=True)))
+    lake.run_holding(maps)
+
+    assert lake.verdicts() == set()
+    for table in SILVER_SCHEMAS:
+        assert lake.maps_in(table) == MATCH_10 | {(20, 1)}, table
+        assert DeltaTable(str(lake.silver_root / table)).version() == 1, table
+    (record,) = lake.rows("deferred_match_history")
+    assert record["released_at"] is not None

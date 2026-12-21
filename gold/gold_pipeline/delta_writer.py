@@ -21,6 +21,8 @@ Design:
 - write_gold_delta() wraps write_deltalake() with the standard gold mart conventions:
     * mode="overwrite" + predicate (replaceWhere partitioned overwrite)
     * partition_by=["match_date"] (all gold marts share this partition key)
+    * a table this call creates gets delta.checkpointInterval=10 (gold_pipeline.table_properties);
+      an existing table keeps the properties it has
     * schema_mode=None (strict: raises loudly on schema drift, never silently merges),
       except for tables the operator named in GOLD_SCHEMA_EVOLUTION for this run
       (see gold_pipeline.schema_evolution)
@@ -36,7 +38,7 @@ from collections.abc import Mapping
 
 import duckdb
 import pyarrow as pa
-from deltalake import write_deltalake
+from deltalake import DeltaTable, write_deltalake
 from cs_platform_common.lake_access import (
     LakeSettings,
     storage_options,
@@ -44,6 +46,7 @@ from cs_platform_common.lake_access import (
 )
 
 from gold_pipeline.schema_evolution import schema_mode_for
+from gold_pipeline.table_properties import configuration_for_new_table
 
 
 def _cast_ntz_timestamps_to_utc(table: pa.Table) -> pa.Table:
@@ -251,6 +254,9 @@ def write_gold_delta(
           Exception: when the GOLD_SCHEMA_EVOLUTION env var names ``model_name``
           (one-time operator request, see gold_pipeline.schema_evolution), that
           table's mode ("merge" or "overwrite") is passed as schema_mode.
+        - A table that does not exist yet is created with ``delta.checkpointInterval=10``
+          (``gold_pipeline.table_properties``). An existing table's properties are left alone;
+          ``python -m gold_pipeline.table_properties`` sets the property on tables created earlier.
         - Acquires a per-model file lock to prevent concurrent Delta log corruption.
         - For zero-row windows, write_deltalake still executes a delete-by-predicate,
           clearing the partition (correct behaviour).
@@ -271,6 +277,12 @@ def write_gold_delta(
     arrow_table = _cast_ntz_timestamps_to_utc(arrow_table)
     row_count = arrow_table.num_rows
     try:
+        # Decided under the lock, so two writers cannot both see "no table".
+        configuration = (
+            None
+            if DeltaTable.is_deltatable(delta_path, storage_options=storage_options)
+            else configuration_for_new_table()
+        )
         if schema_mode is not None:
             print(
                 f"[{model_name}] schema evolution requested: schema_mode={schema_mode}",
@@ -284,6 +296,7 @@ def write_gold_delta(
             partition_by=["match_date"],
             storage_options=storage_options,
             schema_mode=schema_mode,
+            configuration=configuration,
             post_commithook_properties=writer_post_commit_properties(),
         )
         print(

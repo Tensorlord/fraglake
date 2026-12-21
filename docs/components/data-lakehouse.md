@@ -72,8 +72,8 @@ rows; a gold window is a few days of data), the transformations are SQL over col
 extra service (cluster, Hive Metastore, query engine) had to be run, secured and kept in sync for no
 capability the pipeline used. A design spike at the time of the gold move concluded that the dashboards read a
 flat two-layer view structure with no feature that only Trino provides, and that no catalog service is
-needed for Delta on object storage. The cost of the choice is explicit too: a single writer per table (dbt
-runs with one thread) and memory-bound windows, which the windowing design below absorbs.
+needed for Delta on object storage. The cost of the choice is explicit too: one host bounds memory and
+parallelism, so work is cut into memory-bound windows, which the windowing design below absorbs.
 
 The Spark code that remains is **legacy**: the original transformation modules sit at the top of `silver/` and
 a few modules still import PySpark at load time, so the package is installed but no JVM is ever started. The
@@ -109,7 +109,8 @@ the operations:
   (silver in roughly month-sized windows, gold in 7-day windows by default), with a documented fallback to
   smaller windows on memory pressure.
 - **Resources are bounded.** Silver runs in a container with a hard memory cap and zero swap; DuckDB's soft
-  memory limit sits at about 80 percent of it; dbt runs with one thread. Real-lake windows run through a small
+  memory limit sits at about 80 percent of it; the gold_v2 dbt thread count comes from the host configuration
+  (`gold_dbt_threads`; the frozen legacy layer builds with one). Real-lake windows run through a small
   supervisor package (`lake_runs`) that runs the silver and gold containers of a delivered commit on the
   build host and records status, instead of ad-hoc shell sessions; the Airflow DAGs use the same path.
 - **The cost is round trips.** Over object storage a window is dominated by Delta snapshot loads and commits,
@@ -191,8 +192,8 @@ same thing in a serving view, a model feature and an agent answer.
 
 - Gold has two generations side by side (legacy `gold`, frozen; `gold_v2`, current), compared by a parity
   harness whose known differences are listed with reasons. Not every consumer has moved.
-- Single-writer Delta and one-thread dbt are deliberate; throughput comes from small idempotent windows, not
-  parallelism.
+- One host and no cluster are deliberate; throughput comes from small idempotent windows, a few lake runs at
+  once on different dates and gold_v2's dbt threads, not from a distributed engine.
 - `player_states` and `team_states` are per-tick snapshots and by far the largest tables: query them only
   with `match_date`, `match_id` and `map_partition` filters, and prefer the event-state tables.
 - Event-state snapshots exist only from a point in 2026; earlier maps are served from sampled states, and

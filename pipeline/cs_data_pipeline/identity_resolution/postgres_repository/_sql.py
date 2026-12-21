@@ -330,6 +330,10 @@ _IDENTITY_STATUSES_SQL = (
 
 _RUN_STATUSES_SQL = "'running', 'completed', 'failed'"
 
+# Held to the end of the transaction that takes it. Lake runs of several date windows may run at once:
+# their schema setups and dictionary upserts would deadlock on the players and teams they share.
+IDENTITY_WRITE_LOCK_SQL = f"SELECT pg_advisory_xact_lock(hashtext('{IDENTITY_SCHEMA}'));"
+
 
 def schema_sql() -> tuple[str, ...]:
     """Return ordered, idempotent Postgres DDL for identity resolution."""

@@ -77,11 +77,11 @@ def test_the_config_silver_root_follows_a_scratch_output(tmp_path):
 
     assert result.returncode == 0, result.stdout + result.stderr
     config = patched_config(tmp_path)
-    # Phase A2 reads the steam id authority from, and some tables default to, this root.
+    # The entities that read the steam id authority from silver, and some tables, use this root.
     assert config["delta"]["silver_base_path"] == SCRATCH
     assert config["bronze"]["base_path"] == "s3a://test-bucket/bronze"
-    assert len(calls) == 2
-    assert all(f"--output {SCRATCH}" in call for call in calls)
+    assert len(calls) == 1
+    assert f"--output {SCRATCH}" in calls[0]
 
 
 def test_without_an_output_prefix_the_root_stays_the_bucket_silver(tmp_path):
@@ -89,7 +89,28 @@ def test_without_an_output_prefix_the_root_stays_the_bucket_silver(tmp_path):
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert patched_config(tmp_path)["delta"]["silver_base_path"] == "s3a://test-bucket/silver"
-    assert all("--output s3a://test-bucket/silver" in call for call in calls)
+    assert len(calls) == 1
+    assert "--output s3a://test-bucket/silver" in calls[0]
+
+
+def test_one_runner_process_builds_economy_events_first_and_reads_it_for_the_rest(tmp_path):
+    result, calls = run_script(tmp_path)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(calls) == 1
+    arguments = calls[0].split()
+    entities = arguments[arguments.index("--entities") + 1 :]
+    entities = entities[: next(i for i, a in enumerate(entities) if a.startswith("--"))]
+    assert entities[0] == "economy_events"
+    assert entities.count("economy_events") == 1
+    assert entities[-1] == "dq_rejected_maps"
+    assert {"kill_events", "player_states", "round_events"} <= set(entities)
+    assert "match_metadata" not in entities  # the runner puts it first, once
+    assert arguments[arguments.index("--steam-id-authority-source") + 1] == "economy_events"
+    # Every entity reads the silver economy table except economy_events itself.
+    assert arguments[arguments.index("--steam-id-authority-layer") + 1] == "silver"
+    assert arguments[arguments.index("--steam-id-authority-layer-for") + 1] == "economy_events=bronze"
+    assert arguments.count("--steam-id-authority-layer-for") == 1
 
 
 def test_date_selection_gets_the_same_silver_root(tmp_path):
@@ -114,3 +135,18 @@ def test_a_config_whose_silver_root_cannot_be_set_stops_before_any_phase(tmp_pat
     assert result.returncode != 0
     assert "silver_base_path" in result.stdout + result.stderr
     assert calls == []
+
+
+def test_a_window_copy_directory_reaches_the_runner(tmp_path):
+    result, calls = run_script(tmp_path, SILVER_WINDOW_COPY_DIRECTORY=str(tmp_path / "copy"))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    arguments = calls[0].split()
+    assert arguments[arguments.index("--window-copy-directory") + 1] == str(tmp_path / "copy")
+
+
+def test_without_a_window_copy_directory_the_runner_keeps_none(tmp_path):
+    result, calls = run_script(tmp_path)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "--window-copy-directory" not in calls[0]

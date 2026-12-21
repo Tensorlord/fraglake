@@ -40,7 +40,7 @@ WITH damage_events_scoped AS (
         de.victim_team,
         de.victim_clan_name,
         de.health_damage
-    FROM {{ source('silver', 'damage_events') }} AS de
+    FROM {{ source('silver_window', 'damage_events') }} AS de
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON de.match_id = rs.match_id
         AND de.map_partition = rs.map_partition

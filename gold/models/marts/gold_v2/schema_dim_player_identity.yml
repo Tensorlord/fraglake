@@ -48,7 +48,7 @@ models:
               - {name: team_canonical_name, data_type: VARCHAR}
               - {name: player_raw_name, data_type: VARCHAR}
               - {name: player_clan_name, data_type: VARCHAR}
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
       - unique_combination_windowed:

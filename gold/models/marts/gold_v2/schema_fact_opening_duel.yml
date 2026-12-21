@@ -99,7 +99,7 @@ models:
               - {name: opening_is_headshot, data_type: BOOLEAN}
               - {name: opening_is_wallbang, data_type: BOOLEAN}
               - {name: opening_is_knife_kill, data_type: BOOLEAN}
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
       # Grain uniqueness (card §1/§6): kill_event_key unique; <= 1 opening row

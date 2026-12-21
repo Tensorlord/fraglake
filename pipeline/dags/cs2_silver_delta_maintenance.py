@@ -23,15 +23,17 @@ sources): there are TWO inputs and neither is a hardcoded table list.
     and compaction scripts use, rather than from a fourth hardcoded "168" literal.
 AC1's intent ("not a hardcoded table list") is met by the discovery half.
 
-Schedule: the Asset lake://gold_v2/windows, emitted by cs2_gold_v2_pipeline
-after live gold_v2 windows were built: silver incremental at
-03:00 UTC, gold_v2 for the same windows, then this DAG. Daily cadence
+Schedule: the Asset lake://gold_v2/windows, emitted after live gold_v2 windows
+were built: by cs2_silver_duckdb (at 03:00 UTC, silver incremental and gold_v2
+of the same windows) or by a gold-only run of cs2_gold_v2_pipeline. Daily cadence
 (accepting partial reclaim each cycle, with a bounded steady-state orphan
 level -- NOT literal zero orphan-byte flatness, which the 168h retention floor
 makes structurally unreachable on any same-session cadence) is justified in
-the runbook. The writer task takes the 1-slot pool `lake_runs`, the pool of
+the runbook. The writer task takes every slot of the pool `lake_runs`, the pool of
 every lake run task, so it never runs beside a silver window started by
-Airflow. Slack alerts on task and DAG run failure.
+Airflow. The number of slots is the host configuration's `max_concurrent_runs`,
+read when this file is parsed; without a readable host configuration the DAG
+does not import. Slack alerts on task and DAG run failure.
 
 Every table in scope first gets its expired Delta log files deleted (the writers' commits
 delete none); a failure is reported per table and does not fail the run.
@@ -62,7 +64,7 @@ try:
 except Exception:  # pragma: no cover - compatibility fallback
     Param = None  # type: ignore
 
-from tasks.lake_run_tasks import GOLD_V2_WINDOWS
+from tasks.lake_run_tasks import GOLD_V2_WINDOWS, host_max_concurrent_runs
 from tasks.shared.slack_alerts import notify_dag_failure, notify_task_failure
 from tasks.silver_delta_maintenance_tasks import (
     build_silver_maintenance_plan,
@@ -161,7 +163,8 @@ DEFAULT_ARGS = {
 )
 def cs2_silver_delta_maintenance_pipeline():
     plan = build_silver_maintenance_plan()
-    report = run_silver_maintenance(plan)
+    # All slots of the pool lake_runs: no silver window runs beside the maintenance.
+    report = run_silver_maintenance.override(pool_slots=host_max_concurrent_runs())(plan)
     publish_silver_maintenance_report(report)
 
 

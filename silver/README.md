@@ -17,7 +17,7 @@ flowchart LR
     P[Demo parser<br/>Go, raw facts only] --> B[(Bronze Delta<br/>raw enums, all events)]
     ID[(Identity tables<br/>HLTV metadata in Postgres)] --> S
     B -->|delta_scan| S[Silver engine<br/>DuckDB + config.yaml]
-    S -->|delta-rs, per-day overwrite| SD[(Silver Delta<br/>about 19 tables, partitioned by match_date)]
+    S -->|delta-rs, one commit per table and run| SD[(Silver Delta<br/>about 19 tables, partitioned by match_date)]
     S --> RJ[dq_rejected_maps<br/>map-level verdicts]
     SD --> G[Gold marts<br/>dbt + DuckDB]
     SD --> GT[Ground-truth replay gate<br/>silver vs HLTV scoreboards]
@@ -85,32 +85,44 @@ the input and compares one thread against many for every entity of both configs.
 
 ### Windowed, idempotent writes
 
-Silver is partitioned by `match_date` and written per date:
+Silver is partitioned by `match_date` and written once per run ([`run_outputs.py`](pipeline/run_outputs.py)):
 
-- The first chunk of a date overwrites that date's partition (`replaceWhere` semantics in Delta); further
-  chunks of the same date append. Re-running any window is safe and never produces duplicates.
-- A run **owns** every date in its window. After an entity succeeds, window dates it did not rewrite (a map
-  that moved to another date, or vanished from bronze) are deleted from its tables, so stale rows cannot
-  survive a rerun ([`owned_date_clearing.py`](pipeline/owned_date_clearing.py)).
+- The entities hand their rows to the run, which keeps them as parquet files in the DuckDB temp directory.
+  After the last entity, every output table gets one commit for the whole window (`replaceWhere` semantics in
+  Delta), the tables concurrently. A step of the same run that reads one of these tables (the SteamID
+  authority, the rejected-maps detection) reads the run's rows.
+- A run **owns** every date in its window. The commit also removes the window dates the run produced no row
+  for (a map that moved to another date, or vanished from bronze), so stale rows cannot survive a rerun. An
+  entity that failed commits nothing.
+- When the commit of one table fails, the other tables are still committed and the run fails. Re-running the
+  window is safe and never produces duplicates.
 - Dates to build are not picked by hand or by "yesterday". [`window_selection.py`](pipeline/window_selection.py)
   compares bronze ingestion dates with the silver build time and returns the dates that are new, changed or
   never built, grouped into runs of consecutive days. `incremental` selects only what bronze changed and the
   dates of [released matches](#deferred-matches); `backfill` also adds every bronze date silver has no rows for.
+  It first lists the files of the two Delta logs (partition value, write time and the per-file statistics of
+  `ingest_date` and `transformation_timestamp`; no data file is read) and compares by rows, with the
+  `(match_id, map_partition)` sets, only the dates that could be selected; a date silver built from files that
+  have not changed since is left out. `--full-read` compares every date by reading both tables.
 - The cost of a real window is dominated by Delta snapshot loads and commits over object storage, not
-  compute, so the code counts loads and commits per step (batched `player_states` commits, one open table
-  per output shared across a run, the rejected-maps detection reading each source once).
+  compute, so a run has one commit per output table and window, one open table per output shared across the
+  run, and the rejected-maps detection reads each source once.
 
 ### SteamID authority ordering
 
-Bronze steam ids are the weakest link (see Identity below), so a run is split in two phases, executed by
-[`docker/run_silver_window.sh`](docker/run_silver_window.sh):
+Bronze steam ids are the weakest link (see Identity below), so a run builds `economy_events` first and
+repairs every other entity from it. [`docker/run_silver_window.sh`](docker/run_silver_window.sh) starts one
+`local_runner` process (identity setup, `match_metadata` and the registries run once) that
 
-1. **A1**: build `economy_events` alone, with the steam-id authority pinned to `bronze`.
-2. **A2**: build all other entities (`kill_events`, `damage_events`, `player_states`, `round_events`,
-   `dq_rejected_maps`, ...) with the authority switched to the freshly written `silver.economy_events`.
+1. builds `economy_events` with the steam-id authority pinned to `bronze`
+   (`--steam-id-authority-layer-for economy_events=bronze`), then
+2. builds all other entities (`kill_events`, `damage_events`, `player_states`, `round_events`,
+   `dq_rejected_maps`, ...) with the authority switched to the `silver.economy_events` rows written a moment
+   earlier by the same run (`--steam-id-authority-layer silver`).
 
-`match_metadata` is always forced first and `dq_rejected_maps` always last, because the verdicts read the
-silver output of every event entity.
+`match_metadata` is always forced first, then the authority source entity, and `dq_rejected_maps` always last,
+because the verdicts read the silver output of every event entity. If the authority source entity fails, the
+entities that read it are skipped and the run exits non-zero.
 
 ## Identity: where a player is decided
 
@@ -202,13 +214,13 @@ silver/
     config.yaml, config_local.yaml  # entity, DQ and identity configuration
     duckdb_runner.py              # run_pipeline_duckdb(), orchestration, entity ordering
     duckdb_base_pipeline.py       # shared CTE chain: instances, repair, identity, dedup, numbering, stamping
-    duckdb_entity_pipelines.py    # per-entity pipelines and write batching
+    duckdb_entity_pipelines.py    # per-entity pipelines and result batching
     local_runner.py               # CLI entry point
     window_selection.py           # which dates to build (incremental / backfill)
     round_instances.py, round_numbering.py, team_stamping.py, clan_majority.py
     steam_id_map_repair.py, identity_resolution.py, non_player_detection.py
     rejected_maps_dq.py, rejected_maps_purge.py, boundary_row_guard.py
-    owned_date_clearing.py, delta_snapshots.py, delta_table_properties.py and .yaml
+    run_outputs.py, delta_snapshots.py, delta_table_properties.py and .yaml
     README.md, LOCAL_TESTING_GUIDE.md
   groundtruth_replay/             # read-only gate against HLTV scoreboards
   maintenance/                    # Delta compaction, vacuum, table properties

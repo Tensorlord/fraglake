@@ -7,6 +7,11 @@ that evidence cannot decide, both stay and the run says so. A map name that the 
 duplicate or not; a map that is not rejected as a duplicate gets the ``mislabelled_map_name`` verdict, which keeps its
 silver rows. A map rejected as a duplicate carries only ``duplicate_recording``.
 
+The maps are compared through the stored signature table (``map_kill_signatures``): a window run computes the
+signatures of its dates from bronze and compares them with the stored ones of every other date, so no run reads all
+of bronze once the table exists. The tests below pin that the verdicts do not depend on which dates were stored
+by earlier runs, that a rerun does not duplicate signatures, and that one command rebuilds the table.
+
 The tests drive the real ``DuckDBRejectedMapsPipeline`` against tiny local Delta tables. A "game" is a number that
 fixes the ticks and victims of its kills; a "layout" is the region of the map where they happen.
 """
@@ -25,16 +30,30 @@ import pyarrow as pa
 import pytest
 from deltalake import DeltaTable, write_deltalake
 
-from duckdb_golden_helpers import make_local_config, write_bronze_table
+from duckdb_golden_helpers import PIPELINE_DIR, make_local_config, write_bronze_table
+from fake_lake_settings import FAKE_LAKE_ENVIRONMENT
 from silver.pipeline.duckdb_entity_pipelines import DuckDBRejectedMapsPipeline
-from silver.pipeline.duplicate_recordings import RecordedMap, choose_duplicate_keys, group_keys_by_game
-from silver.pipeline.map_layout import LAYOUT_COLUMNS, map_layout_sql
+from silver.pipeline.duplicate_recordings import (
+    RecordedMap,
+    choose_duplicate_keys,
+    find_duplicate_recordings,
+    group_keys_by_game,
+)
+from silver.pipeline.map_kill_signatures import (
+    SIGNATURE_SCHEMA,
+    SIGNATURE_TABLE_NAME,
+    compute_map_signatures,
+    load_kill_sequences_sql,
+    refresh_map_signatures,
+)
+from silver.pipeline.map_layout import LAYOUT_COLUMNS, map_layout_features_sql, map_layout_judgement_sql, map_layout_sql
 from silver.pipeline.rejected_maps_dq import (
     DUPLICATE_RECORDING_REASON,
     MISLABELLED_MAP_NAME_REASON,
     build_dq_rejected_maps_select_sql,
 )
 from silver.pipeline.rejected_maps_purge import PURGED_REASONS, purged_map_keys
+from silver.pipeline.window_sources import open_window_sources
 
 DUPLICATE = "duplicate_recording"
 MISLABELLED = "mislabelled_map_name"
@@ -127,8 +146,14 @@ class _Lake:
         self.silver_root.mkdir()
         self.bronze_root.mkdir()
         self.config = make_local_config(self.bronze_root, self.silver_root)
+        self._demos: List[Demo] = []
+
+    def add(self, *demos: Demo) -> None:
+        """Bronze and silver as they are after more demos arrived: the stored signatures stay as they are."""
+        self.build(*self._demos, *demos)
 
     def build(self, *demos: Demo) -> None:
+        self._demos = list(demos)
         rows = [row for demo in demos for row in _kill_rows(demo)]
         write_bronze_table(self.bronze_root, "kill_events", pa.Table.from_pylist(rows, schema=KILL_SCHEMA))
         keys = sorted({(*demo.silver_key, demo.day) for demo in demos})
@@ -164,12 +189,25 @@ class _Lake:
         assert {reason for _, _, reason in verdicts} <= {DUPLICATE, MISLABELLED}
         return {(match_id, partition) for match_id, partition, reason in verdicts if reason == DUPLICATE}
 
-    def run(self, window: Tuple[Optional[str], Optional[str]] = BOTH_DAYS) -> DuckDBRejectedMapsPipeline:
+    def signatures(self) -> List[dict]:
+        """The rows of the signature table, in key order."""
+        table = DeltaTable(str(self.silver_root / SIGNATURE_TABLE_NAME)).to_pyarrow_table()
+        return sorted(table.to_pylist(), key=lambda row: (row["match_id"], row["map_partition"]))
+
+    def run(
+        self, window: Tuple[Optional[str], Optional[str]] = BOTH_DAYS, con=None
+    ) -> DuckDBRejectedMapsPipeline:
         pipeline = DuckDBRejectedMapsPipeline(
-            duckdb.connect(":memory:"), self.config, match_date_start=window[0], match_date_end=window[1]
+            con or duckdb.connect(":memory:"), self.config, match_date_start=window[0], match_date_end=window[1]
         )
         pipeline.run(write_output=True)
         return pipeline
+
+    def run_on_its_copy_of_bronze(self, window: Tuple[str, str]) -> DuckDBRejectedMapsPipeline:
+        """A window run as the runner makes it: it holds its own copy of the bronze rows of the window."""
+        con = duckdb.connect(":memory:")
+        with open_window_sources(con, match_date_start=window[0], match_date_end=window[1]):
+            return self.run(window, con=con)
 
 
 @pytest.fixture()
@@ -303,6 +341,348 @@ def test_without_deciding_evidence_both_stay_and_the_run_says_so(lake, demos, ca
     assert lake.rejected() == set()
     assert report["duplicates"] == [{"keys": keys, "rejected": [], "undecided": keys}]
     assert "UNDECIDED duplicate recording" in caplog.text
+
+
+# --- The signature table -------------------------------------------------------
+
+DAY_ONLY = (DAY.isoformat(), DAY.isoformat())
+LATER_DAY_ONLY = (LATER_DAY.isoformat(), LATER_DAY.isoformat())
+
+
+@pytest.mark.parametrize(
+    "stored_demo, new_demo, rejected_in_silver",
+    [
+        pytest.param(Demo(100, day=DAY), _foreign(day=LATER_DAY), {(200, 1)}, id="copy_arrives_after_the_genuine_map"),
+        pytest.param(_foreign(day=DAY), Demo(100, day=LATER_DAY), set(), id="genuine_map_arrives_after_the_copy"),
+    ],
+)
+def test_a_window_is_compared_with_the_signatures_that_earlier_runs_stored(
+    lake, stored_demo, new_demo, rejected_in_silver
+):
+    lake.build(stored_demo)
+    lake.run(DAY_ONLY)
+    lake.add(new_demo)
+
+    report = _report(lake.run(LATER_DAY_ONLY))
+
+    # The copy is judged whichever date it lies on; its verdict row is written by the run of its own date.
+    assert report["duplicates"] == [{"keys": [(100, 1), (200, 1)], "rejected": [(200, 1)], "undecided": []}]
+    assert lake.rejected() == rejected_in_silver
+    assert report["signatures_rebuilt"] is None
+    assert report["signature_dates_read"] == 1
+
+
+def _lake_kill_reads(monkeypatch) -> List[Optional[Set[date]]]:
+    """The dates of every read of bronze kill rows from the lake for the signatures."""
+    reads: List[Optional[Set[date]]] = []
+    read_bronze_kills = DuckDBRejectedMapsPipeline._read_bronze_kills
+
+    def spy(bronze_table, dates):
+        reads.append(dates)
+        return read_bronze_kills(bronze_table, dates)
+
+    monkeypatch.setattr(DuckDBRejectedMapsPipeline, "_read_bronze_kills", staticmethod(spy))
+    return reads
+
+
+def test_a_window_run_takes_the_kill_rows_of_its_dates_from_its_copy_of_bronze(lake, monkeypatch):
+    lake.build(Demo(100, day=DAY), _foreign(day=LATER_DAY))
+    lake.run()  # builds the signature table from the lake
+    from_the_lake = lake.signatures()
+    lake.add()
+    reads = _lake_kill_reads(monkeypatch)
+
+    lake.run_on_its_copy_of_bronze(LATER_DAY_ONLY)
+
+    assert reads == []
+    assert lake.signatures() == from_the_lake
+    assert lake.rejected() == {(200, 1)}
+
+
+def test_an_unseen_date_outside_the_window_is_read_from_the_lake_beside_the_copy(lake, monkeypatch):
+    lake.build(Demo(100, day=DAY))
+    lake.run(DAY_ONLY)
+    lake.add(_foreign(day=LATER_DAY))
+    reads = _lake_kill_reads(monkeypatch)
+
+    report = _report(lake.run_on_its_copy_of_bronze(DAY_ONLY))
+
+    assert reads == [{LATER_DAY}]
+    assert report["duplicates"] == [{"keys": [(100, 1), (200, 1)], "rejected": [(200, 1)], "undecided": []}]
+    assert [row["match_id"] for row in lake.signatures()] == [100]
+
+
+def test_a_window_run_reads_the_bronze_kill_rows_of_its_own_dates_only(lake, monkeypatch):
+    lake.build(Demo(100, day=DAY), _foreign(day=LATER_DAY))
+    lake.run()
+    lake.add()  # the first run purged the copy's rows; the date is built again from bronze before it is rerun
+    reads = _lake_kill_reads(monkeypatch)
+
+    lake.run(LATER_DAY_ONLY)
+
+    assert reads == [{LATER_DAY}]
+    assert lake.rejected() == {(200, 1)}
+
+
+def test_a_bronze_date_that_no_run_stored_yet_is_compared_but_not_stored(lake):
+    lake.build(Demo(100, day=DAY))
+    lake.run(DAY_ONLY)
+    lake.add(_foreign(day=LATER_DAY))
+
+    report = _report(lake.run(DAY_ONLY))
+
+    assert report["duplicates"] == [{"keys": [(100, 1), (200, 1)], "rejected": [(200, 1)], "undecided": []}]
+    assert report["signature_dates_read"] == 2
+    assert {row["match_date"] for row in lake.signatures()} == {DAY}
+
+
+def test_the_first_run_builds_the_signature_table_of_all_dates(lake):
+    lake.build(Demo(100, day=DAY), _foreign(day=LATER_DAY))
+
+    report = _report(lake.run(DAY_ONLY))
+
+    assert report["signatures_rebuilt"] is not None
+    assert [(row["match_id"], row["match_date"]) for row in lake.signatures()] == [(100, DAY), (200, LATER_DAY)]
+
+
+def test_rerunning_a_window_replaces_its_signatures_and_adds_none(lake):
+    lake.build(Demo(100, day=DAY), _foreign(day=LATER_DAY))
+    lake.run()
+    stored = lake.signatures()
+
+    lake.run(DAY_ONLY)
+    lake.run(DAY_ONLY)
+
+    assert len(stored) == 2
+    assert lake.signatures() == stored
+
+
+def test_the_signatures_of_a_window_follow_the_bronze_of_the_window(lake):
+    lake.build(Demo(100, day=DAY), _foreign(day=LATER_DAY))
+    lake.run()
+    before = lake.signatures()
+
+    lake.build(Demo(100, game=7, day=DAY), _foreign(day=LATER_DAY))
+    lake.run(DAY_ONLY)
+    after = lake.signatures()
+
+    assert [row["match_id"] for row in after] == [100, 200]
+    assert after[0]["kill_sequences"] != before[0]["kill_sequences"]
+    assert after[1] == before[1]
+
+
+def test_a_stored_table_computed_by_another_definition_is_built_again(lake):
+    lake.build(Demo(100, day=DAY), _foreign(day=LATER_DAY))
+    lake.run()
+    path = str(lake.silver_root / SIGNATURE_TABLE_NAME)
+    stale = DeltaTable(path).to_pyarrow_table()
+    stale = stale.set_column(
+        stale.schema.get_field_index("definition"), "definition", pa.array(["other"] * stale.num_rows)
+    )
+    write_deltalake(path, stale, mode="overwrite", partition_by=["match_date"], schema_mode="overwrite")
+
+    report = _report(lake.run(DAY_ONLY))
+
+    assert "another definition" in report["signatures_rebuilt"]
+    assert {row["definition"] for row in lake.signatures()} != {"other"}
+    assert report["duplicates"] == [{"keys": [(100, 1), (200, 1)], "rejected": [(200, 1)], "undecided": []}]
+
+
+def _compact_with_a_second_file(lake, demo: Demo) -> None:
+    """Add ``demo`` to its date of the stored table as a second file, then compact the two files into one.
+
+    A compaction writes default file statistics, whatever the run that wrote the files chose.
+    """
+    path = str(lake.silver_root / SIGNATURE_TABLE_NAME)
+    write_deltalake(path, _signatures(demo), mode="append")
+    assert DeltaTable(path).optimize.compact()["numFilesRemoved"] == 2
+
+
+@pytest.mark.parametrize("compacted", [False, True], ids=["as_written", "compacted"])
+def test_a_stored_map_without_clan_names_is_compared(lake, compacted):
+    """Every map of the later date lacks clan names, so its file holds only empty ``clan_names`` lists."""
+    lake.build(Demo(200, day=LATER_DAY, clans=(None, None)))
+    lake.run(LATER_DAY_ONLY)
+    if compacted:
+        _compact_with_a_second_file(lake, Demo(300, game=3, day=LATER_DAY, clans=(None, None)))
+    lake.add(Demo(100, day=DAY))
+
+    report = _report(lake.run(DAY_ONLY))
+
+    # the key whose demo clans do not carry its HLTV teams goes
+    assert report["duplicates"] == [{"keys": [(100, 1), (200, 1)], "rejected": [(200, 1)], "undecided": []}]
+
+
+@pytest.mark.parametrize("compacted", [False, True], ids=["as_written", "compacted"])
+def test_the_empty_lists_of_stored_signatures_are_compared_as_empty(lake, compacted):
+    """19 kills give no kill sequence: both list columns of the date's file are empty in every row."""
+    lake.build(Demo(200, day=LATER_DAY, clans=(None, None), kills=19))
+    lake.run(LATER_DAY_ONLY)
+    if compacted:
+        _compact_with_a_second_file(lake, Demo(300, day=LATER_DAY, clans=(None, None), kills=19))
+    con = duckdb.connect(":memory:")
+
+    refresh_map_signatures(
+        con,
+        "all_maps",
+        kill_sequences_sql=load_kill_sequences_sql(),
+        bronze_dates={LATER_DAY},
+        read_kills=lambda dates: pytest.fail("the stored date is used as it is"),
+        stored=DeltaTable(str(lake.silver_root / SIGNATURE_TABLE_NAME)).to_pyarrow_table(),
+        window=(DAY, DAY),
+    )
+
+    rows = con.execute("SELECT clan_names, kill_sequences FROM all_maps").fetchall()
+    assert rows == [([], [])] * (2 if compacted else 1)
+
+
+def test_a_run_without_a_window_replaces_the_whole_table(lake):
+    lake.build(Demo(100, day=DAY), _foreign(day=LATER_DAY))
+    lake.run()
+    lake.build(Demo(100, day=DAY))
+
+    lake.run((None, None))
+
+    assert [row["match_id"] for row in lake.signatures()] == [100]
+
+
+def test_the_rebuild_command_builds_the_table_the_runs_keep(lake):
+    lake.build(Demo(100, day=DAY))
+    lake.run(DAY_ONLY)
+    lake.add(_foreign(day=LATER_DAY), Demo(300, game=3, day=LATER_DAY))
+    lake.run(LATER_DAY_ONLY)
+    kept = lake.signatures()
+    shutil.rmtree(lake.silver_root / SIGNATURE_TABLE_NAME)
+
+    maps = DuckDBRejectedMapsPipeline(duckdb.connect(":memory:"), lake.config).rebuild_map_signatures(
+        lake.silver_root.as_posix()
+    )
+
+    assert maps == 3
+    assert lake.signatures() == kept
+
+
+def test_the_rebuild_command_replaces_a_stored_table(lake):
+    lake.build(Demo(100, day=DAY), _foreign(day=LATER_DAY))
+    lake.run()
+    lake.build(Demo(100, day=DAY))
+
+    DuckDBRejectedMapsPipeline(duckdb.connect(":memory:"), lake.config).rebuild_map_signatures(
+        lake.silver_root.as_posix()
+    )
+
+    assert [row["match_id"] for row in lake.signatures()] == [100]
+
+
+def test_the_rebuild_command_line_names_the_missing_lake_settings(monkeypatch, capsys):
+    from silver.pipeline.rebuild_map_kill_signatures import MISSING_SETTINGS_EXIT_CODE, main
+
+    for name in ("ENDPOINT_URL", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY", "BUCKET", "REGION"):
+        monkeypatch.delenv(f"OVH_S3_{name}", raising=False)
+
+    assert main([]) == MISSING_SETTINGS_EXIT_CODE
+    assert "OVH_S3_BUCKET" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "arguments, bronze",
+    [
+        pytest.param([], "s3://example-lake-bucket/bronze", id="default_config"),
+        pytest.param(
+            ["--config", str(PIPELINE_DIR / "config_local.yaml")],
+            "s3a://example-legacy-lake-bucket/bronze",
+            id="given_config_as_it_is",
+        ),
+    ],
+)
+def test_the_rebuild_command_line_locates_bronze(monkeypatch, arguments, bronze):
+    from silver.pipeline import rebuild_map_kill_signatures as command
+
+    built = {}
+
+    class Pipeline:
+        def __init__(self, con, config, lake_settings):
+            built["bronze"] = config.bronze.base_path
+
+        def rebuild_map_signatures(self, output_path):
+            built["output"] = output_path
+            return 0
+
+    for name, value in FAKE_LAKE_ENVIRONMENT.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(command, "create_duckdb_connection", lambda *args, **kwargs: None)
+    monkeypatch.setattr(command, "DuckDBRejectedMapsPipeline", Pipeline)
+
+    assert command.main(arguments) == 0
+    assert built == {"bronze": bronze, "output": "s3://example-lake-bucket/silver"}
+
+
+def _signatures(*demos: Demo) -> pa.Table:
+    kills = pa.Table.from_pylist([row for demo in demos for row in _kill_rows(demo)], schema=KILL_SCHEMA)
+    return compute_map_signatures(duckdb.connect(":memory:"), kills, load_kill_sequences_sql())
+
+
+def test_the_signatures_are_read_before_the_kill_rows_are_released():
+    signatures = _signatures(Demo(100), _foreign())
+
+    assert isinstance(signatures, pa.Table)
+    assert signatures.column("match_id").to_pylist() == [100, 200]
+
+
+def test_a_signature_holds_the_evidence_of_the_rules():
+    both_partitions = (
+        Demo(100, partition=0, game=1, ingest_date=date(2026, 6, 2), map_name="de_a", clans=("Bravo", "Alpha")),
+        Demo(100, partition=1, game=2, ingest_date=date(2026, 6, 3), map_name="de_a"),
+    )
+
+    signatures = _signatures(*both_partitions).to_pylist()
+
+    assert len(signatures) == 1  # partitions 0 and 1 are one map key
+    signature = signatures[0]
+    assert (signature["match_id"], signature["map_partition"], signature["match_date"]) == (100, 1, DAY)
+    assert (signature["team1_name"], signature["team2_name"]) == ("Alpha", "Bravo")
+    assert signature["clan_names"] == ["Alpha", "Bravo"]
+    assert len(signature["kill_sequences"]) == 2  # two ingest copies of different games
+    assert signature["map_name"] == "de_a"
+    assert signature["x10"] is not None and signature["y90"] is not None
+
+
+@pytest.mark.parametrize(
+    "kills, sequences, judged",
+    [
+        pytest.param(60, 1, True, id="enough_kills_for_both"),
+        pytest.param(30, 1, False, id="kill_sequence_without_layout"),
+        pytest.param(19, 0, False, id="too_few_kills_for_either"),
+    ],
+)
+def test_a_signature_keeps_only_what_the_kills_support(kills, sequences, judged):
+    signature = _signatures(Demo(100, map_name="de_a", kills=kills)).to_pylist()[0]
+
+    assert len(signature["kill_sequences"]) == sequences
+    assert (signature["x10"] is not None) is judged
+    assert signature["map_name"] == ("de_a" if judged else None)
+
+
+def test_the_signature_table_is_partitioned_by_date_and_holds_the_schema_columns(lake):
+    lake.build(Demo(100), _foreign())
+    lake.run()
+
+    table = DeltaTable(str(lake.silver_root / SIGNATURE_TABLE_NAME))
+
+    assert table.metadata().partition_columns == ["match_date"]
+    assert sorted(table.to_pyarrow_table().column_names) == sorted(SIGNATURE_SCHEMA.names)
+
+
+def test_the_comparison_runs_on_any_relation_of_signatures():
+    con = duckdb.connect(":memory:")
+    con.register("run_signatures", _signatures(*_references(), Demo(100, map_name="de_a"), _foreign(map_name="de_b")))
+
+    report = find_duplicate_recordings(con, "run_signatures", "rejected", "mislabelled")
+
+    assert report["duplicates"] == [{"keys": [(100, 1), (200, 1)], "rejected": [(200, 1)], "undecided": []}]
+    assert con.execute("SELECT match_id, map_partition FROM rejected").fetchall() == [("200", 1)]
+    assert con.execute("SELECT match_id, map_partition FROM mislabelled").fetchall() == []
+    assert [(m["match_id"], m["layout_map_name"]) for m in report["mislabelled_maps"]] == [(200, "de_a")]
 
 
 # --- What is the same game ----------------------------------------------------
@@ -538,3 +918,22 @@ def test_a_name_with_too_few_maps_is_no_reference():
     judged = _judged(*references, SUSPECT)
 
     assert judged[700] is False
+
+
+def test_judging_stored_features_equals_judging_the_kills():
+    demos = (*_references(), SUSPECT)
+    rows = [
+        {**row, "victim_x": row["victim_pos"]["x"], "victim_y": row["victim_pos"]["y"]}
+        for demo in demos
+        for row in _kill_rows(demo)
+    ]
+    kills = pa.Table.from_pylist([{column: row[column] for column in LAYOUT_COLUMNS} for row in rows])
+    con = duckdb.connect(":memory:")
+    con.register("kills", kills)
+    con.register("features", con.execute(map_layout_features_sql("kills")).arrow())
+
+    from_kills = con.execute(f"SELECT * FROM ({map_layout_sql('kills')}) ORDER BY match_id").fetchall()
+    from_features = con.execute(f"SELECT * FROM ({map_layout_judgement_sql('features')}) ORDER BY match_id").fetchall()
+
+    assert from_features == from_kills
+    assert len(from_kills) == len(demos)

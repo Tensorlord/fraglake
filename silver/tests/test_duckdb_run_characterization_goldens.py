@@ -13,7 +13,7 @@ numbers exactly -- no drift had occurred as of this writing):
     (kill_events / damage_events both extend ``_ArrowDayBatchEntityPipeline``,
     itself a subclass of ``_ArrowDayChunkedEntityPipeline``)
   * bomb_events    -> ``_ArrowBackedEntityPipeline`` helper, :595
-  * player_states  -> ``PlayerStatesDuckDBPipeline`` own helper copy, :1775
+  * player_states  -> ``PlayerStatesDuckDBPipeline``, now on the ``_ArrowDayChunkedEntityPipeline`` helper
   * match_metadata -> ``MatchMetadataDuckDBPipeline`` own helper copy, :2095
 
 FIXTURES: tiny (2-3 row), fully synthetic, single-map, local-filesystem Delta
@@ -186,7 +186,7 @@ def test_damage_events_golden_schema_count_and_content_hash(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# player_states -- own helper copy (PlayerStatesDuckDBPipeline)
+# player_states (PlayerStatesDuckDBPipeline)
 # ---------------------------------------------------------------------------
 
 def test_player_states_golden_schema_count_and_content_hash(tmp_path):

@@ -6,6 +6,8 @@ data-acquisition DAGs are not part of this repository). No DAG carries a tag nam
 its old name. The
 lake DAGs form a schedule chain: silver at 03:00
 UTC, gold_v2 on silver's Asset, both Delta maintenance DAGs on gold_v2's Asset.
+The pool ``lake_runs`` has the host's ``max_concurrent_runs`` slots: a silver
+window task takes one, every other task of the pool takes all of them.
 
 The deployment's variables that DAG files read at parse time are set to sample
 values; with one of them unset only the DAGs that need it fail, naming it.
@@ -29,6 +31,12 @@ import pytest
 PIPELINE_DIR = Path(__file__).resolve().parents[2]
 DAGS_DIR = PIPELINE_DIR / "dags"
 REPO_ROOT = PIPELINE_DIR.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+from platform_release.tests.host_configs import valid_config  # noqa: E402
+
+# What the host configuration of the loads below allows: more than one, so that slots differ.
+MAX_CONCURRENT_RUNS = 2
 
 # Every DAG of the folder.
 EXPECTED_DAG_IDS = frozenset(
@@ -69,11 +77,14 @@ SAMPLE_SETTINGS = {
 }
 # The DAGs (by dag_id) that need each variable.
 DAGS_NEEDING = {
+    "CS_PLATFORM_HOST_CONFIG": {"cs2_gold_v2_pipeline", "cs2_silver_delta_maintenance", "cs2_silver_duckdb"},
     "CS_PLATFORM_CONFIG_DIR": {"match_winner_daily", "match_winner_fit_monthly"},
     "CS_PLATFORM_UPCOMING_FEED_DAG_ID": {"match_winner_daily"},
     "CS_PLATFORM_UPCOMING_FEED_RUN_TIME": {"match_winner_daily"},
     "PARSER_SAMPLING_RATE": {"cs2_demo_processing", "cs2_demo_processing_split_strict_backfill"},
 }
+# What the import error of a DAG that needs the variable says, when it is not "<variable> is not set".
+UNSET_MESSAGES = {"CS_PLATFORM_HOST_CONFIG": "set CS_PLATFORM_HOST_CONFIG"}
 # The DAG id is the file name, except for this file.
 DAG_ID_OF_FILE = {"cs2_demo_processing_dag_databricks": "cs2_demo_processing"}
 
@@ -113,6 +124,10 @@ print(json.dumps({
         dag_id: {task.task_id: callbacks(task.on_failure_callback) for task in dag.tasks}
         for dag_id, dag in bag.dags.items()
     },
+    "pools": {
+        dag_id: {task.task_id: [task.pool, task.pool_slots] for task in dag.tasks}
+        for dag_id, dag in bag.dags.items()
+    },
 }))
 """
 
@@ -123,9 +138,13 @@ def _load_dag_folder(airflow_home: Path, unset: str | None = None) -> dict:
     # where silver and gold sit.
     import_roots = [str(PIPELINE_DIR), str(DAGS_DIR), str(REPO_ROOT)]
     inherited = os.environ.get("PYTHONPATH")
+    host_config = airflow_home / "host.json"
+    document = {**valid_config("/srv/cs-platform"), "max_concurrent_runs": MAX_CONCURRENT_RUNS}
+    host_config.write_text(json.dumps(document), encoding="utf-8")
     env = {
         **os.environ,
         **SAMPLE_SETTINGS,
+        "CS_PLATFORM_HOST_CONFIG": str(host_config),
         "PYTHONPATH": os.pathsep.join(import_roots + ([inherited] if inherited else [])),
         "AIRFLOW_HOME": str(airflow_home),
         "AIRFLOW__CORE__DAGS_FOLDER": str(DAGS_DIR),
@@ -176,7 +195,7 @@ def test_an_unset_variable_fails_only_the_dags_that_need_it_and_names_it(
     stems = [Path(path).stem for path in loaded["import_errors"]]
     assert sorted(DAG_ID_OF_FILE.get(stem, stem) for stem in stems) == sorted(failing)
     for error in loaded["import_errors"].values():
-        assert f"{variable} is not set" in error
+        assert UNSET_MESSAGES.get(variable, f"{variable} is not set") in error
     assert set(loaded["dag_ids"]) == EXPECTED_DAG_IDS - failing
 
 
@@ -201,7 +220,27 @@ def test_no_dag_is_tagged_with_the_old_database_name(loaded_dag_folder: dict) ->
     assert tagged == {}
 
 
-def test_lake_dags_run_silver_at_three_utc_then_gold_then_maintenance_on_assets(loaded_dag_folder: dict) -> None:
+def test_a_window_takes_one_slot_of_the_lake_runs_pool_and_every_other_user_all_of_them(
+    loaded_dag_folder: dict,
+) -> None:
+    users = {
+        (dag_id, task_id): slots
+        for dag_id, tasks in loaded_dag_folder["pools"].items()
+        for task_id, (pool, slots) in tasks.items()
+        if pool == "lake_runs"
+    }
+
+    assert users == {
+        ("cs2_silver_duckdb", "build_window"): 1,
+        ("cs2_silver_duckdb", "select_windows"): MAX_CONCURRENT_RUNS,
+        ("cs2_gold_v2_pipeline", "build_gold"): MAX_CONCURRENT_RUNS,
+        ("cs2_silver_delta_maintenance", "run_silver_maintenance"): MAX_CONCURRENT_RUNS,
+    }
+
+
+def test_lake_dags_run_silver_and_gold_at_three_utc_then_maintenance_on_the_gold_asset(
+    loaded_dag_folder: dict,
+) -> None:
     schedules = loaded_dag_folder["schedules"]
     on_asset = {"timetable": "AssetTriggeredTimetable", "summary": "Asset", "timezone": "UTC"}
 
@@ -211,6 +250,8 @@ def test_lake_dags_run_silver_at_three_utc_then_gold_then_maintenance_on_assets(
         "timezone": "UTC",
         "assets": [],
     }
-    assert schedules["cs2_gold_v2_pipeline"] == {**on_asset, "assets": ["lake://silver/windows"]}
+    # The gold-only DAG: the silver DAG builds the daily gold_v2 itself.
+    assert schedules["cs2_gold_v2_pipeline"]["timetable"] == "NullTimetable"
+    assert schedules["cs2_gold_v2_pipeline"]["assets"] == []
     assert schedules["cs2_silver_delta_maintenance"] == {**on_asset, "assets": ["lake://gold_v2/windows"]}
     assert schedules["cs2_bronze_v2_delta_maintenance"] == {**on_asset, "assets": ["lake://gold_v2/windows"]}

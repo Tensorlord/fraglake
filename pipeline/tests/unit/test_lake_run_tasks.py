@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -21,11 +21,7 @@ import pytest
 pytest.importorskip("airflow.sdk")
 
 from airflow.exceptions import AirflowException, AirflowFailException, AirflowSkipException  # noqa: E402
-from airflow.sdk.execution_time.comms import AssetEventDagRunReferenceResult  # noqa: E402
-from airflow.sdk.execution_time.context import (  # noqa: E402
-    OutletEventAccessors,
-    TriggeringAssetEventsAccessor,
-)
+from airflow.sdk.execution_time.context import OutletEventAccessors  # noqa: E402
 
 PIPELINE_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = PIPELINE_DIR.parent
@@ -108,7 +104,6 @@ class FakeLakeRuns:
         self.clock = FakeClock()
         self.client = lrt.LakeRuns(
             command=(sys.executable, str(script), str(scenario)),
-            poll_interval=60.0,
             sleep=self.clock.sleep,
             clock=self.clock,
         )
@@ -175,6 +170,18 @@ def test_an_unset_or_unreadable_variable_fails_the_task_naming_it_before_lake_ru
     assert not (release / "argv.json").exists()
 
 
+def test_the_number_of_concurrent_runs_is_the_one_the_host_configuration_names(release, tmp_path, monkeypatch):
+    from platform_release.tests.host_configs import valid_config
+
+    config = tmp_path / "host.json"
+    config.write_text(
+        json.dumps({**valid_config("/srv/cs-platform"), "max_concurrent_runs": 2}), encoding="utf-8"
+    )
+    monkeypatch.setenv("CS_PLATFORM_HOST_CONFIG", str(config))
+
+    assert lrt.host_max_concurrent_runs() == 2
+
+
 # ---------------------------------------------------------------------------
 # start -> poll -> end
 # ---------------------------------------------------------------------------
@@ -194,7 +201,7 @@ def test_a_started_run_is_polled_until_it_succeeds_then_old_containers_are_prune
         ["status", RUN_ID],
         ["prune", "--keep", "20"],
     ]
-    assert fake.clock.sleeps == [60.0, 60.0]
+    assert fake.clock.sleeps == [lrt.POLL_INTERVAL.total_seconds()] * 2
 
 
 def test_a_refused_start_is_retried_and_names_the_run_holding_the_lock(tmp_path):
@@ -283,23 +290,75 @@ def test_a_failed_prune_does_not_fail_a_succeeded_run(tmp_path):
     assert document["state"] == "succeeded"
 
 
+# The end of a run must be seen within 5 seconds (an Airflow task is not to wait up to a minute).
+MAX_SECONDS_TO_SEE_END = 5.0
+
+
+def test_the_poll_interval_is_short_enough_to_see_a_run_end_within_five_seconds():
+    assert 0 < lrt.POLL_INTERVAL.total_seconds() < MAX_SECONDS_TO_SEE_END
+    assert lrt.LakeRuns(command=("lake_runs",)).poll_interval == lrt.POLL_INTERVAL.total_seconds()
+
+
+def test_a_run_that_ends_after_a_poll_is_reported_by_the_next_poll_within_five_seconds(tmp_path):
+    fake = FakeLakeRuns(
+        tmp_path,
+        {"start": [started()], f"status {RUN_ID}": [RUNNING, SUCCEEDED], "prune": [PRUNED]},
+    )
+
+    document = fake.client.run(["start", "silver", "--write-live", "silver"], timeout=timedelta(hours=1))
+
+    # The run still ran at the first poll and had ended at the second: one wait lies between them.
+    assert document["state"] == "succeeded"
+    assert len(fake.clock.sleeps) == 1
+    assert fake.clock.now <= MAX_SECONDS_TO_SEE_END
+
+
+def test_the_poll_loop_sleeps_between_every_two_status_calls(tmp_path):
+    fake = FakeLakeRuns(
+        tmp_path,
+        {"start": [started()], f"status {RUN_ID}": [RUNNING] * 4 + [SUCCEEDED], "prune": [PRUNED]},
+    )
+
+    fake.client.run(["start", "silver", "--write-live", "silver"], timeout=timedelta(hours=1))
+
+    status_calls = [call for call in fake.calls if call[0] == "status"]
+    assert len(status_calls) == 5
+    assert fake.clock.sleeps == [lrt.POLL_INTERVAL.total_seconds()] * 4
+
+
 def test_the_poll_loop_ends_at_its_time_budget_naming_the_run(tmp_path):
     fake = FakeLakeRuns(tmp_path, {"start": [started()], f"status {RUN_ID}": [RUNNING]})
+    budget = timedelta(seconds=30)
 
     with pytest.raises(AirflowException) as raised:
-        fake.client.run(["start", "silver", "--write-live", "silver"], timeout=timedelta(minutes=5))
+        fake.client.run(["start", "silver", "--write-live", "silver"], timeout=budget)
 
     assert RUN_ID in str(raised.value)
-    assert fake.clock.now <= 5 * 60
+    interval = lrt.POLL_INTERVAL.total_seconds()
+    assert budget.total_seconds() - interval <= fake.clock.now <= budget.total_seconds()
     status_calls = [call for call in fake.calls if call[0] == "status"]
-    assert 1 <= len(status_calls) <= 6
+    assert len(status_calls) == len(fake.clock.sleeps) + 1
     assert ["prune", "--keep", "20"] not in fake.calls
 
 
 def test_the_poll_budget_is_the_execution_timeout_less_two_polls():
-    assert lrt.poll_budget(timedelta(hours=3)) == timedelta(hours=3) - 2 * lrt.POLL_INTERVAL
+    timeout = timedelta(hours=3)
+    assert lrt.poll_budget(timeout) == timeout - 2 * lrt.POLL_INTERVAL
     with pytest.raises(AirflowFailException):
         lrt.poll_budget(None)
+
+
+def test_a_run_that_never_ends_stops_the_loop_before_the_task_execution_timeout(tmp_path):
+    fake = FakeLakeRuns(tmp_path, {"start": [started()], f"status {RUN_ID}": [RUNNING]})
+    execution_timeout = timedelta(seconds=40)
+
+    with pytest.raises(AirflowException):
+        fake.client.run(
+            ["start", "silver", "--write-live", "silver"], timeout=lrt.poll_budget(execution_timeout)
+        )
+
+    # The loop gave up at least one poll interval before the task would have been killed.
+    assert fake.clock.now <= execution_timeout.total_seconds() - lrt.POLL_INTERVAL.total_seconds()
 
 
 # ---------------------------------------------------------------------------
@@ -403,17 +462,17 @@ def test_split_windows_chunks_each_inclusive_range():
     ]
 
 
-def test_a_live_silver_window_writes_the_live_prefix_typed_out():
-    assert lrt.silver_window_args(["2026-04-01", "2026-04-07"], scratch="") == [
-        "start", "silver", "--write-live", "silver", "--window", "2026-04-01:2026-04-07",
+def test_a_live_window_builds_silver_and_gold_with_both_live_prefixes_typed_out():
+    assert lrt.silver_gold_window_args(["2026-04-01", "2026-04-07"], scratch="") == [
+        "start", "silver-gold", "--write-live", "silver", "--write-live-gold", "warehouse/gold_v2",
+        "--window", "2026-04-01:2026-04-07",
     ]
 
 
-def test_a_scratch_param_replaces_the_live_target():
-    args = lrt.silver_window_args(["2026-04-11", "2026-04-11"], scratch="a12-smoke")
+def test_a_scratch_param_replaces_both_live_targets():
+    args = lrt.silver_gold_window_args(["2026-04-11", "2026-04-11"], scratch="a12-smoke")
 
-    assert args == ["start", "silver", "--scratch", "a12-smoke", "--window", "2026-04-11:2026-04-11"]
-    assert "--write-live" not in args
+    assert args == ["start", "silver-gold", "--scratch", "a12-smoke", "--window", "2026-04-11:2026-04-11"]
 
 
 # ---------------------------------------------------------------------------
@@ -449,53 +508,22 @@ def test_a_scratch_run_emits_no_asset_event():
 # ---------------------------------------------------------------------------
 # Gold: windows and targets
 # ---------------------------------------------------------------------------
-def silver_event(windows: list[list[str]]) -> AssetEventDagRunReferenceResult:
-    return AssetEventDagRunReferenceResult(
-        asset={"name": lrt.SILVER_WINDOWS.name, "uri": lrt.SILVER_WINDOWS.uri, "extra": {}},
-        extra={"windows": windows},
-        source_task_id="publish_silver_windows",
-        source_dag_id="cs2_silver_duckdb",
-        source_run_id="scheduled__2026-04-12T03:00:00+00:00",
-        source_map_index=-1,
-        source_aliases=[],
-        timestamp=datetime(2026, 4, 12, 5, 0, tzinfo=timezone.utc),
-    )
-
-
-NO_EVENTS = TriggeringAssetEventsAccessor.build([])
-
-
 def gold_params(**overrides) -> dict:
     params = {"start_date": "", "end_date": "", "scratch": "", "silver": "live", "test_each_window": False}
     params.update(overrides)
     return params
 
 
-def test_gold_builds_the_windows_of_every_triggering_silver_event():
-    events = TriggeringAssetEventsAccessor.build(
-        [
-            silver_event([["2026-04-08", "2026-04-10"], ["2026-04-01", "2026-04-07"]]),
-            silver_event([["2026-04-08", "2026-04-10"], ["2026-04-11", "2026-04-11"]]),
-        ]
-    )
-
-    windows = lrt.resolve_gold_windows(gold_params(), events, today=date(2026, 4, 12))
-
-    assert windows == [["2026-04-01", "2026-04-07"], ["2026-04-08", "2026-04-10"], ["2026-04-11", "2026-04-11"]]
-
-
-def test_a_manual_gold_run_builds_its_window_params():
+def test_a_gold_run_builds_its_window_params():
     windows = lrt.resolve_gold_windows(
-        gold_params(start_date="2026-04-01", end_date="2026-04-30"), NO_EVENTS, today=date(2026, 12, 11)
+        gold_params(start_date="2026-04-01", end_date="2026-04-30"), today=date(2026, 12, 11)
     )
 
     assert windows == [["2026-04-01", "2026-04-30"]]
 
 
-def test_a_manual_gold_run_without_dates_builds_yesterday():
-    assert lrt.resolve_gold_windows(gold_params(), NO_EVENTS, today=date(2026, 12, 11)) == [
-        ["2026-12-10", "2026-12-10"]
-    ]
+def test_a_gold_run_without_dates_builds_yesterday():
+    assert lrt.resolve_gold_windows(gold_params(), today=date(2026, 12, 11)) == [["2026-12-10", "2026-12-10"]]
 
 
 def test_live_gold_reads_live_silver_and_writes_the_live_prefix():
@@ -523,3 +551,4 @@ def test_scratch_gold_writes_scratch_from_the_named_silver():
 def test_gold_without_scratch_refuses_a_scratch_silver_source():
     with pytest.raises(AirflowFailException):
         lrt.gold_args([["2026-04-11", "2026-04-11"]], gold_params(silver="scratch:a12-smoke"))
+

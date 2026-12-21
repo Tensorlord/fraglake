@@ -24,7 +24,7 @@ WITH grenade_events_scoped AS (
         ge.match_date,
         ge.thrower_steam_id,
         ge.grenade_name
-    FROM {{ source('silver', 'grenade_events') }} AS ge
+    FROM {{ source('silver_window', 'grenade_events') }} AS ge
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON ge.match_id = rs.match_id
         AND ge.map_partition = rs.map_partition

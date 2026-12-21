@@ -35,10 +35,10 @@ import duckdb
 import pytest
 import yaml
 from jinja2 import Environment
+from window_macros import install_window, macro_source
 
 GOLD_ROOT = Path(__file__).resolve().parents[1]
 MODELS_DIR = GOLD_ROOT / "models" / "marts" / "gold_v2"
-MACROS_DIR = GOLD_ROOT / "macros"
 if str(GOLD_ROOT) not in sys.path:
     sys.path.insert(0, str(GOLD_ROOT))
 
@@ -97,13 +97,14 @@ class _StubDbt:
 
 
 def _render(model: str) -> str:
-    macros = (MACROS_DIR / "gold_scope_predicate.sql").read_text(encoding="utf-8")
+    macros = macro_source("gold_scope_predicate.sql")
     body = (MODELS_DIR / f"{model}.sql").read_text(encoding="utf-8")
     env = Environment()
     env.globals["config"] = lambda **_kw: ""
     env.globals["source"] = lambda _schema, table: f"silver_{table}"
     env.globals["ref"] = lambda name: name
     env.globals["var"] = lambda name, default=None: WINDOW.get(name, default)
+    install_window(env, WINDOW)
     return env.from_string(macros + "\n" + body).render()
 
 

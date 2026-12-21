@@ -1,8 +1,8 @@
 """Find the maps whose demo is also recorded under another map key, and choose the key that keeps the game.
 
 "The same game" is the shared definition ``cs_data_pipeline.utils.kill_sequence`` (also read by the bronze
-landing check). The maps are compared over everything the bronze kill relation holds, so a pair is found
-whatever the dates of its two keys.
+landing check). The maps are compared through their stored signatures (``map_kill_signatures``), which hold the
+maps of all dates, so a pair is found whatever the dates of its two keys.
 
 Which keys of one game are rejected, in order:
 
@@ -15,9 +15,9 @@ Which keys of one game are rejected, in order:
 When more than one key is still standing, the evidence does not decide which one is genuine: they are all
 kept and reported as undecided.
 
-The same read judges every map name against the kill layout (``map_layout``). A map whose name the layout rejects
-and that is not rejected as a duplicate (it is no duplicate, or it is the key its game keeps, or undecided) is listed
-as mislabelled; a rejected duplicate keeps that one verdict.
+The same signatures judge every map name against the kill layout (``map_layout``). A map whose name the layout
+rejects and that is not rejected as a duplicate (it is no duplicate, or it is the key its game keeps, or
+undecided) is listed as mislabelled; a rejected duplicate keeps that one verdict.
 """
 
 from __future__ import annotations
@@ -29,30 +29,13 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import pyarrow as pa
 
-from .map_layout import map_layout_sql
+from .map_layout import LAYOUT_FEATURE_COLUMNS, map_layout_judgement_sql
 from .shared_package_path import ensure_shared_package_path
 
 logger = logging.getLogger(__name__)
 
 # A demo that is the match it is filed under carries the names of both of its teams.
 TEAMS_PER_MATCH = 2
-
-# Columns of the bronze kill relation, with the map partition already normalised to the map key.
-BRONZE_KILL_COLUMNS = (
-    "match_id",
-    "map_partition",
-    "ingest_date",
-    "match_date",
-    "tick",
-    "victim_steam_id",
-    "killer_clan_name",
-    "victim_clan_name",
-    "team1_name",
-    "team2_name",
-    "map_name",
-    "round_num",
-    "victim_pos",
-)
 
 MapKey = Tuple[int, int]
 
@@ -128,22 +111,26 @@ def group_keys_by_game(sequences: Iterable[Tuple[str, MapKey]]) -> List[Tuple[Ma
     return sorted(tuple(sorted(group)) for group in groups)
 
 
-def _shared_definitions() -> Tuple[Any, Any]:
-    """The kill-sequence definition and the team-name rule of the pipeline package.
+def _team_name_rule() -> Any:
+    """The team-name rule of the pipeline package (``count_teams_among_clans``).
 
     Raises when the package cannot be imported (``CS_IDENTITY_PACKAGE_PATH`` unset in a deployment that
     needs it): a run that cannot apply the rule must not pass as one that found no duplicate.
     """
     ensure_shared_package_path(module_file=__file__)
     from cs_data_pipeline.identity_resolution.normalization import count_teams_among_clans
-    from cs_data_pipeline.utils.kill_sequence import kill_sequences_sql
 
-    return kill_sequences_sql, count_teams_among_clans
+    return count_teams_among_clans
 
 
-def _materialize_game_rows(con: Any, bronze_kills: str, keys: Sequence[MapKey]) -> str:
-    """Temp table of the evidence columns of the given keys, so the evidence queries scan only their rows."""
-    relation = "_duplicate_game_rows"
+def _read_recorded_maps(
+    con: Any,
+    signatures: str,
+    keys: Sequence[MapKey],
+    name_rejected: Set[MapKey],
+    count_teams_among_clans: Any,
+) -> List[RecordedMap]:
+    """The evidence about each of ``keys``, read from their signatures."""
     wanted = pa.table(
         {
             "match_id": pa.array([match_id for match_id, _ in keys], pa.int64()),
@@ -152,54 +139,26 @@ def _materialize_game_rows(con: Any, bronze_kills: str, keys: Sequence[MapKey]) 
     )
     con.register("_duplicate_game_keys", wanted)
     try:
-        con.execute(
-            f"CREATE OR REPLACE TEMP TABLE {relation} AS "
-            "SELECT match_id, map_partition, match_date, team1_name, team2_name, killer_clan_name, victim_clan_name "
-            f"FROM {bronze_kills} SEMI JOIN _duplicate_game_keys USING (match_id, map_partition)"
-        )
+        rows = con.execute(
+            "SELECT match_id, map_partition, match_date, team1_name, team2_name, clan_names "
+            f"FROM {signatures} SEMI JOIN _duplicate_game_keys USING (match_id, map_partition)"
+        ).fetchall()
     finally:
         con.unregister("_duplicate_game_keys")
-    return relation
-
-
-def _read_recorded_maps(
-    con: Any,
-    game_rows: str,
-    keys: Sequence[MapKey],
-    name_rejected: Set[MapKey],
-    count_teams_among_clans: Any,
-) -> List[RecordedMap]:
+    evidence = {(row[0], row[1]): row for row in rows}
     recorded = []
-    for match_id, map_partition in keys:
-        where = "WHERE match_id = ? AND map_partition = ?"
-        match_date = con.execute(
-            f"SELECT MIN(match_date) FROM {game_rows} {where}", [match_id, map_partition]
-        ).fetchone()[0]
-        team_names = [
-            name
-            for row in con.execute(
-                f"SELECT ANY_VALUE(team1_name), ANY_VALUE(team2_name) FROM {game_rows} {where}",
-                [match_id, map_partition],
-            ).fetchall()
-            for name in row
-            if name is not None
-        ]
-        clan_names = [
-            row[0]
-            for row in con.execute(
-                f"SELECT killer_clan_name FROM {game_rows} {where} "
-                f"UNION SELECT victim_clan_name FROM {game_rows} {where}",
-                [match_id, map_partition, match_id, map_partition],
-            ).fetchall()
-            if row[0] is not None
-        ]
+    for key in keys:
+        _, _, match_date, team1_name, team2_name, clan_names = evidence[key]
         recorded.append(
             RecordedMap(
-                match_id=match_id,
-                map_partition=map_partition,
+                match_id=key[0],
+                map_partition=key[1],
                 match_date=match_date,
-                teams_carried=count_teams_among_clans(team_names, clan_names),
-                map_name_rejected=(match_id, map_partition) in name_rejected,
+                teams_carried=count_teams_among_clans(
+                    [name for name in (team1_name, team2_name) if name is not None],
+                    [name for name in clan_names if name is not None],
+                ),
+                map_name_rejected=key in name_rejected,
             )
         )
     return recorded
@@ -223,24 +182,24 @@ def _create_key_relation(con: Any, relation: str, keys: Sequence[MapKey]) -> Non
 
 def find_duplicate_recordings(
     con: Any,
-    bronze_kills: str,
+    signatures: str,
     rejected_relation: str,
     mislabelled_relation: str,
     match_date_start: Optional[str] = None,
     match_date_end: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Judge every game of ``bronze_kills`` and register the rejected keys; return the report of the window.
+    """Judge every game of ``signatures`` and register the rejected keys; return the report of the window.
 
-    ``bronze_kills`` holds ``BRONZE_KILL_COLUMNS`` of ALL bronze kill rows. ``rejected_relation`` is created
-    as a temp table ``(match_id VARCHAR, map_partition BIGINT)`` of the rejected keys, ``mislabelled_relation``
-    as one of the keys whose map name the kill layout rejects and that are not rejected (over all of bronze;
-    the window is applied where silver reads them). The report lists the games and the mislabelled map names
-    that touch the date window (every one without a window):
+    ``signatures`` names a relation of the maps of ALL dates (``map_kill_signatures.SIGNATURE_SCHEMA``).
+    ``rejected_relation`` is created as a temp table ``(match_id VARCHAR, map_partition BIGINT)`` of the
+    rejected keys, ``mislabelled_relation`` as one of the keys whose map name the kill layout rejects and that
+    are not rejected (over all signatures; the window is applied where silver reads them). The report lists the
+    games and the mislabelled map names that touch the date window (every one without a window):
 
     - ``duplicates``: per game its keys, the rejected ones and the undecided ones;
     - ``mislabelled_maps``: the maps whose name the kill layout rejects, duplicate or not.
     """
-    kill_sequences_sql, count_teams_among_clans = _shared_definitions()
+    count_teams_among_clans = _team_name_rule()
 
     def in_window(match_date: date) -> bool:
         text = match_date.isoformat()
@@ -248,17 +207,12 @@ def find_duplicate_recordings(
             match_date_end is None or text <= match_date_end
         )
 
-    layout_source = (
-        f"(SELECT match_id, map_partition, map_name, round_num, tick, victim_pos.x AS victim_x, "
-        f"victim_pos.y AS victim_y FROM {bronze_kills})"
-    )
+    layout_columns = ", ".join(("match_id", "map_partition", "map_name", *LAYOUT_FEATURE_COLUMNS))
     mislabelled = con.execute(
         f"""
 SELECT layout.match_id, layout.map_partition, layout.map_name, layout.layout_map_name, dates.match_date
-FROM ({map_layout_sql(layout_source)}) AS layout
-JOIN (
-    SELECT match_id, map_partition, MIN(match_date) AS match_date FROM {bronze_kills} GROUP BY 1, 2
-) AS dates USING (match_id, map_partition)
+FROM ({map_layout_judgement_sql(f"(SELECT {layout_columns} FROM {signatures} WHERE x10 IS NOT NULL)")}) AS layout
+JOIN {signatures} AS dates USING (match_id, map_partition)
 WHERE layout.name_rejected
 ORDER BY 1, 2
 """
@@ -267,23 +221,24 @@ ORDER BY 1, 2
 
     shared = con.execute(
         f"""
-WITH sequences AS ({kill_sequences_sql(bronze_kills)})
-SELECT DISTINCT kill_sequence, match_id, map_partition
+WITH sequences AS (
+    SELECT DISTINCT match_id, map_partition, kill_sequence
+    FROM (SELECT match_id, map_partition, UNNEST(kill_sequences) AS kill_sequence FROM {signatures})
+)
+SELECT kill_sequence, match_id, map_partition
 FROM sequences
 WHERE kill_sequence IN (
-    SELECT kill_sequence FROM sequences GROUP BY kill_sequence
-    HAVING COUNT(DISTINCT (match_id, map_partition)) > 1
+    SELECT kill_sequence FROM sequences GROUP BY kill_sequence HAVING COUNT(*) > 1
 )
 """
     ).fetchall()
 
     games = group_keys_by_game((sequence, (match_id, partition)) for sequence, match_id, partition in shared)
-    game_rows = _materialize_game_rows(con, bronze_kills, [key for keys in games for key in keys])
 
     rejected: List[MapKey] = []
     duplicates: List[Dict[str, Any]] = []
     for keys in games:
-        recorded = _read_recorded_maps(con, game_rows, keys, name_rejected, count_teams_among_clans)
+        recorded = _read_recorded_maps(con, signatures, keys, name_rejected, count_teams_among_clans)
         if not any(in_window(entry.match_date) for entry in recorded):
             continue
         verdict = choose_duplicate_keys(recorded)
@@ -303,8 +258,6 @@ WHERE kill_sequence IN (
                 list(keys),
                 list(verdict.rejected),
             )
-
-    con.execute(f"DROP TABLE {game_rows}")
 
     _create_key_relation(con, rejected_relation, rejected)
     _create_key_relation(con, mislabelled_relation, sorted(name_rejected.difference(rejected)))

@@ -307,13 +307,13 @@ def assert_no_rebuild_in_flight(
     The DAG-scheduled instance of that gap is closed OUTSIDE this
     function, at the Airflow scheduling layer: the Airflow task that calls
     this (`run_silver_maintenance`, `pipeline/dags/tasks/silver_delta_maintenance_tasks.py`)
-    now also joins the 1-slot pool `lake_runs` -- the pool of every lake run
-    task, `cs2_silver_duckdb`'s `build_window` among them
+    now also takes every slot of the pool `lake_runs` -- the pool of every lake
+    run task, `cs2_silver_duckdb`'s `build_window` among them
     (`pipeline/dags/tasks/lake_run_tasks.py`; formerly `silver_pool`).
-    Airflow enforces pool membership globally, so the two DAGs'
+    Airflow enforces pool slots globally, so the two DAGs'
     writer tasks serialise: a rebuild that starts after this guard has
     passed still cannot run its lake run concurrently with the maintenance
-    task, because both contend for the same single slot. AC11's AWS_S3_ALLOW_UNSAFE_RENAME
+    task, because the maintenance task holds all the slots. AC11's AWS_S3_ALLOW_UNSAFE_RENAME
     removes delta-rs's own last-resort refusal of a concurrent second writer
     on OVH, which is exactly why the pool join matters.
 

@@ -136,8 +136,11 @@ def test_gold_scope_predicate_macro_uses_trino_date_window_and_optional_filters(
     ).read_text(encoding="utf-8")
 
     assert "macro gold_scope_predicate(alias=None)" in macro_sql
-    assert "var('window_start_date')" in macro_sql
-    assert "var('window_end_date')" in macro_sql
+    # The window comes from the environment (macros/gold_window.sql), not from var().
+    assert "gold_window_start_date()" in macro_sql
+    assert "gold_window_end_date()" in macro_sql
+    assert "var('window_start_date'" not in macro_sql
+    assert "var('window_end_date'" not in macro_sql
     assert "var('match_id', none)" in macro_sql
     assert "var('map_partition', none)" in macro_sql
     assert "match_date >= DATE" in macro_sql

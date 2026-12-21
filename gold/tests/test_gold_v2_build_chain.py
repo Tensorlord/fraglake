@@ -23,11 +23,12 @@ the mandated build recipe:
    contract, DD18).
 5. DuckDB dialect (AC2): no ``max_by(``/``min_by(`` in gold_v2 models
    (``arg_max``/``arg_min`` are the DuckDB forms).
-6. Two-phase split: the driver builds every window in two dbt
-   processes (int subset with ``--exclude tag:gold_v2_terminal``, then
-   terminal-only with bare ``tag:gold_v2_terminal``), and every gold_v2
-   python model carries the ``gold_v2_terminal`` tag so the exclude can
-   never miss one.
+6. Processes of a window: the driver builds every window in one dbt
+   process; on a Windows host in two (int subset with ``--exclude
+   tag:gold_v2_terminal``, then terminal-only with bare
+   ``tag:gold_v2_terminal``), and every gold_v2 python model carries the
+   ``gold_v2_terminal`` tag so the exclude can never miss one.
+7. dbt threads come from ``--threads`` or ``DBT_THREADS``, else one.
 """
 
 from __future__ import annotations
@@ -79,6 +80,13 @@ v2_driver = _load_module("rebuild_gold_v2_dbt_weekly", V2_DRIVER_PATH)
 
 # Python models that copy platform database reference tables (no silver read, no Delta write): not terminal marts.
 PLATFORM_PG_MIRROR_PREFIX = "platform_pg_"
+
+
+def _split_processes(test: unittest.TestCase, split: bool) -> None:
+    """Run ``test`` as on a host that splits a window into two dbt processes (Windows), or not."""
+    patcher = mock.patch.object(v2_driver, "SPLIT_PHASE_PROCESSES", split)
+    patcher.start()
+    test.addCleanup(patcher.stop)
 
 
 def _v2_mirror_files():
@@ -216,7 +224,7 @@ class GoldV2PathTests(unittest.TestCase):
 
 
 class V2DriverScopingTests(unittest.TestCase):
-    """AC1: the v2 driver selects +tag:gold_v2 ONLY, threads forced to 1."""
+    """AC1: the v2 driver selects +tag:gold_v2 ONLY."""
 
     def test_selector_is_gold_v2_full_lineage(self) -> None:
         self.assertEqual(v2_driver.BUILD_SELECTOR, "+tag:gold_v2")
@@ -239,16 +247,11 @@ class V2DriverScopingTests(unittest.TestCase):
         self.assertNotIn("--full-refresh", argv)
         self.assertIn("--threads", argv)
         self.assertEqual(argv[argv.index("--threads") + 1], "1")
-        # The vars payload carries the window for gold_scope_predicate.
-        vars_arg = argv[argv.index("--vars") + 1]
-        self.assertIn("window_start_date: 2026-08-12", vars_arg)
-        self.assertIn("window_end_date: 2026-08-12", vars_arg)
+        # The window is not on the command line: it travels in the environment.
+        self.assertNotIn("--vars", argv)
 
-    def test_main_forces_threads_1(self) -> None:
-        with mock.patch.object(v2_driver, "run", return_value=0) as run_mock:
-            v2_driver.main(["--threads", "8", "--dry-run"])
-        args = run_mock.call_args.args[0]
-        self.assertEqual(args.threads, 1)
+    def test_only_a_windows_host_splits_a_window_into_two_processes(self) -> None:
+        self.assertEqual(v2_driver.SPLIT_PHASE_PROCESSES, sys.platform == "win32")
 
     def test_dry_run_offline(self) -> None:
         code = v2_driver.main(
@@ -257,12 +260,119 @@ class V2DriverScopingTests(unittest.TestCase):
         self.assertEqual(code, 0)
 
 
+class V2DriverThreadCountTests(unittest.TestCase):
+    """The dbt thread count is the operator's: ``--threads``, else ``DBT_THREADS``, else one."""
+
+    def _threads(self, argv: list[str], *, environ: dict[str, str]) -> int:
+        with (
+            mock.patch.dict("os.environ", environ, clear=True),
+            mock.patch.object(v2_driver, "run", return_value=0) as run_mock,
+        ):
+            v2_driver.main([*argv, "--dry-run"])
+        return run_mock.call_args.args[0].threads
+
+    def test_without_option_and_variable_the_run_is_serial(self) -> None:
+        self.assertEqual(self._threads([], environ={}), 1)
+
+    def test_the_variable_sets_the_threads(self) -> None:
+        self.assertEqual(self._threads([], environ={"DBT_THREADS": "4"}), 4)
+
+    def test_the_option_wins_over_the_variable(self) -> None:
+        self.assertEqual(self._threads(["--threads", "8"], environ={"DBT_THREADS": "4"}), 8)
+
+    def test_a_count_that_is_no_positive_number_is_refused(self) -> None:
+        for argv, environ in (
+            (["--threads", "0"], {}),
+            (["--threads", "four"], {}),
+            ([], {"DBT_THREADS": "0"}),
+            ([], {"DBT_THREADS": ""}),
+        ):
+            with self.subTest(argv=argv, environ=environ):
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    self._threads(argv, environ=environ)
+
+    def test_the_count_reaches_dbt(self) -> None:
+        args = v2_driver.build_arg_parser().parse_args(
+            ["--start", "2026-08-12", "--end", "2026-08-12", "--threads", "4"]
+        )
+        with mock.patch.object(v2_driver.legacy, "run_streamed", return_value=0) as run_mock:
+            v2_driver.run(args, argv=["rebuild_gold_v2_dbt_weekly.py"])
+        for call in run_mock.call_args_list:
+            argv = call.args[0]
+            self.assertEqual(argv[argv.index("--threads") + 1], "4")
+
+
+class V2DriverOneProcessTests(unittest.TestCase):
+    """Where the Windows crash does not occur, one dbt process builds a whole window."""
+
+    RANGE = ["--start", "2026-08-12", "--end", "2026-08-30"]  # 3 windows
+
+    def setUp(self) -> None:
+        _split_processes(self, False)
+
+    def _run(self, extra_cli=(), *, codes=None):
+        args = v2_driver.build_arg_parser().parse_args([*self.RANGE, *extra_cli])
+        results = iter(codes or [])
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            mock.patch.object(
+                v2_driver.legacy,
+                "run_streamed",
+                side_effect=lambda *a, **k: next(results, 0),
+            ) as run_mock,
+        ):
+            code = v2_driver.run(args, argv=["rebuild_gold_v2_dbt_weekly.py"])
+        return code, run_mock
+
+    def test_one_process_per_window_builds_the_whole_lineage(self) -> None:
+        code, run_mock = self._run()
+        self.assertEqual(code, 0)
+        self.assertEqual(run_mock.call_count, 3)
+        for call in run_mock.call_args_list:
+            argv = call.args[0]
+            self.assertEqual(argv[argv.index("--select") + 1], "+tag:gold_v2")
+            self.assertNotIn("--exclude", argv)
+            self.assertNotIn("--full-refresh", argv)
+
+    def test_the_process_selects_tests_buildable(self) -> None:
+        _, run_mock = self._run(["--test-each-window"])
+        for call in run_mock.call_args_list:
+            argv = call.args[0]
+            self.assertEqual(argv[1], "build")
+            self.assertEqual(argv[argv.index("--indirect-selection") + 1], "buildable")
+
+    def test_a_failed_process_fails_the_run_and_stops_later_windows(self) -> None:
+        code, run_mock = self._run(codes=[0, 1])
+        self.assertEqual(code, 1)
+        self.assertEqual(run_mock.call_count, 2)
+
+    def test_schema_evolution_reaches_the_first_window_only(self) -> None:
+        _, run_mock = self._run(["--schema-evolution", "fact_trade=merge"])
+        self.assertEqual(
+            [c.kwargs["env"].get("GOLD_SCHEMA_EVOLUTION") for c in run_mock.call_args_list],
+            ["fact_trade=merge", None, None],
+        )
+
+    def test_one_half_of_a_window_can_still_be_run_alone(self) -> None:
+        _, run_mock = self._run(["--phase", "terminal"])
+        for call in run_mock.call_args_list:
+            argv = call.args[0]
+            self.assertEqual(argv[argv.index("--select") + 1], "tag:gold_v2_terminal")
+        _, run_mock = self._run(["--phase", "int"])
+        for call in run_mock.call_args_list:
+            argv = call.args[0]
+            self.assertEqual(argv[argv.index("--exclude") + 1], "tag:gold_v2_terminal")
+
+
 class V2DriverTwoPhaseTests(unittest.TestCase):
-    """The driver must build every window in TWO dbt processes — the
-    int subset first (terminals excluded), then the terminal (python) models
+    """On a Windows host the driver must build every window in TWO dbt processes —
+    the int subset first (terminals excluded), then the terminal (python) models
     alone. A python terminal sharing a process with the full int set
-    deterministically SIGSEGVs post-write (repro matrix, 4/4), so
+    deterministically SIGSEGVs post-write there (repro matrix, 4/4), so
     these pins are load-bearing, not stylistic."""
+
+    def setUp(self) -> None:
+        _split_processes(self, True)
 
     def _window(self):
         return legacy_driver.windows(
@@ -309,8 +419,7 @@ class V2DriverTwoPhaseTests(unittest.TestCase):
         self.assertNotIn("--exclude", argv)
         self.assertNotIn("--full-refresh", argv)
         self.assertEqual(argv[argv.index("--threads") + 1], "1")
-        vars_arg = argv[argv.index("--vars") + 1]
-        self.assertIn("window_start_date: 2026-08-12", vars_arg)
+        self.assertNotIn("--vars", argv)
 
     def test_build_selects_tests_buildable_in_both_phases(self) -> None:
         # dbt's default eager selection pulls legacy-mart tests that
@@ -418,6 +527,82 @@ class V2DriverTwoPhaseTests(unittest.TestCase):
         self.assertEqual(run_mock.call_count, 1)  # terminal phase never ran
 
 
+class V2DriverParseOnceTests(unittest.TestCase):
+    """The project is parsed once per run: no preflight ``dbt --version`` /
+    ``dbt parse`` of the driver's own, the window reaches every dbt process
+    through the environment, and every process may reuse the saved parse."""
+
+    RANGE = ["--start", "2026-08-12", "--end", "2026-08-30"]  # 3 windows
+
+    def setUp(self) -> None:
+        _split_processes(self, True)
+
+    def _run(self, extra_cli=(), *, base_env=None):
+        args = v2_driver.build_arg_parser().parse_args([*self.RANGE, *extra_cli])
+        with (
+            mock.patch.dict("os.environ", base_env or {}),
+            mock.patch.object(
+                v2_driver.legacy,
+                "preflight",
+                side_effect=AssertionError("the v2 driver must not run a preflight"),
+            ),
+            mock.patch.object(
+                v2_driver.legacy, "run_streamed", return_value=0
+            ) as run_mock,
+        ):
+            code = v2_driver.run(args, argv=["rebuild_gold_v2_dbt_weekly.py"])
+        return code, run_mock
+
+    def test_only_the_window_builds_run_dbt(self) -> None:
+        code, run_mock = self._run()
+        self.assertEqual(code, 0)
+        # 3 windows x (int, terminal): nothing else, so no --version and no parse.
+        self.assertEqual(run_mock.call_count, 6)
+        for call in run_mock.call_args_list:
+            argv = call.args[0]
+            self.assertIn(argv[1], {"run", "build"})
+            self.assertNotIn("--version", argv)
+            self.assertNotIn("parse", argv)
+
+    def test_every_process_gets_its_windows_dates_and_no_vars(self) -> None:
+        _, run_mock = self._run()
+        windows = [
+            ("2026-08-12", "2026-08-19"),
+            ("2026-08-20", "2026-08-27"),
+            ("2026-08-28", "2026-08-30"),
+        ]
+        seen = [
+            (c.kwargs["env"]["DBT_WINDOW_START_DATE"], c.kwargs["env"]["DBT_WINDOW_END_DATE"])
+            for c in run_mock.call_args_list
+        ]
+        self.assertEqual(seen, [w for w in windows for _ in range(2)])
+        for call in run_mock.call_args_list:
+            self.assertNotIn("--vars", call.args[0])
+
+    def test_a_window_in_the_operators_shell_does_not_leak_into_a_run(self) -> None:
+        _, run_mock = self._run(
+            base_env={"DBT_WINDOW_START_DATE": "1999-01-01", "DBT_WINDOW_END_DATE": "1999-01-02"}
+        )
+        for call in run_mock.call_args_list:
+            env = call.kwargs["env"]
+            self.assertNotEqual(env["DBT_WINDOW_START_DATE"], "1999-01-01")
+            self.assertNotEqual(env["DBT_WINDOW_END_DATE"], "1999-01-02")
+
+    def test_partial_parse_is_forced_on_so_the_phases_share_one_parse(self) -> None:
+        _, run_mock = self._run(base_env={"DBT_PARTIAL_PARSE": "false"})
+        for call in run_mock.call_args_list:
+            self.assertEqual(call.kwargs["env"]["DBT_PARTIAL_PARSE"], "true")
+
+    def test_a_missing_dbt_executable_is_reported_by_the_first_launch(self) -> None:
+        args = v2_driver.build_arg_parser().parse_args([*self.RANGE])
+        with mock.patch.object(
+            v2_driver.legacy, "run_streamed", side_effect=FileNotFoundError("dbt")
+        ) as run_mock:
+            code = v2_driver.run(args, argv=["rebuild_gold_v2_dbt_weekly.py"])
+        self.assertEqual(code, 1)
+        self.assertEqual(run_mock.call_count, 1)
+
+
 class V2DriverSchemaEvolutionTests(unittest.TestCase):
     """One-time schema evolution: the operator's --schema-evolution option reaches
     the dbt subprocess env for the terminal phase of the FIRST selected window only.
@@ -428,6 +613,9 @@ class V2DriverSchemaEvolutionTests(unittest.TestCase):
     SPEC = "fact_weapon_usage=overwrite,fact_player_round=merge"
     # 3 windows: 2026-08-12..19, 08-20..27, 08-28..30.
     RANGE = ["--start", "2026-08-12", "--end", "2026-08-30"]
+
+    def setUp(self) -> None:
+        _split_processes(self, True)
 
     def _run(self, extra_cli, *, base_env=None, run_code=0):
         args = v2_driver.build_arg_parser().parse_args([*self.RANGE, *extra_cli])
@@ -694,7 +882,7 @@ class V2ModelRecipeTests(unittest.TestCase):
             src = path.read_text(encoding="utf-8")
             with self.subTest(model=path.name):
                 self.assertNotIn("delta_scan(", src)
-                if "source('silver'" in src:
+                if "source('silver_window'" in src:
                     self.assertIn("gold_scope_predicate(", src)
 
     def test_smoke_models_marked_temporary(self) -> None:

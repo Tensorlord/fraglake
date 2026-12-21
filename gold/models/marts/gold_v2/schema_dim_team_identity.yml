@@ -55,7 +55,7 @@ models:
               - {name: team_identity_status, data_type: VARCHAR}
               - {name: team_clan_name, data_type: VARCHAR}
               - {name: team_id, data_type: INTEGER}
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
       - unique_combination_windowed:

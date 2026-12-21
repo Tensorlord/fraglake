@@ -1,4 +1,4 @@
-"""Remove the silver rows of maps that are rejected for a reason that makes their rows unusable.
+"""Keep the rows of maps that are rejected for a reason that makes their rows unusable out of silver.
 
 A map rejected as ``partition_out_of_range`` (a merged or mislabelled demo), ``no_usable_round`` (no round row
 or only empty placeholders), ``foreign_demo`` (a demo that is not the match it is filed under),
@@ -6,8 +6,8 @@ or only empty placeholders), ``foreign_demo`` (a demo that is not the match it i
 ``no_state_tables`` (bronze holds round rows but no team or player state rows, so no team or map grain can be built)
 or ``duplicate_recording`` (the demo is filed under another map key that keeps it)
 has no trustworthy rows in any silver table. The rejected-maps table keeps
-the one row that records the verdict and the reason; this module deletes the map's rows from every other
-silver table of the pipeline, so a consumer cannot read them by accident. A map rejected as
+the one row that records the verdict and the reason; no other silver table of the pipeline holds a row of the
+map, so a consumer cannot read them by accident. A map rejected as
 ``blank_clan_identity`` keeps its rows: they are real events with a missing clan name, and consumers exclude
 them through the rejected-maps table. A map rejected as ``mislabelled_map_name`` keeps its rows too: they are a real
 game whose map name is wrong, kept for the relabel or partition swap that may follow. A map rejected as
@@ -17,13 +17,16 @@ the rows that depend on one player's side are wrong, and gold excludes the whole
 A map rejected as ``unresolved_player`` belongs to a match held back until its players are mapped
 (``match_deferral``): the rows of the whole match are removed, whichever of its maps a table holds.
 
-A partition is rewritten without the purged maps instead of being deleted with a map predicate: delta-rs
+The verdicts are detected by the rejected-maps run, the last entity of a silver run. A window run judges the rows
+it still holds and leaves the rows of rejected maps out of the one commit of each table it writes
+(``rows_kept``, applied by ``run_outputs``). Every build of a window repeats this, so a purged map is never
+half-built. A table the run does not write (the rejected-maps entity run on its own, a table of an entity that did
+not run or failed) and every table of a run without a date window are purged after the commits
+(``purge_rejected_maps``).
+
+A purge rewrites a partition without the purged maps instead of deleting them with a map predicate: delta-rs
 refuses a delete predicate on a column outside the table's statistics columns (the first 32 columns), and
 ``map_partition`` lies beyond them in the wide tables (``kill_events``, ``damage_events`` ...).
-
-The purge runs inside the rejected-maps run, after the table is refreshed, because the verdicts are detected
-from the silver tables themselves. A window run rebuilds every table of its dates from bronze before the
-rejected-maps entity runs, so the purge is repeated with every build and never leaves a purged map half-built.
 """
 
 from __future__ import annotations
@@ -32,6 +35,8 @@ import logging
 from datetime import date
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+import pyarrow as pa
+import pyarrow.compute as pc
 from cs_platform_common.lake_access import writer_post_commit_properties
 
 from .rejected_maps_dq import (
@@ -118,6 +123,26 @@ def maps_predicate(keys: Sequence[MapKey]) -> str:
         else f"(match_id = {_literal(match_id)} AND map_partition = {partition})"
         for match_id, partition, _ in keys
     )
+
+
+def rows_kept(keys: Sequence[MapKey], rows: pa.RecordBatch) -> pa.Array:
+    """Mask over ``rows`` that is true for the rows that are not of the maps of ``keys``.
+
+    The pyarrow form of the rows the purge keeps (``NOT`` of ``maps_predicate`` on the key's date), for rows that
+    are not written yet. ``keys`` must not be empty.
+    """
+
+    def equals(column: str, value: object) -> pa.Array:
+        values = rows.column(column)
+        return pc.equal(values, pa.scalar(value).cast(values.type))
+
+    doomed = None
+    for match_id, partition, day in keys:
+        of_map = pc.and_kleene(equals("match_date", day), equals("match_id", match_id))
+        if partition is not None:
+            of_map = pc.and_kleene(of_map, equals("map_partition", partition))
+        doomed = of_map if doomed is None else pc.or_kleene(doomed, of_map)
+    return pc.invert(doomed)
 
 
 def _sql_path(path: str) -> str:

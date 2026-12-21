@@ -40,6 +40,17 @@ cost follows the range, not the table. The one input that is not bounded by the
 range, the day of the latest silver build anywhere (deferral rows included), is
 read separately and only when the incremental rule needs it.
 
+Reading from Delta metadata: the add actions of the bronze and silver logs (partition value, modification time and
+the per-file statistics of ``ingest_date`` and ``transformation_timestamp``) are listed without reading any data
+file. ``candidate_dates`` keeps the dates that could be selected: a date whose bronze files, by those statistics,
+hold nothing ingested on or after the day silver built it and were not written since is left out without a read
+(silver built it from those very files). The rule above then runs unchanged, with the map-set comparison, on the
+candidates only. Whatever the metadata cannot show (no statistics for a column, a table not partitioned by
+match_date) makes the date a candidate, or the run reads both tables as before. The day comparisons keep a
+one-day margin, so a time zone or a rounding of a statistic cannot drop a date. ``--full-read`` skips the
+metadata and compares every date of both tables; the metadata cannot show a file removed without a replacement
+for a date that keeps other files, which only the full read finds.
+
 The module can be run as ``python -m pipeline.window_selection``; it prints the
 selection as one JSON line prefixed ``SILVER_SELECTION_JSON=``.
 """
@@ -47,6 +58,7 @@ selection as one JSON line prefixed ``SILVER_SELECTION_JSON=``.
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib
 import json
 import logging
@@ -54,7 +66,7 @@ import sys
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Collection, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from cs_platform_common.lake_access import LakeSettings, LakeSettingsError
 from cs_platform_common.lake_access import storage_options as lake_storage_options
@@ -67,6 +79,13 @@ SELECTION_OUTPUT_PREFIX = "SILVER_SELECTION_JSON="
 
 BRONZE_TABLE = "round_events"
 SILVER_TABLE = "match_metadata"
+
+PARTITION_COLUMN = "partition.match_date"
+# Day comparisons of statistics against the exact rule keep this margin: a time zone, a clock that runs apart
+# from the writer's or the rounding of a timestamp statistic then cannot make a date look older than it is.
+STATS_MARGIN = timedelta(days=1)
+# "No statistics to tell": every ingest date counts as newer than it.
+NO_STATISTICS_DAY = date.min
 
 MapKey = Tuple[int, int]
 
@@ -98,6 +117,23 @@ class DeferredMap:
     match_date: date
     written_date: date
     blocked: bool
+
+
+@dataclass(frozen=True)
+class BronzeDateFiles:
+    """What the add actions of the bronze log say about the files of one match_date."""
+
+    last_written: date  # UTC day the newest file was added
+    last_ingest_date: Optional[date]  # largest ingest_date of the files' statistics; None when a file has none
+
+
+@dataclass(frozen=True)
+class SilverDateFiles:
+    """What the add actions of the silver log say about the files of one match_date."""
+
+    # Day of the largest transformation_timestamp of the files' statistics, STATS_MARGIN earlier;
+    # None when a file has none.
+    last_built: Optional[date]
 
 
 def _outside(day: date, date_from: Optional[date], date_to: Optional[date]) -> bool:
@@ -207,6 +243,58 @@ def to_ranges(days: Iterable[date]) -> List[Tuple[date, date]]:
     return ranges
 
 
+def candidate_dates(
+    bronze: Mapping[date, BronzeDateFiles],
+    silver: Mapping[date, SilverDateFiles],
+    mode: str,
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = None,
+    latest_build: Callable[[], Optional[date]] = lambda: None,
+    deferred_dates: Iterable[date] = (),
+) -> List[date]:
+    """The sorted match_dates that ``select_dates`` can select, from the files of the logs alone (pure function).
+
+    Every date ``select_dates`` would select is in the result; a date may be in it without being selected, and the
+    rule then decides on its rows. A date is left out only when silver built it from bronze files that have not
+    changed since: nothing was ingested into it on or after the build day, no file was added after it, and silver
+    holds no deferral row for it.
+
+    ``latest_build`` returns a lower bound of the day of the latest silver build anywhere, deferral rows included
+    (None: nothing was built; ``NO_STATISTICS_DAY``: unknown). It is called at most once, and only when a bronze
+    date silver never built has to be compared with it.
+    """
+    if mode not in MODES:
+        raise ValueError(f"Unknown selection mode {mode!r}; expected one of {MODES}")
+
+    latest_build_cache: List[Optional[date]] = []
+
+    def latest() -> Optional[date]:
+        if not latest_build_cache:
+            latest_build_cache.append(latest_build())
+        return latest_build_cache[0]
+
+    candidates = {day for day in deferred_dates if not _outside(day, date_from, date_to)}
+    for day in set(bronze) | set(silver):
+        if _outside(day, date_from, date_to):
+            continue
+        b = bronze.get(day)
+        s = silver.get(day)
+        if b is None:
+            candidates.add(day)  # silver holds a date bronze no longer has: its rows are stale
+        elif s is None:
+            if mode == MODE_BACKFILL or b.last_ingest_date is None:
+                candidates.add(day)
+            else:
+                built = latest()
+                if built is not None and b.last_ingest_date >= built:
+                    candidates.add(day)
+        elif s.last_built is None or b.last_ingest_date is None:
+            candidates.add(day)
+        elif b.last_ingest_date >= s.last_built or b.last_written >= s.last_built:
+            candidates.add(day)  # newly ingested, or a file added since the build (a file replaced)
+    return sorted(candidates)
+
+
 # ---------------------------------------------------------------------------
 # Readers (DuckDB delta_scan over bronze and silver; read-only)
 # ---------------------------------------------------------------------------
@@ -221,13 +309,25 @@ def _table_exists(path: str, storage_options: Optional[Dict[str, str]]) -> bool:
     return DeltaTable.is_deltatable(path, storage_options=storage_options)
 
 
-def _match_date_filter(date_from: Optional[date], date_to: Optional[date]) -> str:
-    """SQL conjuncts limiting match_date to the inclusive range (a partition filter); empty without a range."""
+def _match_date_filter(
+    date_from: Optional[date], date_to: Optional[date], dates: Optional[Collection[date]] = None
+) -> str:
+    """SQL conjuncts limiting match_date to the inclusive range and to ``dates`` (partition filters).
+
+    Empty without limits. ``dates`` must not be empty: the readers return before they build the filter.
+    """
     conditions = []
     if date_from is not None:
         conditions.append(f"AND match_date >= DATE '{date_from.isoformat()}'")
     if date_to is not None:
         conditions.append(f"AND match_date <= DATE '{date_to.isoformat()}'")
+    if dates is not None:
+        ordered = sorted(dates)
+        listed = ", ".join(f"DATE '{day.isoformat()}'" for day in ordered)
+        conditions.append(
+            f"AND match_date >= DATE '{ordered[0].isoformat()}' AND match_date <= DATE '{ordered[-1].isoformat()}'"
+            f" AND match_date IN ({listed})"
+        )
     return " ".join(conditions)
 
 
@@ -237,8 +337,14 @@ def read_bronze_state(
     storage_options: Optional[Dict[str, str]] = None,
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
+    dates: Optional[Collection[date]] = None,
 ) -> Dict[date, BronzeDateState]:
-    """Per match_date: last ingest_date and the (match_id, map_partition) set, within the date range if given."""
+    """Per match_date: last ingest_date and the (match_id, map_partition) set, within the date range if given.
+
+    With ``dates`` only those match_dates are read.
+    """
+    if dates is not None and not dates:
+        return {}
     if not _table_exists(bronze_table_path, storage_options):
         return {}
     path = _sql_quote(bronze_table_path)
@@ -250,7 +356,7 @@ def read_bronze_state(
                CAST({ingest} AS DATE) AS last_ingest_date
         FROM delta_scan('{path}')
         WHERE match_id IS NOT NULL AND map_partition IS NOT NULL AND match_date IS NOT NULL
-        {_match_date_filter(date_from, date_to)}
+        {_match_date_filter(date_from, date_to, dates)}
         GROUP BY 1, 2, 3
         """
     ).fetchall()
@@ -270,8 +376,14 @@ def read_silver_state(
     storage_options: Optional[Dict[str, str]] = None,
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
+    dates: Optional[Collection[date]] = None,
 ) -> Dict[date, SilverDateState]:
-    """Per match_date: day of the last build and the (match_id, map_partition) set, within the date range if given."""
+    """Per match_date: day of the last build and the (match_id, map_partition) set, within the date range if given.
+
+    With ``dates`` only those match_dates are read.
+    """
+    if dates is not None and not dates:
+        return {}
     if not _table_exists(silver_table_path, storage_options):
         return {}
     path = _sql_quote(silver_table_path)
@@ -281,7 +393,7 @@ def read_silver_state(
                CAST(max(transformation_timestamp) AS DATE) AS built_date
         FROM delta_scan('{path}')
         WHERE match_id IS NOT NULL AND map_partition IS NOT NULL AND match_date IS NOT NULL
-        {_match_date_filter(date_from, date_to)}
+        {_match_date_filter(date_from, date_to, dates)}
         GROUP BY 1, 2, 3
         """
     ).fetchall()
@@ -297,9 +409,17 @@ def read_silver_state(
 
 
 def read_latest_silver_build(
-    con, silver_table_path: str, storage_options: Optional[Dict[str, str]] = None
+    con,
+    silver_table_path: str,
+    storage_options: Optional[Dict[str, str]] = None,
+    dates: Optional[Collection[date]] = None,
 ) -> Optional[date]:
-    """Day of the latest silver build over the whole table (None for a missing or empty table)."""
+    """Day of the latest silver build over the whole table (None for a missing or empty table).
+
+    With ``dates`` only those match_dates are read: pass the dates that can hold the latest build.
+    """
+    if dates is not None and not dates:
+        return None
     if not _table_exists(silver_table_path, storage_options):
         return None
     path = _sql_quote(silver_table_path)
@@ -308,6 +428,7 @@ def read_latest_silver_build(
         SELECT CAST(max(transformation_timestamp) AS DATE)
         FROM delta_scan('{path}')
         WHERE match_id IS NOT NULL AND map_partition IS NOT NULL AND match_date IS NOT NULL
+        {_match_date_filter(None, None, dates)}
         """
     ).fetchone()
     return row[0] if row else None
@@ -316,6 +437,124 @@ def read_latest_silver_build(
 def _day_of_epoch_us(microseconds: int) -> date:
     """The UTC date of a timestamp given in microseconds since the epoch."""
     return (datetime(1970, 1, 1) + timedelta(microseconds=microseconds)).date()
+
+
+def _day_of_statistic(value: Any) -> Optional[date]:
+    """The calendar day of a date or timestamp statistic (None when the file has none)."""
+    if isinstance(value, datetime):
+        return value.date()
+    return value if isinstance(value, date) else None
+
+
+def _read_add_actions(path: str, storage_options: Optional[Dict[str, str]]) -> Dict[str, list]:
+    """The flattened add actions of the table as lists per column; empty for a missing table or one without files."""
+    if not _table_exists(path, storage_options):
+        return {}
+    import pyarrow as pa
+    from deltalake import DeltaTable
+
+    actions = pa.table(DeltaTable(path, storage_options=storage_options).get_add_actions(flatten=True))
+    return actions.to_pydict() if actions.num_rows else {}
+
+
+def _files_by_date(actions: Mapping[str, list], statistic: str) -> Optional[Dict[date, Tuple[date, Optional[date]]]]:
+    """Per match_date: the UTC day of the newest file and the day of the largest ``statistic`` over its files.
+
+    The statistic is None for a date when any file of it has none. None for the whole result when the table is
+    not partitioned by match_date (the log then says nothing about dates).
+    """
+    days = actions.get(PARTITION_COLUMN)
+    if days is None:
+        return None
+    statistics = actions.get(f"max.{statistic}") or [None] * len(days)
+    newest: Dict[date, int] = {}
+    largest: Dict[date, date] = {}
+    unknown = set()
+    for day, written_ms, value in zip(days, actions["modification_time"], statistics):
+        if day is None:
+            continue
+        if isinstance(day, str):
+            day = date.fromisoformat(day)
+        newest[day] = max(newest.get(day, written_ms), written_ms)
+        stat_day = _day_of_statistic(value)
+        if stat_day is None:
+            unknown.add(day)
+        else:
+            largest[day] = max(largest.get(day, stat_day), stat_day)
+    return {
+        day: (_day_of_epoch_us(written_ms * 1000), None if day in unknown else largest[day])
+        for day, written_ms in newest.items()
+    }
+
+
+def read_bronze_files(
+    bronze_table_path: str, storage_options: Optional[Dict[str, str]] = None
+) -> Optional[Dict[date, BronzeDateFiles]]:
+    """Per match_date: what the add actions of the bronze log say (no data file is read).
+
+    None when the log cannot say it (the table is not partitioned by match_date); empty for a missing table.
+    """
+    actions = _read_add_actions(bronze_table_path, storage_options)
+    if not actions:
+        return {}
+    per_date = _files_by_date(actions, "ingest_date")
+    if per_date is None:
+        return None
+    return {day: BronzeDateFiles(written, ingested) for day, (written, ingested) in per_date.items()}
+
+
+def read_silver_files(
+    silver_table_path: str, storage_options: Optional[Dict[str, str]] = None
+) -> Optional[Dict[date, SilverDateFiles]]:
+    """Per match_date: what the add actions of the silver log say (no data file is read).
+
+    None when the log cannot say it (the table is not partitioned by match_date); empty for a missing table.
+    """
+    actions = _read_add_actions(silver_table_path, storage_options)
+    if not actions:
+        return {}
+    per_date = _files_by_date(actions, "transformation_timestamp")
+    if per_date is None:
+        return None
+    return {
+        day: SilverDateFiles(None if built is None else built - STATS_MARGIN)
+        for day, (_, built) in per_date.items()
+    }
+
+
+def latest_build_from_files(silver: Mapping[date, SilverDateFiles]) -> Optional[date]:
+    """A lower bound of the day of the latest silver build, from the log (None: no date; unknown: NO_STATISTICS_DAY)."""
+    built = [files.last_built for files in silver.values()]
+    if not built:
+        return None
+    if any(day is None for day in built):
+        return NO_STATISTICS_DAY
+    return max(built)
+
+
+def latest_build_lower_bound(
+    silver: Mapping[date, SilverDateFiles], latest_deferral: Optional[date]
+) -> Optional[date]:
+    """A lower bound of the day of the latest build anywhere: the silver files and the day of the latest deferral row.
+
+    ``NO_STATISTICS_DAY`` when the files cannot tell, whatever the deferral says; None when nothing was built.
+    """
+    built = latest_build_from_files(silver)
+    if built == NO_STATISTICS_DAY:
+        return built
+    return max((day for day in (built, latest_deferral) if day is not None), default=None)
+
+
+def latest_build_dates(silver: Mapping[date, SilverDateFiles]) -> Optional[List[date]]:
+    """The match_dates of silver that can hold the latest build (None: any of them, the log cannot tell).
+
+    The statistics are within STATS_MARGIN of the exact day on either side, so a date whose lower bound is more
+    than twice the margin below the newest lower bound cannot hold the latest build.
+    """
+    latest = latest_build_from_files(silver)
+    if latest is None or latest == NO_STATISTICS_DAY:
+        return None
+    return sorted(day for day, files in silver.items() if files.last_built + 2 * STATS_MARGIN >= latest)
 
 
 def read_deferred_rows(
@@ -392,6 +631,11 @@ def build_argument_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--match-date-from", default=None)
     parser.add_argument("--match-date-to", default=None)
+    parser.add_argument(
+        "--full-read",
+        action="store_true",
+        help="Compare every date of both tables by reading them, without the Delta metadata shortcut",
+    )
     parser.add_argument("--duckdb-threads", type=int, default=2)
     parser.add_argument("--duckdb-memory-limit", default=None)
     parser.add_argument("--duckdb-temp-directory", default=None)
@@ -473,29 +717,60 @@ def main(argv: Optional[List[str]] = None, *, environ: Optional[Mapping[str, str
     )
     date_from = date.fromisoformat(args.match_date_from) if args.match_date_from else None
     date_to = date.fromisoformat(args.match_date_to) if args.match_date_to else None
-    bronze = read_bronze_state(con, bronze_path, storage_options, date_from, date_to)
-    silver = read_silver_state(con, silver_path, storage_options, date_from, date_to)
     deferred: List[DeferredMap] = []
     if repository is not None:
         rows = read_deferred_rows(con, deferred_path, storage_options, date_from, date_to)
         verdicts = match_deferral.judge_stored_maps(rows, repository, identity.import_shared_identity_api(config))
         deferred = deferred_maps(rows, verdicts)
+
+    @functools.lru_cache(maxsize=None)
+    def latest_deferral() -> Optional[date]:
+        return read_latest_deferral(con, deferred_path, storage_options)
+
+    bronze_files = None if args.full_read else read_bronze_files(bronze_path, storage_options)
+    silver_files = None if args.full_read else read_silver_files(silver_path, storage_options)
+    from_metadata = bronze_files is not None and silver_files is not None
+    bounded = date_from is not None or date_to is not None
+    if from_metadata:
+
+        def latest_build_by_files() -> Optional[date]:
+            return latest_build_lower_bound(silver_files, latest_deferral() if repository is not None else None)
+
+        candidates = candidate_dates(
+            bronze_files,
+            silver_files,
+            args.mode,
+            date_from,
+            date_to,
+            latest_build=latest_build_by_files,
+            deferred_dates=[held.match_date for held in deferred],
+        )
+        bronze = read_bronze_state(con, bronze_path, storage_options, date_from, date_to, dates=candidates)
+        silver = read_silver_state(con, silver_path, storage_options, date_from, date_to, dates=candidates)
+        latest_dates = latest_build_dates(silver_files)
+        logger.info(
+            "Window selection from Delta metadata: %d dates to compare of %d bronze and %d silver dates",
+            len(candidates), len(bronze_files), len(silver_files),
+        )
+    else:
+        bronze = read_bronze_state(con, bronze_path, storage_options, date_from, date_to)
+        silver = read_silver_state(con, silver_path, storage_options, date_from, date_to)
+        latest_dates = None
     released = sorted({match_id for match_id, _ in released_matches(bronze, deferred, date_from, date_to)})
 
     def latest_build_of_the_table() -> Optional[date]:
-        days_built = [read_latest_silver_build(con, silver_path, storage_options)]
+        days_built = [read_latest_silver_build(con, silver_path, storage_options, dates=latest_dates)]
         if repository is not None:
-            days_built.append(read_latest_deferral(con, deferred_path, storage_options))
+            days_built.append(latest_deferral())
         return max((day for day in days_built if day is not None), default=None)
 
-    bounded = date_from is not None or date_to is not None
     days = select_dates(
         bronze,
         silver,
         args.mode,
         date_from,
         date_to,
-        latest_build_anywhere=latest_build_of_the_table if bounded else None,
+        latest_build_anywhere=latest_build_of_the_table if bounded or from_metadata else None,
         deferred=deferred,
     )
     ranges = to_ranges(days)

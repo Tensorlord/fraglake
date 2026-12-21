@@ -7,7 +7,7 @@ models:
       from ~2s position samples (alive players only, FLOOR(round_time_from_freeze_end/2)
       dedup bucket). Grain is one row per (team_hltv_id, player_steam_id, map_name,
       side, match_date, x_bin, y_bin). Incremental append partitioned by match_date;
-      window vars required on every build (window_start_date, window_end_date).
+      the window is required on every build (DBT_WINDOW_START_DATE, DBT_WINDOW_END_DATE).
     columns:
       - name: team_hltv_id
         description: Canonical HLTV team identifier; primary grain key for team dimension.

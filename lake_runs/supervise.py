@@ -97,6 +97,8 @@ def supervise(
             record()
             print(f"step {step.name} started, log {row['log']}", flush=True)
             code = _run_step(step, layout.run_dir / row["log"], redact, command(step.argv))
+            for directory in step.discards:
+                shutil.rmtree(directory, ignore_errors=True)
             row.update(
                 state=status.SUCCEEDED if code == 0 else status.FAILED,
                 exit_code=code,

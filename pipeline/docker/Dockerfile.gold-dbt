@@ -15,6 +15,13 @@
 # COPY paths below are resolved relative to the gold project root and the only
 # input pulled from context is requirements-dbt.txt (single source of truth for
 # pinned versions -- do not duplicate the pins here).
+#
+# SILVER_IMAGE is the silver run image of the same release: a lake run that builds silver and then
+# gold runs in this image and takes silver's libraries, at silver's versions, from
+# /opt/silver-venv. Their pins stay in silver/docker/Dockerfile.
+ARG SILVER_IMAGE
+FROM ${SILVER_IMAGE} AS silver
+
 FROM python:3.12-slim
 
 # git is one of dbt's "Required dependencies" checks (`dbt debug`) and is
@@ -45,6 +52,14 @@ c.execute('INSTALL delta'); c.execute('LOAD delta'); \
 c.execute('INSTALL postgres'); c.execute('LOAD postgres'); \
 c.close(); \
 print('DuckDB httpfs/delta/postgres extensions pre-baked OK')"
+
+# ---------------------------------------------------------------------------
+# The silver libraries and their DuckDB extensions (another DuckDB version, so
+# another subdirectory), apart from the gold stack above.
+# ---------------------------------------------------------------------------
+RUN python -m venv /opt/silver-venv
+COPY --from=silver /usr/local/lib/python3.12/site-packages/ /opt/silver-venv/lib/python3.12/site-packages/
+COPY --from=silver /root/.duckdb/extensions/ /root/.duckdb/extensions/
 
 # Run containers may use a non-root user whose HOME links to these extensions.
 RUN chmod 755 /root && chmod -R a+rX /root/.duckdb

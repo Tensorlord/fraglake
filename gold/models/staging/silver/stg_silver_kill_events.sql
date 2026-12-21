@@ -4,7 +4,7 @@ WITH date_pruned AS (
     SELECT *
     FROM {{ source('silver', 'kill_events') }}
     WHERE
-        {% if var('window_start_date', none) is not none and var('window_end_date', none) is not none -%}
+        {% if gold_window_is_set() -%}
         {{ gold_scope_predicate(none) }}
         {%- else -%}
         true

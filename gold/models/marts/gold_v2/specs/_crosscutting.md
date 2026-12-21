@@ -14,13 +14,18 @@ need card-specific parameters.
   ONLY → `registered_refs()` → `relation_to_arrow()` → `write_gold_delta(replace_predicate =
   "match_date >= DATE '<start>' AND match_date <= DATE '<end>'")` (`delta_writer.py:239-301`).
   Window re-runs are idempotent (delete-window-then-append via predicate overwrite).
-- **Silver is touched ONLY inside `int_*` SQL intermediates** via `source('silver', …)` +
+- **Silver is touched ONLY inside `int_*` SQL intermediates** via `source('silver_window', …)` +
   `gold_scope_predicate` (DD16). Never hand-inline `delta_scan` strings. Mart-local scoped reads
   that no shared int covers (e.g. damage/flash/economy/grenade/weapon_fire event scans, position
   sampling) live in mart-local sibling SQL intermediates named `int_<mart>_<source>_scoped.sql`
-  following every int rule below (base_rounds sibling pattern, plan §4).
+  following every int rule below (base_rounds sibling pattern, plan §4). The few gold_v2 data
+  tests that read silver (`dq_kills_before_live_start`, `dq_map_partition_within_best_of`) read the
+  same `silver_window` relations with `gold_scope_predicate` (the window is required); a test
+  tagged gold_v2 never reads the `silver` source.
 - DuckDB dialect: `arg_max`/`arg_min` (NOT `max_by`/`min_by`), `sha256` returns lowercase hex,
-  `CAST(... AS DOUBLE)` before any division. `DBT_THREADS=1` (single writer).
+  `CAST(... AS DOUBLE)` before any division. With `DBT_THREADS` above 1 models run concurrently:
+  each terminal writes its own table (its own `model_name`, so its own write lock) and no two
+  python models register relations under the same prefix.
 - Explicit OVH bucket defaults (DD18) — v2 must not inherit the repo's MinIO defaults.
 
 ## Partition pruning — pushdown invariant
@@ -92,17 +97,19 @@ contract, not the code, was wrong).
 ## DQ conventions (window-scoped, plan §4 + M2 recipe step 4)
 
 - Every target: `schema_contract` (every column, exact type — DESCRIBEs the on-disk Delta,
-  duckdb target only), `no_rejected_map_leakage` (gold side windowed via
-  `gold_scope_predicate_optional`; the rejected-keys relation `gold_rejected_maps_keys`
+  duckdb target only), `no_rejected_map_leakage_windowed` (both sides windowed via
+  `gold_scope_predicate`; the rejected-keys relation `int_rejected_map_keys`
   (silver rejection reasons `blank_clan_identity`, `partition_out_of_range`, `no_usable_round`, `foreign_demo`, `overlapping_recordings`, `no_state_tables`, `duplicate_recording`, `mislabelled_map_name`, `mislabelled_player_side` and `unresolved_player`, plus maps with
-  `round_events.map_incomplete`) stays deliberately UNWINDOWED), column-level
+  `round_events.map_incomplete`) holds the rejected maps of the window only: every map has
+  one `match_date`, so it equals the legacy unwindowed `gold_rejected_maps_keys` restricted
+  to the window), column-level
   `not_null` / `accepted_values`, and `identity_canonical_coverage` (rates-only thresholds,
   never row counts) where the card carries hltv ids.
 - **Tests MUST be window-scoped** — source-level tests compile to unpartitioned full scans and
   are rejected. v2 DQ suite runs separately from the frozen legacy baseline (PASS=415/WARN=4
   stays the legacy reference).
 - Rejected and incomplete maps anti-join: `NOT EXISTS` on `(match_id, map_partition)` against
-  `gold_rejected_maps_keys`, applied in `int_round_base` so every mart inherits it.
+  `int_rejected_map_keys`, applied in `int_round_base` so every mart inherits it.
 
 ## Known structural caveats to restate where relevant
 

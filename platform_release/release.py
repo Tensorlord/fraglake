@@ -27,7 +27,7 @@ from pathlib import Path, PurePosixPath
 from lake_runs.launch import RUN_LABEL
 from platform_release import airflow_host_env, host_facts
 from platform_release.host_config import RELEASES_DIR, HostConfig
-from platform_release.images import AIRFLOW, IMAGE_BUILDS, image_name, image_tag
+from platform_release.images import AIRFLOW, IMAGE_BUILDS, ImageBuild, image_name, image_tag
 from platform_release.release_layers import Layer
 from platform_release.release_manifest import (
     MANIFEST_FILE,
@@ -242,10 +242,20 @@ def layer_command(
     )
 
 
+def _build_command(paths: HostPaths, build: ImageBuild) -> str:
+    arguments = "".join(
+        f"--build-arg {_q(f'{name}={image_name(base.repository, paths.release_id)}')} "
+        for name, base in build.image_arguments
+    )
+    return (
+        f"docker build -t {_q(image_name(build.repository, paths.release_id))} "
+        f"-f {_q(paths.release / build.dockerfile)} {arguments}{_q(paths.release / build.context)}"
+    )
+
+
 def build_commands(paths: HostPaths, stack: StackDefinition = StackDefinition()) -> list[str]:
     return [
-        f"docker build -t {_q(image_name(build.repository, paths.release_id))} "
-        f"-f {_q(paths.release / build.dockerfile)} {_q(paths.release / build.context)}"
+        _build_command(paths, build)
         for build in IMAGE_BUILDS
         if not (build == AIRFLOW and stack.builds_its_image)
     ]

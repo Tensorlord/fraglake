@@ -1,14 +1,14 @@
 {#
   Full-history-safe wrapper around gold_scope_predicate. Emits the windowed
-  match_date predicate when window vars are supplied (per-window runs), else
-  `true` so the same SQL runs over full history (e.g. the rebuild's final
-  `dbt test --select +tag:gold`, which passes no vars). Mirrors the guard in
+  match_date predicate when the window is set (per-window runs, see
+  gold_window.sql), else `true` so the same SQL runs over full history (e.g. the
+  rebuild's final `dbt test --select +tag:gold`, which sets no window). Mirrors the guard in
   the staging views (stg_silver_player_states).
   Use ONLY in tests / full-history-safe relations — NOT in the incremental
-  marts, whose pre_hooks intentionally require window vars.
+  marts, which intentionally require the window.
 #}
 {% macro gold_scope_predicate_optional(alias=None) -%}
-    {%- if var('window_start_date', none) is not none and var('window_end_date', none) is not none -%}
+    {%- if gold_window_is_set() -%}
         {{ gold_scope_predicate(alias) }}
     {%- else -%}
         true

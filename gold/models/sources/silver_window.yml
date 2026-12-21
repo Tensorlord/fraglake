@@ -1,0 +1,35 @@
+version: 2
+
+sources:
+  - name: silver_window
+    description: >
+      The window slice of the silver tables the gold_v2 int models read, one local DuckDB table
+      per silver table. The run driver builds them before the int phase
+      (gold_pipeline/silver_window_prefetch.py): each silver table is read once from its source
+      (the lake, or a local directory handed to the run), limited to the window's match_date range
+      and to the columns the int models and data tests use, all tables at the same time.
+      The int models and the gold_v2 data tests that read silver read these relations instead of
+      delta_scan of silver, so no node pays the Delta snapshot latency of the lake. The list of tables and columns lives in
+      gold_pipeline/silver_window_prefetch.py (SILVER_WINDOW_COLUMNS); a test pins this list
+      against it and the columns against the compiled models.
+    # Created in the run's own DuckDB file by the driver, not by a model: a source has no
+    # external_location, so it renders as the local relation silver_window.<table>.
+    schema: silver_window
+    tables:
+      - name: match_metadata
+      - name: round_events
+      - name: freeze_events
+      - name: kill_events
+      - name: damage_events
+      - name: flash_events
+      - name: economy_events
+      - name: team_states
+      - name: player_states
+      - name: team_event_states
+      - name: player_event_states
+      - name: event_state_availability
+      - name: grenade_events
+      - name: weapon_fire_events
+      - name: bomb_plant_events
+      - name: bomb_defuses
+      - name: dq_rejected_maps

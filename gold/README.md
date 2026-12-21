@@ -80,20 +80,31 @@ are Python models that `ref()` only other gold_v2 models, convert the relation t
 - **Event-state routing by capture, not by date.** Rounds on maps whose event-state snapshots were captured
   use exact boundary states; other rounds fall back to sampled tick states. The decision is read per map
   from `silver.event_state_availability`.
-- **One exclusion rule.** `gold_rejected_maps_keys` is the single, unwindowed key set of rejected and
-  incomplete maps; the round spine anti-joins it so every mart inherits the exclusion, and a leakage test
-  checks every mart against the same set.
+- **One exclusion rule.** `int_rejected_map_keys` is the single key set of rejected and
+  incomplete maps of the window (the legacy `gold_rejected_maps_keys` holds all history and serves the legacy
+  marts); the round spine anti-joins it so every mart inherits the exclusion, and a leakage test checks every
+  mart against the same set.
 - **Deterministic windows.** Window functions over shared keys carry a total `ORDER BY`, because ties would
   otherwise follow thread scheduling and make two identical builds differ.
 
 ## Windowed, idempotent builds
 
 Gold is built one date window at a time (7 days, 8 inclusive, by default) by
-[`scripts/rebuild_gold_v2_dbt_weekly.py`](scripts/rebuild_gold_v2_dbt_weekly.py). For each window it runs two
-dbt processes against the same DuckDB file: the intermediates, then the terminal marts. Terminal models
-write with a predicate overwrite (`match_date` inside the window), so re-running a window replaces exactly
-its own days. There is therefore no accumulated state and no full-refresh path. dbt runs with one thread
-because concurrent Delta writes from one node are not safe.
+[`scripts/rebuild_gold_v2_dbt_weekly.py`](scripts/rebuild_gold_v2_dbt_weekly.py). For each window it runs one
+dbt process that builds the intermediates and the terminal marts; on a Windows host it runs two processes against
+the same DuckDB file (intermediates, then marts), because one process crashes there. Terminal models write with a
+predicate overwrite (`match_date` inside the window), so re-running a window replaces exactly its own days. There is
+therefore no accumulated state and no full-refresh path. `--threads` (default: `DBT_THREADS`, else 1) builds and
+writes independent models at the same time; a lake run takes the number from the host configuration
+(`gold_dbt_threads`). A model that fails to write fails the run.
+
+Before the intermediates of a window, the driver reads each silver table they use once, limited to the
+window's dates and to the columns the models use, all tables at the same time, into the run's DuckDB file
+(`DBT_DUCKDB_PATH`; [`gold_pipeline/silver_window_prefetch.py`](gold_pipeline/silver_window_prefetch.py)). The
+intermediates, and the gold_v2 data tests that read silver, read those local tables through the dbt source
+`silver_window`, so no node of the chain pays a Delta snapshot load of the lake. Those tests require the window,
+like the key model they read (`int_rejected_map_keys`): without a window they fail at compile.
+`--silver-source-dir DIR` reads the silver tables from local Delta tables (`DIR/<table>`) instead of the lake.
 
 `dbt_project.yml` creates the DuckDB S3 secret on start from the shared `OVH_S3_*` environment contract,
 scoped to the bucket prefix so that a stray ambient secret on the host cannot win the lookup. Silver's

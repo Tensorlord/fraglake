@@ -46,7 +46,6 @@ cdf:
   offsets_table: "cdf_offsets"
   starting_version: 0
   change_types: ["insert", "update_postimage"]
-  date_batch_write_mode_default: "whole_window"
 
 # =============================================================================
 # POSTGRESQL ENRICHMENT CONFIGURATION (OPTIONAL FOR LOCAL)
@@ -187,7 +186,6 @@ entities:
     enabled: true
     bronze_source_name: "event_index"
     grain: "one row per match_id, map_partition, and event_id"
-    date_batch_write_mode: "by_day"
     partition_columns: ["match_date"]
     deduplication_keys: ["match_id", "map_partition", "event_id"]
     merge_keys: ["match_id", "map_partition", "event_id"]
@@ -221,7 +219,6 @@ entities:
     enabled: true
     bronze_source_name: "player_event_states"
     grain: "one row per event_id and steam_id_64"
-    date_batch_write_mode: "by_day"
     partition_columns: ["match_date"]
     deduplication_keys: ["match_id", "map_partition", "event_id", "steam_id_64"]
     merge_keys: ["match_id", "map_partition", "event_id", "steam_id_64"]
@@ -280,7 +277,6 @@ entities:
     enabled: true
     bronze_source_name: "team_event_states"
     grain: "one row per event_id and team"
-    date_batch_write_mode: "by_day"
     partition_columns: ["match_date"]
     deduplication_keys: ["match_id", "map_partition", "event_id", "team"]
     merge_keys: ["match_id", "map_partition", "event_id", "team"]
@@ -333,7 +329,6 @@ entities:
     enabled: true
     bronze_source_name: "round_events"
     grain: "one row per match_id, map_partition, and match_date"
-    date_batch_write_mode: "by_day"
     partition_columns: ["match_date"]
     deduplication_keys: ["match_id", "map_partition", "match_date"]
     merge_keys: ["match_id", "map_partition", "match_date"]
@@ -412,7 +407,6 @@ entities:
   # --------------------------------------------------------------------------
   kill_events:
     enabled: true
-    date_batch_write_mode: "by_day"
     partition_columns: ["match_date"]
     deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "killer_steam_id", "victim_steam_id"]
     merge_keys: ["match_id", "map_partition", "round_num", "tick", "killer_steam_id", "victim_steam_id"]
@@ -461,7 +455,6 @@ entities:
   # --------------------------------------------------------------------------
   damage_events:
     enabled: true
-    date_batch_write_mode: "by_day"
     partition_columns: ["match_date"]
     deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "attacker_steam_id", "victim_steam_id", "weapon_type", "hit_group", "health_damage", "armor_damage", "health_remaining", "armor_remaining"]
     merge_keys: ["match_id", "map_partition", "round_num", "tick", "attacker_steam_id", "victim_steam_id", "weapon_type"]
@@ -597,7 +590,6 @@ entities:
   # --------------------------------------------------------------------------
   weapon_fire_events:
     enabled: true
-    date_batch_write_mode: "by_day"
     partition_columns: ["match_date"]
     deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "shooter_steam_id", "weapon_type", "ammo_in_clip", "ammo_reserve"]
     merge_keys: ["match_id", "map_partition", "round_num", "tick", "shooter_steam_id", "weapon_type"]
@@ -667,7 +659,6 @@ entities:
   # --------------------------------------------------------------------------
   player_states:
     enabled: true  # Disable for faster testing (large dataset)
-    date_batch_write_mode: "by_day"
     partition_columns: ["match_date"]
     deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "steam_id_64"]
     merge_keys: ["match_id", "map_partition", "round_num", "tick", "steam_id_64"]
@@ -719,7 +710,6 @@ entities:
   # --------------------------------------------------------------------------
   team_states:
     enabled: true  # Disable for faster testing
-    date_batch_write_mode: "whole_window"
     partition_columns: ["match_date"]
     deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "team"]
     merge_keys: ["match_id", "map_partition", "round_num", "tick", "team"]
@@ -753,7 +743,6 @@ entities:
   # --------------------------------------------------------------------------
   bomb_events:
     enabled: true
-    date_batch_write_mode: "by_day"
     partition_columns: ["match_date"]
     deduplication_keys: ["match_id", "map_partition", "round_num", "tick", "event_type", "player_steam_id", "bomb_site_code", "start_tick", "end_tick"]
     merge_keys: ["match_id", "map_partition", "round_num", "tick", "event_type", "player_steam_id", "plant_attempt_id"]

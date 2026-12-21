@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # run_silver_window.sh — cs-silver container entrypoint
 #
-# Runs the proven DuckDB silver recipe (A1 then A2) for a date window with
-# bounded resources and 8x idempotent retry per phase.
+# Runs the DuckDB silver build for a date window in one process, with bounded
+# resources and 8x idempotent retry of the whole run. The process builds
+# economy_events first (SteamID authority: bronze) and then every other entity
+# (authority: the economy_events silver table written by this run), so identity
+# setup, match_metadata and the registries run once.
 #
 # Required environment variables:
 #   MATCH_DATE_FROM          Start date (inclusive), e.g. 2026-06-22
@@ -25,6 +28,11 @@
 # one SILVER_SELECTION_JSON=... line and exits; nothing is written to the lake.
 # With identity_resolution.defer_unresolved_matches on it also judges the
 # deferred matches again, so it needs IDENTITY_RESOLUTION_POSTGRES_DSN.
+#
+# Optional:
+#   SILVER_WINDOW_COPY_DIRECTORY  Local directory that gets the written window too,
+#                            one Delta table per output table; gold reads it instead
+#                            of the lake when it runs next in the same lake run.
 #
 # Optional (identity resolution — provide for enriched output):
 #   CS_IDENTITY_PACKAGE_PATH  Path to CS_data_pipeline repo root
@@ -98,9 +106,10 @@ echo "    SILVER_OUTPUT_PREFIX=${SILVER_OUTPUT_PREFIX}"
 # keeps example-lake-bucket from matching the example-legacy-lake-bucket rule. This is a
 # no-op when OVH_S3_BUCKET=example-legacy-lake-bucket.
 #
-# It also sets delta.silver_base_path to SILVER_OUTPUT_PREFIX: Phase A2 reads
-# the steam id authority from that root, and writes that ignore --output fall
-# back to it, so a scratch run must not keep the live root there.
+# It also sets delta.silver_base_path to SILVER_OUTPUT_PREFIX: the entities that
+# read the economy_events silver table as steam id authority find it under that
+# root, and writes that ignore --output fall back to it, so a scratch run must
+# not keep the live root there.
 # ---------------------------------------------------------------------------
 ORIGINAL_CONFIG="${SILVER_CONFIG_FILE:-/opt/silver/pipeline/config_local.yaml}"
 PATCHED_CONFIG="/tmp/config_local_container.yaml"
@@ -138,6 +147,9 @@ KNOBS="--duckdb-threads ${DUCKDB_THREADS} \
     --duckdb-temp-directory ${DUCKDB_TEMP_DIRECTORY} \
 \
     --output ${SILVER_OUTPUT_PREFIX}"
+if [ -n "${SILVER_WINDOW_COPY_DIRECTORY:-}" ]; then
+    KNOBS="${KNOBS} --window-copy-directory ${SILVER_WINDOW_COPY_DIRECTORY}"
+fi
 
 # ---------------------------------------------------------------------------
 # Date selection: no write to the lake, no phases run.
@@ -157,36 +169,38 @@ if [ -n "${SILVER_SELECT_MODE:-}" ]; then
         ${CONFIG_FLAG}
 fi
 
-A2_ENTITIES="kill_events damage_events flash_events grenade_events weapon_fire_events \
+# economy_events is the SteamID authority source: it is built from the bronze
+# authority, every other entity reads the silver table this run writes.
+# match_metadata is prepended and dq_rejected_maps is moved last by the runner.
+ENTITIES="economy_events kill_events damage_events flash_events grenade_events weapon_fire_events \
     player_states player_event_states event_state_availability team_states \
     team_event_states event_index bomb_events round_events freeze_events dq_rejected_maps"
 
 # ---------------------------------------------------------------------------
-# run_phase <name> <entities> <authority_layer>
-#   Retries up to 8 times; returns 0 on first success, 1 after 8 failures.
+# run_window
+#   One local_runner process for the whole window. Retries up to 8 times (the
+#   run is idempotent); returns 0 on first success, 1 after 8 failures.
 # ---------------------------------------------------------------------------
-run_phase() {
-    local name="$1"
-    local entities="$2"
-    local alayer="$3"
+run_window() {
     local attempt
 
     for attempt in 1 2 3 4 5 6 7 8; do
-        echo "  [${name} ${MATCH_DATE_FROM}..${MATCH_DATE_TO}] attempt ${attempt}/8"
+        echo "  [run ${MATCH_DATE_FROM}..${MATCH_DATE_TO}] attempt ${attempt}/8"
         # shellcheck disable=SC2086
         python -m pipeline.local_runner \
             --engine duckdb \
-            --entities ${entities} \
+            --entities ${ENTITIES} \
             --steam-id-authority-source economy_events \
-            --steam-id-authority-layer "${alayer}" \
+            --steam-id-authority-layer silver \
+            --steam-id-authority-layer-for economy_events=bronze \
             --match-date-from "${MATCH_DATE_FROM}" \
             --match-date-to   "${MATCH_DATE_TO}" \
             ${KNOBS} \
             ${CONFIG_FLAG}
         local rc=$?
-        echo "    ${name} attempt ${attempt} -> exit ${rc}"
+        echo "    attempt ${attempt} -> exit ${rc}"
         if [ "${rc}" -eq 0 ]; then
-            echo "  [${name}] SUCCEEDED on attempt ${attempt}"
+            echo "  [run] SUCCEEDED on attempt ${attempt}"
             return 0
         fi
         if [ "${attempt}" -lt 8 ]; then
@@ -199,21 +213,9 @@ run_phase() {
     return 1
 }
 
-# ---------------------------------------------------------------------------
-# Phase A1: economy_events, authority bronze
-# ---------------------------------------------------------------------------
-echo "--- Phase A1 (economy_events / authority=bronze) ---"
-if ! run_phase "A1" "economy_events" "bronze"; then
-    echo "SILVER_A1_FAILED for window ${MATCH_DATE_FROM}..${MATCH_DATE_TO}"
-    exit 1
-fi
-
-# ---------------------------------------------------------------------------
-# Phase A2: all other silver entities, authority silver
-# ---------------------------------------------------------------------------
-echo "--- Phase A2 (15 entities incl. dq_rejected_maps, run last / authority=silver) ---"
-if ! run_phase "A2" "${A2_ENTITIES}" "silver"; then
-    echo "SILVER_A2_FAILED for window ${MATCH_DATE_FROM}..${MATCH_DATE_TO}"
+echo "--- Silver run (economy_events / authority=bronze, then 15 entities incl. dq_rejected_maps, run last / authority=silver) ---"
+if ! run_window; then
+    echo "SILVER_RUN_FAILED for window ${MATCH_DATE_FROM}..${MATCH_DATE_TO}"
     exit 1
 fi
 

@@ -33,7 +33,7 @@ WITH bomb_plant_events_scoped AS (
         bpe.player_steam_id AS actor_steam_id,
         bpe.player_team_id AS actor_team_id,
         bpe.player_team AS actor_team
-    FROM {{ source('silver', 'bomb_plant_events') }} AS bpe
+    FROM {{ source('silver_window', 'bomb_plant_events') }} AS bpe
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON bpe.match_id = rs.match_id
         AND bpe.map_partition = rs.map_partition

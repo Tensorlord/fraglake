@@ -19,7 +19,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from lake_runs import launch, status
-from lake_runs.spec import SELECT_MODES, RunSpec, SpecError, parse_window
+from lake_runs.spec import (
+    GOLD_KINDS,
+    SELECT_MODES,
+    WINDOW_KINDS,
+    RunSpec,
+    SpecError,
+    parse_window,
+)
 from lake_runs.targets import TargetError
 from platform_release.host_config import ConfigError, HostConfig, load_host_config
 
@@ -48,16 +55,22 @@ def build_parser() -> argparse.ArgumentParser:
         "silver": kinds.add_parser("silver", help="silver windows from bronze"),
         "select": kinds.add_parser("select", help="read-only: which dates silver has to build"),
         "gold": kinds.add_parser("gold", help="gold_v2 windows from silver"),
+        "silver-gold": kinds.add_parser(
+            "silver-gold", help="silver windows from bronze, then gold_v2 of each from them"
+        ),
         "replay": kinds.add_parser("replay", help="read-only ground-truth replay of silver"),
     }
     for sub in parsers.values():
         sub.add_argument("--dry-run", action="store_true", help="print the container command only")
-    for kind in ("silver", "gold"):
+    for kind in WINDOW_KINDS:
         parsers[kind].add_argument("--scratch", help="write under scratch/lake-runs/<NAME>/")
         parsers[kind].add_argument(
             "--write-live", metavar="PREFIX", help="write the live prefix, typed out"
         )
-    for kind in ("silver", "gold", "select"):
+    parsers["silver-gold"].add_argument(
+        "--write-live-gold", metavar="PREFIX", help="write the live gold_v2 prefix, typed out"
+    )
+    for kind in (*WINDOW_KINDS, "select"):
         parsers[kind].add_argument(
             "--window",
             action="append",
@@ -69,9 +82,10 @@ def build_parser() -> argparse.ArgumentParser:
         parsers[kind].add_argument(
             "--silver", dest="silver_source", help="read 'live' or 'scratch:NAME'"
         )
-    parsers["gold"].add_argument(
-        "--test", action="store_true", help="run the dbt tests of each window"
-    )
+    for kind in GOLD_KINDS:
+        parsers[kind].add_argument(
+            "--test", action="store_true", help="run the dbt tests of each window"
+        )
     parsers["select"].add_argument("--mode", choices=SELECT_MODES)
 
     query = commands.add_parser("status", help="state of one run, or of every run")
@@ -98,7 +112,8 @@ def _spec(args: argparse.Namespace, config: HostConfig, release_dir: Path) -> Ru
     scratch = getattr(args, "scratch", None)
     write_live = getattr(args, "write_live", None)
     silver_source = getattr(args, "silver_source", None)
-    resources = config.resources[launch.RESOURCE_SECTIONS[args.kind]]
+    resources, *later = [config.resources[name] for name in launch.RESOURCE_SECTIONS[args.kind]]
+    gold_resources = later[0] if later else None
     spec = RunSpec(
         run_id="",
         kind=args.kind,
@@ -109,13 +124,22 @@ def _spec(args: argparse.Namespace, config: HostConfig, release_dir: Path) -> Ru
         silver_source=silver_source,
         select_mode=getattr(args, "mode", None),
         gold_tests=getattr(args, "test", False),
+        dbt_threads=config.gold_dbt_threads if args.kind in GOLD_KINDS else None,
         duckdb_threads=resources.duckdb_threads,
         duckdb_memory_limit=resources.duckdb_memory_limit,
+        write_live_gold=getattr(args, "write_live_gold", None),
+        gold_duckdb_threads=gold_resources.duckdb_threads if gold_resources else None,
+        gold_duckdb_memory_limit=gold_resources.duckdb_memory_limit if gold_resources else None,
     )
     spec.validate()
     label = scratch or ("live" if write_live else silver_source.replace(":", "-"))
     timestamp = datetime.now(UTC).strftime("%Y%m%dt%H%M%Sz")
-    return dataclasses.replace(spec, run_id=f"{timestamp}-{args.kind}-{label}")
+    run_id = f"{timestamp}-{args.kind}-{label}"
+    # Runs that may run beside each other write different dates: the first one keeps two runs
+    # started within the same second apart.
+    if spec.windows:
+        run_id += f"-{spec.windows[0][0]}"
+    return dataclasses.replace(spec, run_id=run_id)
 
 
 def _print(document: dict) -> None:
@@ -143,10 +167,13 @@ def _start(args, config: HostConfig, release_dir: Path, docker: launch.Docker) -
         print(f"lake_runs: {document['error']}", file=sys.stderr)
         return EXIT_FAILED
     run_dir = launch.run_dir(config, spec.run_id)
+    written = {"write_prefix": spec.write_prefix}
+    if spec.gold_write_prefix is not None:
+        written["gold_write_prefix"] = spec.gold_write_prefix
     _print(
         {
             "run_id": spec.run_id,
-            "write_prefix": spec.write_prefix,
+            **written,
             "status": str(run_dir / "status.json"),
             "logs": str(run_dir / "logs"),
             "query": f"python3 -m lake_runs --config {args.config} status {spec.run_id}",

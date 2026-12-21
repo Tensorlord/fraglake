@@ -18,7 +18,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from platform_release import cli, host_facts, release
+from platform_release import airflow_host_env, cli, host_facts, release
 from platform_release.host_config import load_config
 from platform_release.release_layers import load_layers
 from platform_release.release_manifest import ReleaseManifest
@@ -276,6 +276,13 @@ def test_three_images_are_built_from_the_release_tagged_with_its_id(config):
         f"cs-lake-gold:{release_id}",
         f"cs-airflow:{release_id}",
     ]
+    # The gold image takes the silver libraries from the silver image built just before it.
+    assert shlex.split(builds[1])[5:] == [
+        f"{release_dir}/pipeline/docker/Dockerfile.gold-dbt",
+        "--build-arg",
+        f"SILVER_IMAGE=cs-lake-silver:{release_id}",
+        f"{release_dir}/gold",
+    ]
     assert shlex.split(builds[2])[5:] == [
         f"{release_dir}/pipeline/docker/Dockerfile.airflow",
         f"{release_dir}/pipeline",
@@ -325,12 +332,22 @@ def test_the_switch_writes_the_airflow_host_env_and_points_current_at_the_releas
         "DOCKER_GID": "107",
         "AIRFLOW_PARALLELISM": "8",
         "AIRFLOW_MAX_ACTIVE_TASKS_PER_DAG": "4",
+        "AIRFLOW_LAKE_RUNS_POOL_SLOTS": "1",
         "AIRFLOW_MEMORY_INIT": "1g",
         "AIRFLOW_MEMORY_APISERVER": "1g",
         "AIRFLOW_MEMORY_SCHEDULER": "3g",
         "AIRFLOW_MEMORY_DAG_PROCESSOR": "1g",
         "AIRFLOW_MEMORY_TRIGGERER": "512m",
     }
+
+
+def test_the_airflow_host_env_gives_the_lake_runs_pool_one_slot_per_concurrent_run(tmp_path):
+    path = tmp_path / "host.json"
+    path.write_text(json.dumps({**valid_config(BASE), "max_concurrent_runs": 3}), encoding="utf-8")
+
+    text = airflow_host_env.render(load_config(path), "a" * 40, "release-1")
+
+    assert "AIRFLOW_LAKE_RUNS_POOL_SLOTS=3" in text.splitlines()
 
 
 def test_the_stack_is_recreated_from_current_with_the_host_env(config):

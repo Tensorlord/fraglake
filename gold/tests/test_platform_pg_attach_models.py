@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import threading
+import time
 import traceback
 from pathlib import Path
 
@@ -230,3 +232,122 @@ def test_a_mirror_model_attaches_read_only_and_returns_the_declared_columns(
     assert table.num_rows == expected_rows
     (statement,) = con.attach_statements
     assert statement.startswith("ATTACH IF NOT EXISTS") and "READ_ONLY" in statement
+
+
+class SharedInstance:
+    """One DuckDB instance seen through several cursors, as dbt's threads see it.
+
+    An attached database belongs to the instance. The postgres extension's ``ATTACH IF NOT EXISTS``
+    checks the name, connects (slow), then creates the database; two cursors attaching at once both
+    pass the check and the second one fails with a binder error. The fake reproduces that window.
+    """
+
+    def __init__(self, ddl: list[str], *, attach_error: type[Exception] | None = None) -> None:
+        self.data = duckdb.connect(":memory:")
+        self.data.execute("ATTACH ':memory:' AS platform_pg")
+        self.data.execute("CREATE SCHEMA platform_pg.hltv_metadata_bronze")
+        for statement in ddl:
+            self.data.execute(statement)
+        self.attached = False
+        self.creations = 0
+        self.attach_statements: list[str] = []
+        self.attach_error = attach_error
+        self._guard = threading.Lock()
+
+    def attach(self, statement: str) -> None:
+        with self._guard:
+            self.attach_statements.append(statement)
+            if self.attach_error is not None:
+                dsn = statement.split("'", 1)[1].rsplit("'", 1)[0]
+                raise self.attach_error(f'IO Error: Unable to connect to Postgres at "{dsn}": refused')
+            already = self.attached
+        if already:
+            return
+        time.sleep(0.05)  # the connection to Postgres, between the name check and the creation
+        with self._guard:
+            if self.attached:
+                raise duckdb.BinderException("Database with name 'platform_pg' already exists")
+            self.attached = True
+            self.creations += 1
+
+    def cursor(self) -> "SharedCursor":
+        return SharedCursor(self)
+
+
+class SharedCursor:
+    def __init__(self, instance: SharedInstance) -> None:
+        self._instance = instance
+        self._cursor = instance.data.cursor()
+
+    def execute(self, sql: str):
+        if sql.startswith("ATTACH"):
+            self._instance.attach(sql)
+            return None
+        return self._cursor.execute(sql)
+
+    def sql(self, query: str):
+        return self._cursor.sql(query)
+
+
+def run_mirrors_in_parallel(instance: SharedInstance) -> dict[str, object]:
+    """Run the four mirror models at once, one thread and one cursor each, released together."""
+    cursors = {name: instance.cursor() for name in MIRROR_MODELS}
+    start = threading.Barrier(len(MIRROR_MODELS))
+    outcomes: dict[str, object] = {}
+
+    def run(name: str) -> None:
+        start.wait()
+        try:
+            outcomes[name] = load_model(name)(FakeDbt(), cursors[name])
+        except Exception as exc:  # noqa: BLE001 - the test inspects what each thread raised
+            outcomes[name] = exc
+
+    threads = [threading.Thread(target=run, args=(name,)) for name in MIRROR_MODELS]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert not any(thread.is_alive() for thread in threads)
+    return outcomes
+
+
+def test_the_mirror_models_run_on_parallel_threads_with_one_read_only_attach(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_environment(monkeypatch)
+    instance = SharedInstance(MIRROR_TABLES)
+
+    outcomes = run_mirrors_in_parallel(instance)
+
+    for name, (columns, expected_rows) in MIRROR_SCHEMAS.items():
+        table = outcomes[name]
+        assert not isinstance(table, Exception), f"{name}: {table!r}"
+        assert [(field.name, str(field.type)) for field in table.schema] == columns
+        assert table.num_rows == expected_rows
+    assert instance.creations == 1
+    assert instance.attach_statements  # every statement below is the read-only attach
+    assert all(
+        statement.startswith("ATTACH IF NOT EXISTS") and "READ_ONLY" in statement
+        for statement in instance.attach_statements
+    )
+
+
+def test_a_failed_attach_on_parallel_threads_hides_the_password_in_every_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_environment(monkeypatch)
+    instance = SharedInstance(MIRROR_TABLES, attach_error=duckdb.IOException)
+
+    outcomes = run_mirrors_in_parallel(instance)
+
+    assert set(outcomes) == set(MIRROR_MODELS)
+    for name, exc in outcomes.items():
+        assert isinstance(exc, PlatformPgConnectionError), f"{name}: {exc!r}"
+        rendered = "".join(
+            traceback.TracebackException.from_exception(exc, capture_locals=True).format()
+        )
+        for form in (PASSWORD, PASSWORD.replace("'", "''")):
+            assert form not in str(exc)
+            assert form not in rendered
+        assert exc.__cause__ is None
+        assert exc.__context__ is None

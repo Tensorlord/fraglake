@@ -20,19 +20,34 @@ version: 2
 # not_null_windowed / unique_combination_windowed / accepted_values_windowed —
 # macros/test_gold_v2_windowed.sql). NEVER a bare full-history test.
 #
-# OPERATIONAL NOTE — no_rejected_map_leakage refs gold_rejected_maps_keys (the
-# sanctioned UNWINDOWED rejected-keys relation, ~397 rows — a direct silver
-# dq_rejected_maps SSOT read into the LOCAL DuckDB file; it never touches the
-# frozen warehouse/gold/ Delta prefix). The v2 driver's `--select +tag:gold_v2`
-# pulls it in automatically (the leakage tests' ref makes it a selected
-# ancestor — verified on the 2026-02-20/03-10/03-20 window runs). Only a bare
-# `dbt test` against a FRESH DuckDB file needs it pre-built:
-#   dbt run --select gold_rejected_maps_keys --target duckdb
-# Without it the leakage tests fail on a missing relation — loudly, never
-# vacuously.
+# OPERATIONAL NOTE — no_rejected_map_leakage_windowed refs int_rejected_map_keys
+# (the rejected and incomplete maps of the run's window, built from window-scoped
+# reads of silver.dq_rejected_maps and silver.round_events). The v2 driver's
+# `--select +tag:gold_v2` pulls it in automatically (int_round_base refs it). The
+# legacy unwindowed gold_rejected_maps_keys is not part of the gold_v2 chain.
 # ============================================================================
 
 models:
+  - name: int_rejected_map_keys
+    description: >
+      Window-scoped key set of the maps gold excludes: (match_id, map_partition)
+      of every map of the window that silver.dq_rejected_maps rejects for a
+      configured reason or silver.round_events flags map_incomplete. Same keys as
+      the legacy unwindowed gold_rejected_maps_keys restricted to the window; every
+      gold_v2 reader (int_round_base anti-join, leakage tests) reads this one.
+    contract:
+      enforced: true
+    tests:
+      - unique_combination_windowed:
+          arguments:
+            column_names: [match_id, map_partition]
+          config:
+            tags: ['gold_v2', 'dq']
+    columns:
+      - {name: match_id, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: map_partition, data_type: BIGINT, tests: [not_null_windowed]}
+      - {name: match_date, data_type: DATE, tests: [not_null_windowed]}
+
   - name: int_round_base
     description: >
       v2 round skeleton: one non-rejected round in the window
@@ -48,7 +63,7 @@ models:
             column_names: [match_id, map_partition, round_num]
           config:
             tags: ['gold_v2', 'dq']
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
     columns:
@@ -98,7 +113,7 @@ models:
             column_names: [match_id, map_partition, round_num]
           config:
             tags: ['gold_v2', 'dq']
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
     columns:
@@ -123,7 +138,7 @@ models:
             column_names: [kill_event_key]
           config:
             tags: ['gold_v2', 'dq']
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
     columns:
@@ -336,7 +351,7 @@ models:
             column_names: [match_id, map_partition, round_num, player_steam_id]
           config:
             tags: ['gold_v2', 'dq']
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
     columns:

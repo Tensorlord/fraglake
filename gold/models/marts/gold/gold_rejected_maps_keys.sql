@@ -18,10 +18,10 @@
 
   WHY NOT windowed:
     This model selects the FULL rejected-key set unconditionally. The weekly rebuild
-    driver runs `dbt run --select +tag:gold --vars {window}` per window, which would
+    driver runs `dbt run --select +tag:gold` per window (the window in the environment), which would
     overwrite this table with only the current window's rejected maps (all zero for
     Jun windows since rejected maps are Jan24–May06). If this model were scoped, the
-    final no-vars `dbt test` would EXISTS-join an empty/stale keys table and PASS
+    final no-window `dbt test` would EXISTS-join an empty/stale keys table and PASS
     VACUOUSLY, missing earlier-window leaks. Windowing is applied on the gold SIDE
     inside the test macro (gold_scope_predicate_optional('g')), not here. The full key
     set is tiny (~397 rows) and cheap to rebuild every window.

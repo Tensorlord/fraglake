@@ -127,7 +127,7 @@ WITH team_event_states_scoped AS (
             COALESCE(tes.is_aborted_instance, false)
             OR COALESCE(tes.is_post_round, false)
         ) AS is_live_row
-    FROM {{ source('silver', 'team_event_states') }} AS tes
+    FROM {{ source('silver_window', 'team_event_states') }} AS tes
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON tes.match_id = rs.match_id
         AND tes.map_partition = rs.map_partition
@@ -152,7 +152,7 @@ team_states_scoped AS (
             COALESCE(ts.is_aborted_instance, false)
             OR COALESCE(ts.is_post_round, false)
         ) AS is_live_row
-    FROM {{ source('silver', 'team_states') }} AS ts
+    FROM {{ source('silver_window', 'team_states') }} AS ts
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON ts.match_id = rs.match_id
         AND ts.map_partition = rs.map_partition
@@ -251,7 +251,7 @@ freeze_end_markers_scoped AS (
             ),
             MIN(fe.tick)
         ) AS freeze_end_tick_raw
-    FROM {{ source('silver', 'freeze_events') }} AS fe
+    FROM {{ source('silver_window', 'freeze_events') }} AS fe
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON fe.match_id = rs.match_id
         AND fe.map_partition = rs.map_partition

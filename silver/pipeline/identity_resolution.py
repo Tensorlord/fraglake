@@ -19,6 +19,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 import duckdb
 import pyarrow as pa
 
+from . import window_sources
 from .config_loader import PipelineConfig
 from .duckdb_partition_normalization import normalize_map_partition_projection_exprs
 from .retry_utils import retry_with_backoff
@@ -259,9 +260,15 @@ def _create_bronze_source_view(
     match_date_end: Optional[str],
 ) -> str:
     path = _normalize_s3_path(config.get_bronze_table_path(entity_name))
-    rows = con.execute(
-        f"DESCRIBE SELECT * FROM delta_scan('{_sql_quote(path)}')"
-    ).fetchall()
+    # The window's rows of the table read for this run, when the run has them; else the lake.
+    relation = (
+        window_sources.source_relation(con, path, match_date_start, match_date_end)
+        if window_sources.is_active(con, match_date_start, match_date_end)
+        and window_sources.is_bronze_path(config.bronze.base_path, path)
+        else None
+    )
+    scan = relation if relation is not None else f"delta_scan('{_sql_quote(path)}')"
+    rows = con.execute(f"DESCRIBE SELECT * FROM {scan}").fetchall()
     source_columns = [str(row[0]) for row in rows]
     projection_exprs = normalize_map_partition_projection_exprs(source_columns)
     select_body = ",\n    ".join(projection_exprs) if projection_exprs else "*"
@@ -272,7 +279,7 @@ def _create_bronze_source_view(
 CREATE OR REPLACE TEMP VIEW {view_name} AS
 SELECT
     {select_body}
-FROM delta_scan('{_sql_quote(path)}'){where_clause}
+FROM {scan}{where_clause}
 """.strip()
     )
     return view_name
@@ -1254,6 +1261,16 @@ def _create_event_role_source_views(
     with a warning.
     """
 
+    # The reference table and every event-role table are read together, so their reads overlap.
+    window_sources.prefetch(
+        con,
+        [
+            _normalize_s3_path(config.get_bronze_table_path(name))
+            for name in (STEAM_ID_REFERENCE_ENTITY, *api.event_role_source_table_names())
+        ],
+        match_date_start,
+        match_date_end,
+    )
     try:
         reference_ids = _register_steam_id_reference(
             con, config, match_date_start, match_date_end

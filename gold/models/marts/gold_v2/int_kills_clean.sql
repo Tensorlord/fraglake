@@ -121,7 +121,7 @@ WITH kill_events_scoped AS (
         ke.victim_inventory_snapshot,
         ke.killer_inventory_snapshot_name,
         ke.victim_inventory_snapshot_name
-    FROM {{ source('silver', 'kill_events') }} AS ke
+    FROM {{ source('silver_window', 'kill_events') }} AS ke
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON ke.match_id = rs.match_id
         AND ke.map_partition = rs.map_partition

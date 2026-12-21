@@ -56,3 +56,14 @@ def test_dockerfile_has_no_runtime_pip_install(dockerfile_text: str) -> None:
         if line.strip().startswith(("ENTRYPOINT", "CMD"))
     )
     assert "pip install" not in entrypoint_and_cmd
+
+
+def test_dockerfile_takes_the_silver_libraries_from_the_silver_image(dockerfile_text: str) -> None:
+    """A silver-gold lake run calls silver's ``python`` in /opt/silver-venv (lake_runs/layout.py)."""
+    assert "FROM ${SILVER_IMAGE} AS silver" in dockerfile_text
+    assert "python -m venv /opt/silver-venv" in dockerfile_text
+    assert (
+        "COPY --from=silver /usr/local/lib/python3.12/site-packages/ "
+        "/opt/silver-venv/lib/python3.12/site-packages/"
+    ) in dockerfile_text
+    assert "COPY --from=silver /root/.duckdb/extensions/ /root/.duckdb/extensions/" in dockerfile_text

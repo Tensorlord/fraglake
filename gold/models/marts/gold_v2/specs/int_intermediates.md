@@ -26,6 +26,7 @@ DuckDB-lowercase-hex caveat; DuckDB dialect.
 
 | int | One row = | Key columns |
 |---|---|---|
+| int_rejected_map_keys | one rejected or incomplete map of the window | `match_id, map_partition` |
 | int_round_base | one non-rejected round in the window | `match_id, map_partition, round_num` |
 | int_run_scope | one in-scope round (key set only) | `match_id, map_partition, round_num` |
 | int_kills_clean | one hygiene-filtered kill event in scope | `kill_event_key` (unique), also `(match_id, map_partition, round_num, tick)` |
@@ -38,12 +39,14 @@ DuckDB-lowercase-hex caveat; DuckDB dialect.
 
 ## 2. Sources
 
-All silver reads via `{{ source('silver', …) }}` (compiles to `delta_scan` on duckdb target;
-Trino fallback preserved) with `gold_scope_predicate` in the first CTE.
+All silver reads via `{{ source('silver_window', …) }}` (the local relation `silver_window.<table>`, read from the lake once
+per window by the run's silver window prefetch, window-scoped and column-projected) with
+`gold_scope_predicate` in the first CTE.
 
 | int | Silver sources (direct) | v2 refs |
 |---|---|---|
-| int_round_base | `round_events`, `match_metadata`, `freeze_events` (markers), `dq_rejected_maps` (anti-join) | — |
+| int_rejected_map_keys | `dq_rejected_maps`, `round_events` (`map_incomplete`), both window-scoped | — |
+| int_round_base | `round_events`, `match_metadata`, `freeze_events` (markers) | int_rejected_map_keys (anti-join) |
 | int_run_scope | — | int_round_base |
 | int_kills_clean | `kill_events` | int_run_scope |
 | int_player_round_identity | `player_states` (**the single scoped read** — no other int or mart-local SQL may scan player_states for identity) | int_run_scope |
@@ -311,7 +314,7 @@ Per int schema yml (pattern from `schema_round_grain_intermediates.yml`, extende
 - All: column-level `not_null` on grain keys + `match_date`; `unique`/`not_null` on the
   grain key combination (compile-time uniqueness via a windowed `gold_scope_predicate_optional`
   config block, never a bare full-history test).
-- `no_rejected_map_leakage` on int_round_base, int_run_scope, int_kills_clean,
+- `no_rejected_map_leakage_windowed` on int_round_base, int_run_scope, int_kills_clean,
   int_players_in_round (the ints that anchor marts).
 - `schema_contract` on every int (column lists above are the contract).
 - int_kills_clean: `not_null` on `kill_event_key`, `unique` on `kill_event_key`;

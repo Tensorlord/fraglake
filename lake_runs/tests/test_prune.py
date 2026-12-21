@@ -98,6 +98,49 @@ def test_an_unfinished_status_is_recorded_before_its_container_is_removed(host, 
     assert host.cli("status", run_id) == 1
 
 
+def test_prunes_of_tasks_that_end_at_once_follow_each_other(host, capsys):
+    """Every docker command of a prune runs under the start lock, so a second prune waits for the first."""
+    import fcntl
+
+    lock = host.base_dir / "lake-runs" / ".start.lock"
+    docker = host.docker
+    docker.containers = {
+        "20261201t030000z-silver-live": {"Running": False, "ExitCode": 0, "OOMKilled": False},
+    }
+    locked = []
+
+    def docker_probing_the_lock(argv):
+        with lock.open("a") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                locked.append(argv[1])
+        return docker(argv)
+
+    host.docker = docker_probing_the_lock
+
+    assert host.cli("prune", "--keep", "0") == 0
+
+    assert docker.removed == ["20261201t030000z-silver-live"]
+    assert locked == [call[1] for call in docker.calls]
+
+
+def test_a_run_whose_container_another_task_pruned_still_reports_its_end(host, capsys):
+    run_id = _start(host, capsys)
+    status_path = host.runs()[-1] / "status.json"
+    document = json.loads(status_path.read_text(encoding="utf-8"))
+    document["state"] = "succeeded"
+    status_path.write_text(json.dumps(document), encoding="utf-8")
+    host.docker.containers[run_id] = {"Running": False, "ExitCode": 0, "OOMKilled": False}
+
+    assert host.cli("prune", "--keep", "0") == 0
+    capsys.readouterr()
+
+    assert host.docker.removed == [run_id]
+    assert host.cli("status", run_id) == 0
+    assert json.loads(capsys.readouterr().out)["state"] == "succeeded"
+
+
 def test_prune_with_no_run_containers_removes_nothing(host, capsys):
     assert host.cli("prune", "--keep", "20") == 0
     assert json.loads(capsys.readouterr().out) == {"removed": [], "kept": []}

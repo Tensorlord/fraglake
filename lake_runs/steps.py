@@ -3,6 +3,9 @@
 Every write location is set here, from the validated spec, on top of whatever the secret files and
 the image put into the environment. The commands themselves are the existing ones:
 ``run_silver_window.sh``, ``rebuild_gold_v2_dbt_weekly.py`` and ``silver.groundtruth_replay``.
+
+A ``silver-gold`` run builds silver and then gold window by window. Its silver step keeps the window
+it wrote on local disk too, and its gold step reads silver from there instead of the lake.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ from pathlib import Path
 
 from lake_runs import targets
 from lake_runs.layout import ContainerLayout
-from lake_runs.spec import RunSpec
+from lake_runs.spec import GOLD_KINDS, RunSpec
 
 BUCKET_VARIABLE = "OVH_S3_BUCKET"
 # Set per step; an inherited value never reaches a silver command.
@@ -23,6 +26,7 @@ _SILVER_STEP_VARIABLES = (
     "SILVER_SELECT_MODE",
     "SILVER_OUTPUT_PREFIX",
     "SILVER_CONFIG_FILE",
+    "SILVER_WINDOW_COPY_DIRECTORY",
     "MATCH_DATE_FROM",
     "MATCH_DATE_TO",
 )
@@ -49,6 +53,8 @@ class Step:
     env: dict[str, str]
     cwd: Path
     exit_meanings: dict[int, str] = field(default_factory=dict)
+    # Directories removed once the step ended, however it ended.
+    discards: tuple[Path, ...] = ()
 
 
 def plan(spec: RunSpec, layout: ContainerLayout, environ: Mapping[str, str]) -> list[Step]:
@@ -57,6 +63,7 @@ def plan(spec: RunSpec, layout: ContainerLayout, environ: Mapping[str, str]) -> 
         "silver": _silver_steps,
         "select": _select_steps,
         "gold": _gold_steps,
+        "silver-gold": _silver_gold_steps,
         "replay": _replay_steps,
     }
     return planners[spec.kind](spec, layout, environ)
@@ -67,7 +74,7 @@ def prepare(spec: RunSpec, layout: ContainerLayout, environ: Mapping[str, str]) 
     (layout.work_dir / "spill").mkdir(parents=True, exist_ok=True)
     layout.temporary_dir.mkdir(parents=True, exist_ok=True)
     _link_extensions(layout, Path(environ["HOME"]))
-    if spec.kind == "gold":
+    if spec.kind in GOLD_KINDS:
         _prepare_gold_project(spec, layout)
     if spec.kind == "replay":
         _write_replay_config(spec, layout)
@@ -133,7 +140,15 @@ def _gold_project(layout: ContainerLayout) -> Path:
     return layout.temporary_dir / "gold"
 
 
-def _gold_steps(spec: RunSpec, layout: ContainerLayout, environ: Mapping[str, str]) -> list[Step]:
+def _gold_environment(
+    spec: RunSpec,
+    layout: ContainerLayout,
+    environ: Mapping[str, str],
+    *,
+    silver_prefix: str,
+    gold_prefix: str,
+    duckdb_memory_limit: str,
+) -> dict:
     refused = sorted(
         name
         for name in environ
@@ -148,28 +163,81 @@ def _gold_steps(spec: RunSpec, layout: ContainerLayout, environ: Mapping[str, st
     env = dict(environ)
     env.update(
         {
-            "SILVER_PREFIX": targets.silver_source_prefix(spec.silver_source),
-            "GOLD_V2_PREFIX": spec.write_prefix,
+            "SILVER_PREFIX": silver_prefix,
+            "GOLD_V2_PREFIX": gold_prefix,
             "GOLD_PREFIX": targets.legacy_gold_prefix(spec.scratch),
             "PYTHONPATH": os.pathsep.join([str(project), str(layout.common_dir)]),
             "DBT_PROFILES_DIR": str(project),
             "DBT_TARGET": "duckdb",
-            "DBT_THREADS": "1",
+            "DBT_THREADS": str(spec.dbt_threads),
             "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
             # dbt's logs and compiled artifacts can quote the S3 secret DDL: tmpfs only.
             "DBT_TARGET_PATH": str(layout.temporary_dir / "dbt-target"),
             "DBT_LOG_PATH": str(layout.temporary_dir / "dbt-logs"),
             "DBT_DUCKDB_PATH": str(layout.work_dir / "gold_dbt.duckdb"),
-            "DUCKDB_MEMORY_LIMIT": spec.duckdb_memory_limit,
+            "DUCKDB_MEMORY_LIMIT": duckdb_memory_limit,
             "DUCKDB_TEMP_DIR": str(layout.work_dir / "spill"),
+            # A native crash of a dbt process leaves a Python traceback in the step log.
+            "PYTHONFAULTHANDLER": "1",
         }
+    )
+    return env
+
+
+def _gold_argv(spec: RunSpec, start: str, end: str) -> list[str]:
+    argv = ["python3", "scripts/rebuild_gold_v2_dbt_weekly.py", "--start", start, "--end", end]
+    if spec.gold_tests:
+        argv.append("--test-each-window")
+    return argv
+
+
+def _gold_steps(spec: RunSpec, layout: ContainerLayout, environ: Mapping[str, str]) -> list[Step]:
+    env = _gold_environment(
+        spec,
+        layout,
+        environ,
+        silver_prefix=targets.silver_source_prefix(spec.silver_source),
+        gold_prefix=spec.write_prefix,
+        duckdb_memory_limit=spec.duckdb_memory_limit,
+    )
+    return [
+        Step(f"{start}_{end}", _gold_argv(spec, start, end), env, _gold_project(layout))
+        for start, end in spec.windows
+    ]
+
+
+def _silver_gold_steps(
+    spec: RunSpec, layout: ContainerLayout, environ: Mapping[str, str]
+) -> list[Step]:
+    """Silver then gold of each window; gold reads the copy the silver step kept of its window."""
+    silver = _silver_environment(spec, layout, environ, spec.write_prefix)
+    # run_silver_window.sh calls ``python``: the silver libraries' one, not gold's.
+    silver["PATH"] = os.pathsep.join(
+        [str(layout.silver_libraries_dir / "bin"), environ.get("PATH", os.defpath)]
+    )
+    gold = _gold_environment(
+        spec,
+        layout,
+        environ,
+        silver_prefix=spec.write_prefix,
+        gold_prefix=spec.gold_write_prefix,
+        duckdb_memory_limit=spec.gold_duckdb_memory_limit,
     )
     steps = []
     for start, end in spec.windows:
-        argv = ["python3", "scripts/rebuild_gold_v2_dbt_weekly.py", "--start", start, "--end", end]
-        if spec.gold_tests:
-            argv.append("--test-each-window")
-        steps.append(Step(f"{start}_{end}", argv, env, project))
+        window = f"{start}_{end}"
+        copy = layout.work_dir / "silver-window" / window
+        silver_window = {
+            **silver,
+            "MATCH_DATE_FROM": start,
+            "MATCH_DATE_TO": end,
+            "SILVER_WINDOW_COPY_DIRECTORY": str(copy),
+        }
+        steps.append(_silver_window_step(f"{window}_silver", layout, silver_window))
+        argv = [*_gold_argv(spec, start, end), "--silver-source-dir", str(copy)]
+        steps.append(
+            Step(f"{window}_gold", argv, gold, _gold_project(layout), discards=(copy,))
+        )
     return steps
 
 
@@ -187,7 +255,8 @@ def _prepare_gold_project(spec: RunSpec, layout: ContainerLayout) -> None:
         ignore=shutil.ignore_patterns("target", "logs", "__pycache__", "*.duckdb", "profiles.yml"),
     )
     profile = yaml.safe_load((project / "profiles.yml.example").read_text(encoding="utf-8"))
-    profile["gold_layer"]["outputs"]["duckdb"]["settings"]["threads"] = spec.duckdb_threads
+    threads = spec.gold_duckdb_threads or spec.duckdb_threads
+    profile["gold_layer"]["outputs"]["duckdb"]["settings"]["threads"] = threads
     (project / "profiles.yml").write_text(
         yaml.safe_dump(profile, sort_keys=False), encoding="utf-8"
     )

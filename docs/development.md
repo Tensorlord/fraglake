@@ -165,7 +165,7 @@ python lint.py
 python -m unittest discover -s tests -p "test_*.py"
 ```
 
-Build rules (selectors, one thread, windowed rebuilds) are in [`gold/pipeline/DBT_RUNBOOK.md`](../gold/pipeline/DBT_RUNBOOK.md).
+Build rules (selectors, thread counts, windowed rebuilds) are in [`gold/pipeline/DBT_RUNBOOK.md`](../gold/pipeline/DBT_RUNBOOK.md).
 
 ### lake_runs and platform_release (batch runs and delivery)
 
@@ -248,8 +248,8 @@ python -m pytest dashboards/tests -q
 - **Shared code lives in `common/`.** Lake access, redaction, weapon prices and match format exist once; other
   components import them rather than keep copies, and a test fails if a second copy of the price table appears.
 - **One canonical home per fact.** Each convention has one home: the component README or the page in `docs/` it links to. A convention change updates that page in the same commit.
-- **Windowed, idempotent batch work.** Silver and gold rebuild one date window at a time; a window owns its dates
-  and can be rerun.
+- **Windowed, idempotent batch work.** Silver and gold rebuild by date window; a window owns its dates and can
+  be rerun, and runs that share no date may work side by side.
 - **Negative controls for data-quality checks.** A data-quality query is only trusted after a test shows it
   catches a seeded defect.
 

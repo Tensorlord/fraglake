@@ -1,7 +1,7 @@
-"""Open Delta snapshots shared by a run's clearing and writes.
+"""Open Delta snapshots shared by a run's reads and commits.
 
 Over S3 each snapshot load costs seconds, so a run opens every output table once (in parallel)
-and the writes and the owned-date clearing reuse the open tables. Local Delta tables stand in
+and the reads and commits reuse the open tables. Local Delta tables stand in
 for the lake: the tests check what is written and how many tables are opened.
 """
 
@@ -17,7 +17,6 @@ import pyarrow as pa
 import pytest
 from deltalake import DeltaTable
 
-from silver.pipeline import delta_snapshots, owned_date_clearing
 from silver.pipeline.delta_snapshots import (
     open_tables,
     registered_table,
@@ -134,22 +133,6 @@ def test_the_run_context_is_released_and_not_reentrant(tmp_path):
             with run_with_open_tables([uri]):
                 pass
     assert registered_table(uri) is None
-
-
-def test_clearing_reuses_the_table_the_run_opened(tmp_path, monkeypatch):
-    uri = _make_table(tmp_path / "t")
-    with run_with_open_tables([uri]):
-        monkeypatch.setattr(
-            owned_date_clearing, "open_table", lambda *a, **k: pytest.fail("the clearing opened the table again")
-        )
-        clearing = owned_date_clearing.OwnedDateClearing.begin([uri], D1.isoformat(), D2.isoformat())
-        write_deltalake(uri, _rows(D1, [9]), mode="overwrite", partition_by=["match_date"],
-                        predicate=f"match_date = '{D1.isoformat()}'")
-        cleared = clearing.finish()
-    # D1 was rewritten by the run, D2 was not: only D2 is stale
-    assert list(cleared.values()) == [[D2]]
-    assert _values(uri, D1) == [9]
-    assert _values(uri, D2) == []
 
 
 def test_a_table_read_by_several_entities_is_opened_once_per_run(tmp_path, monkeypatch):

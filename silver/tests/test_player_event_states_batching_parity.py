@@ -1,12 +1,10 @@
 """Per-day vs per-match batching parity test for PlayerEventStatesDuckDBPipeline.
 
-The PR ``fix/player-event-states-oom`` reverts ``PlayerEventStatesDuckDBPipeline``
-from ``_ArrowDayBatchEntityPipeline`` (one Arrow table per day) to
-``_ArrowDayChunkedEntityPipeline`` (one Arrow table per match, flushed at 250k
-rows) to prevent OOM on the 15 GiB box.  The revert is safe only because the
-dedup result is *input-scoping-invariant*: scoping rows to a single match before
-deduplication must produce the same surviving representative as scoping to the
-whole day.
+``PlayerEventStatesDuckDBPipeline`` queries a whole ``match_date`` at once and
+streams the result to the writer.  Its output equals a per-match computation only
+because the dedup result is *input-scoping-invariant*: scoping rows to a single
+match before deduplication must produce the same surviving representative as
+scoping to the whole day.
 
 This test locks in that invariance **hermetically** (in-memory DuckDB, no MinIO,
 no Delta, no network).
@@ -24,17 +22,16 @@ How it works
   ``DuckDBBaseEntityPipeline._build_dedup_qualify()`` — the same code that runs
   in production.
 * **Per-day simulation**: QUALIFY is applied to the full synthetic table (all
-  matches at once, as in the per-day batch path).
+  matches at once, as the pipeline does).
 * **Per-match simulation**: QUALIFY is applied once per distinct ``match_id``,
-  results are unioned (as in the per-match chunked path, modulo the write step
-  which is not exercised here).
+  results are unioned.
 * The two result sets are compared as sorted multisets (order-independent).
 
 Scope / what this does NOT cover
 ---------------------------------
 The test does not exercise Delta/Parquet writes, ``_run_chunked``, or MinIO.
-It verifies only the dedup+transform SQL invariance that makes the revert
-semantically safe — which is the load-bearing property the PR depends on.
+It verifies only the dedup SQL invariance; ``test_day_chunk_batching.py`` compares
+whole pipeline runs.
 """
 
 from __future__ import annotations

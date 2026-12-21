@@ -373,7 +373,8 @@ def test_bucket_macro_accepts_and_rejects_the_same_values_as_lake_access(
 # --- real dbt (dbt-core + dbt-duckdb installed; skipped otherwise) -----------
 
 DBT_AVAILABLE = importlib.util.find_spec("dbt.adapters.duckdb") is not None
-WINDOW_VARS = "{window_start_date: '2026-01-01', window_end_date: '2026-01-02'}"
+# The window reaches dbt through the environment (macros/gold_window.sql).
+WINDOW_ENV = {"DBT_WINDOW_START_DATE": "2026-01-01", "DBT_WINDOW_END_DATE": "2026-01-02"}
 
 
 def _contract(**overrides: str) -> dict[str, str]:
@@ -427,9 +428,8 @@ def test_dbt_compile_with_only_the_contract_variables_renders_the_contract_bucke
             "compile",
             "--select", "gold_economy_round_base_rounds", "gold_player_position_density_total",
             "gold_rejected_maps_keys",
-            "--vars", WINDOW_VARS,
         ],
-        _contract(),
+        _contract(**WINDOW_ENV),
     )
     assert completed.returncode == 0, completed.stdout[-2000:] + completed.stderr[-2000:]
     compiled = tmp_path / "target" / "compiled" / "gold_layer" / "models" / "marts" / "gold"
@@ -448,8 +448,8 @@ def test_dbt_compile_with_only_the_contract_variables_renders_the_contract_bucke
 def test_real_dbt_compile_fails_naming_a_blank_bucket(tmp_path: Path, blank: str) -> None:
     completed = _run_dbt(
         tmp_path,
-        ["compile", "--select", "gold_economy_round_base_rounds", "--vars", WINDOW_VARS],
-        _contract(OVH_S3_BUCKET=blank),
+        ["compile", "--select", "gold_economy_round_base_rounds"],
+        _contract(OVH_S3_BUCKET=blank, **WINDOW_ENV),
     )
     assert completed.returncode != 0
     assert "OVH_S3_BUCKET is blank" in completed.stdout + completed.stderr

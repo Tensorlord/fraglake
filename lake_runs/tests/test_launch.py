@@ -9,6 +9,8 @@ from itertools import pairwise
 
 import pytest
 
+from lake_runs import concurrency
+from lake_runs.spec import RunSpec
 from lake_runs.tests.conftest import COMMIT
 
 
@@ -32,6 +34,7 @@ def _option(argv: list[str], name: str) -> str:
 
 SILVER = ["start", "silver", "--window", "2026-04-11"]
 GOLD = ["start", "gold", "--window", "2026-04-11"]
+SILVER_GOLD = ["start", "silver-gold", "--window", "2026-04-11"]
 
 
 @pytest.mark.parametrize(
@@ -50,6 +53,14 @@ GOLD = ["start", "gold", "--window", "2026-04-11"]
         [*GOLD, "--scratch", "a"],
         [*GOLD, "--scratch", "a", "--silver", "silver"],
         [*GOLD, "--scratch", "a", "--silver", "scratch:../silver"],
+        [*SILVER, "--scratch", "a", "--write-live-gold", "warehouse/gold_v2"],
+        SILVER_GOLD,
+        [*SILVER_GOLD, "--write-live", "silver"],
+        [*SILVER_GOLD, "--write-live-gold", "warehouse/gold_v2"],
+        [*SILVER_GOLD, "--write-live", "silver", "--write-live-gold", "warehouse/gold"],
+        [*SILVER_GOLD, "--write-live", "warehouse/gold_v2", "--write-live-gold", "silver"],
+        [*SILVER_GOLD, "--scratch", "a", "--write-live-gold", "warehouse/gold_v2"],
+        [*SILVER_GOLD, "--scratch", "a", "--silver", "live"],
     ],
 )
 def test_a_run_without_an_unambiguous_write_target_is_refused_and_nothing_starts(host, argv):
@@ -103,10 +114,30 @@ def test_scratch_silver_run_starts_one_detached_memory_capped_container(host, ca
     assert spec["windows"] == [["2026-04-11", "2026-04-11"], ["2026-04-12", "2026-04-14"]]
     assert spec["duckdb_threads"] == 2
     assert spec["duckdb_memory_limit"] == "6GB"
+    assert spec["dbt_threads"] is None
     started = json.loads(capsys.readouterr().out)
     assert started["run_id"] == run.name
     assert started["write_prefix"] == "scratch/lake-runs/smoke/silver"
     assert started["logs"] == str(run / "logs")
+
+
+def test_a_gold_run_takes_its_dbt_threads_from_the_host_configuration(host):
+    host.config["gold_dbt_threads"] = 6
+    host.write_config()
+
+    assert host.cli(*GOLD, "--scratch", "a", "--silver", "scratch:a") == 0
+
+    assert _spec(host)["dbt_threads"] == 6
+
+
+def test_a_host_configuration_without_the_gold_dbt_threads_starts_nothing(host, capsys):
+    del host.config["gold_dbt_threads"]
+    host.write_config()
+
+    assert host.cli(*GOLD, "--scratch", "a", "--silver", "scratch:a") == 2
+
+    assert "gold_dbt_threads" in capsys.readouterr().err
+    assert host.docker.run_calls == []
 
 
 SHARED_SOURCES = {"/opt/cs-platform-common": "common/src", "/opt/lake-runs/lake_runs": "lake_runs"}
@@ -117,6 +148,10 @@ SHARED_SOURCES = {"/opt/cs-platform-common": "common/src", "/opt/lake-runs/lake_
     [
         (SILVER, {"/opt/silver": "silver", "/opt/CS_data_pipeline": "pipeline"}),
         ([*GOLD, "--silver", "scratch:a"], {"/opt/gold": "gold"}),
+        (
+            SILVER_GOLD,
+            {"/opt/silver": "silver", "/opt/CS_data_pipeline": "pipeline", "/opt/gold": "gold"},
+        ),
     ],
 )
 def test_a_run_started_through_current_mounts_the_code_of_its_own_release(host, argv, sources):
@@ -264,12 +299,104 @@ def test_a_missing_image_refuses_the_start(host, capsys):
     assert host.runs() == []
 
 
-def test_a_second_run_is_refused_while_one_is_running(host, capsys):
-    host.docker.running = ["abc123"]
+def _allow(host, runs: int) -> None:
+    host.config["max_concurrent_runs"] = runs
+    host.write_config()
 
-    assert host.cli(*SILVER, "--scratch", "a") == 2
-    assert "running" in capsys.readouterr().err
-    assert host.docker.run_calls == []
+
+def _start(host, capsys, *argv: str) -> str:
+    """Start a run that keeps running; its run id."""
+    assert host.cli(*argv) == 0
+    run_id = json.loads(capsys.readouterr().out)["run_id"]
+    host.docker.running.append(run_id)
+    return run_id
+
+
+def _refused(host, capsys, *argv: str) -> str:
+    """The reason ``argv`` is refused; asserts that no container was started for it."""
+    started = len(host.docker.run_calls)
+    runs = host.runs()
+    assert host.cli(*argv) == 2
+    assert len(host.docker.run_calls) == started
+    assert host.runs() == runs
+    return capsys.readouterr().err
+
+
+def _silver(window: str, scratch: str = "a") -> list[str]:
+    return ["start", "silver", "--window", window, "--scratch", scratch]
+
+
+def test_a_second_run_is_refused_while_one_is_running_and_one_is_allowed(host, capsys):
+    first = _start(host, capsys, *_silver("2026-04-11"))
+
+    reason = _refused(host, capsys, *_silver("2026-04-12"))
+
+    assert first in reason
+    assert "running" in reason
+
+
+def test_as_many_runs_run_at_once_as_the_host_configuration_allows(host, capsys):
+    _allow(host, 2)
+    first = _start(host, capsys, *_silver("2026-04-11"))
+    second = _start(host, capsys, *_silver("2026-04-12"))
+
+    reason = _refused(host, capsys, *_silver("2026-04-13"))
+
+    assert first in reason and second in reason
+    assert "at most 2" in reason
+
+
+@pytest.mark.parametrize("window", ["2026-04-14", "2026-04-09:2026-04-11", "2026-04-12:2026-04-13"])
+def test_runs_that_write_the_same_prefix_share_no_date(host, capsys, window):
+    _allow(host, 2)
+    first = _start(host, capsys, *_silver("2026-04-11:2026-04-14"))
+
+    reason = _refused(host, capsys, *_silver(window))
+
+    assert first in reason
+    assert "scratch/lake-runs/a/silver" in reason
+
+
+def test_runs_that_write_different_prefixes_may_share_dates(host, capsys):
+    _allow(host, 2)
+    _start(host, capsys, *_silver("2026-04-11"))
+
+    _start(host, capsys, *_silver("2026-04-11", scratch="b"))
+
+    assert len(host.docker.run_calls) == 2
+
+
+def test_a_run_of_another_kind_is_refused_while_one_is_running(host, capsys):
+    _allow(host, 2)
+    first = _start(host, capsys, *_silver("2026-04-11"))
+
+    reason = _refused(host, capsys, *GOLD, "--scratch", "a", "--silver", "scratch:a")
+
+    assert first in reason
+    assert "kind" in reason
+
+
+def test_nothing_starts_beside_a_running_container_whose_status_cannot_be_read(host, capsys):
+    _allow(host, 2)
+    host.docker.running = ["20261201t030000z-silver-live"]
+
+    reason = _refused(host, capsys, *_silver("2026-04-11"))
+
+    assert "20261201t030000z-silver-live" in reason
+
+
+def test_a_running_run_keeps_its_work_directory_when_another_one_starts(host, capsys):
+    _allow(host, 2)
+    first = _start(host, capsys, *_silver("2026-04-11"))
+    work = host.base_dir / "lake-runs" / "work"
+    spill = work / first / "spill"
+    spill.mkdir(parents=True)
+    (work / "old-run").mkdir()
+
+    second = _start(host, capsys, *_silver("2026-04-12"))
+
+    assert spill.is_dir()
+    assert sorted(p.name for p in work.iterdir()) == sorted([first, second])
 
 
 def test_leftover_work_directories_are_cleared_before_a_new_run(host):
@@ -326,6 +453,7 @@ KINDS = {
     "silver": [*SILVER, "--scratch", "a"],
     "select": ["start", "select", "--mode", "incremental", "--silver", "live"],
     "gold": [*GOLD, "--scratch", "a", "--silver", "scratch:a"],
+    "silver-gold": [*SILVER_GOLD, "--scratch", "a"],
     "replay": ["start", "replay", "--silver", "live"],
 }
 
@@ -418,3 +546,88 @@ def test_a_configuration_directory_docker_cannot_mount_is_refused(host, monkeypa
     assert host.docker.run_calls == []
     assert host.runs() == []
     assert "CS_PLATFORM_CONFIG_DIR" in capsys.readouterr().err
+
+
+# --- silver then gold in one run ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "silver_cap, gold_cap, expected", [("9g", "12g", "12g"), ("11g", "9000m", "11g")]
+)
+def test_a_silver_gold_run_is_one_container_of_the_gold_image_with_both_layers(
+    host, capsys, silver_cap, gold_cap, expected
+):
+    host.config["resources"]["silver"].update(container_memory=silver_cap, duckdb_threads=2)
+    host.config["resources"]["gold"].update(
+        container_memory=gold_cap, duckdb_threads=5, duckdb_memory_limit="7GB"
+    )
+    host.write_config()
+
+    assert host.cli(*SILVER_GOLD, "--write-live", "silver", "--write-live-gold", "warehouse/gold_v2") == 0
+
+    (argv,) = host.docker.run_calls
+    assert _option(argv, "--memory") == _option(argv, "--memory-swap") == expected
+    assert f"cs-lake-gold:{COMMIT[:12]}" in argv
+    release = host.base_dir / "releases" / COMMIT
+    mounts = _mounts(argv)
+    for target, source in {
+        "/opt/silver": "silver",
+        "/opt/CS_data_pipeline": "pipeline",
+        "/opt/gold": "gold",
+    }.items():
+        assert mounts[target] == f"{release / source}:ro"
+    assert sorted(t for t in mounts if t.startswith("/run/secrets/")) == [
+        "/run/secrets/cs-platform/gold-platform-pg.env",
+        "/run/secrets/cs-platform/identity-resolution.env",
+        "/run/secrets/cs-platform/ovh-s3.env",
+    ]
+    # Every mounted secret file is sourced before the supervisor starts.
+    assert argv[-2] == "-c" and "/run/secrets/cs-platform/*.env" in argv[-1]
+    spec = _spec(host)
+    assert (spec["duckdb_threads"], spec["duckdb_memory_limit"]) == (2, "6GB")
+    assert (spec["gold_duckdb_threads"], spec["gold_duckdb_memory_limit"]) == (5, "7GB")
+    assert spec["dbt_threads"] == 4
+    started = json.loads(capsys.readouterr().out)
+    assert (started["write_prefix"], started["gold_write_prefix"]) == ("silver", "warehouse/gold_v2")
+
+
+def test_silver_gold_runs_beside_each_other_share_no_date_of_a_prefix(host, capsys):
+    _allow(host, 3)
+    first = _start(host, capsys, *SILVER_GOLD, "--scratch", "a")
+
+    reason = _refused(host, capsys, *SILVER_GOLD, "--scratch", "a")
+
+    assert first in reason
+    assert "scratch/lake-runs/a/silver" in reason and "scratch/lake-runs/a/gold_v2" in reason
+    _start(host, capsys, *SILVER_GOLD, "--scratch", "b")
+    _start(host, capsys, "start", "silver-gold", "--window", "2026-04-12", "--scratch", "a")
+    assert len(host.docker.run_calls) == 3
+
+
+def test_the_date_check_covers_the_gold_prefix_of_a_silver_gold_run():
+    spec = RunSpec(
+        run_id="new",
+        kind="silver-gold",
+        release=COMMIT,
+        windows=[("2026-04-11", "2026-04-12")],
+        scratch="a",
+        write_live=None,
+        silver_source=None,
+        select_mode=None,
+        gold_tests=False,
+        dbt_threads=1,
+        duckdb_threads=1,
+        duckdb_memory_limit="1GB",
+        gold_duckdb_threads=1,
+        gold_duckdb_memory_limit="1GB",
+    )
+    running = {
+        "kind": "silver-gold",
+        "write_prefix": "scratch/lake-runs/other/silver",
+        "gold_write_prefix": "scratch/lake-runs/a/gold_v2",
+        "windows": [["2026-04-12", "2026-04-14"]],
+    }
+
+    reason = concurrency.refusal(spec, {"running": running}, 2)
+
+    assert "scratch/lake-runs/a/gold_v2" in reason

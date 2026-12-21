@@ -40,6 +40,8 @@ def initial(spec: RunSpec) -> dict:
         "error": None,
         "steps": [],
     }
+    if spec.gold_write_prefix is not None:
+        document["gold_write_prefix"] = spec.gold_write_prefix
     if spec.kind == "select":
         # The selected ranges, set when the run succeeds (``lake_runs.selection``).
         document["selection"] = None

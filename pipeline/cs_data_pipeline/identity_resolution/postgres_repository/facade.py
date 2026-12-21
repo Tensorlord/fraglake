@@ -37,7 +37,11 @@ from ._common import (
     _cursor,
     _rollback,
 )
-from ._sql import MISDIRECTED_GLOBAL_TEAM_OVERRIDES_SQL, schema_sql
+from ._sql import (
+    IDENTITY_WRITE_LOCK_SQL,
+    MISDIRECTED_GLOBAL_TEAM_OVERRIDES_SQL,
+    schema_sql,
+)
 from .context import ContextLoader, _rows_to_dicts
 from .do_not_map import DoNotMapList
 from .observation_replay import (
@@ -366,6 +370,7 @@ class PostgresIdentityRepository:
         conn, should_close = self._connect()
         try:
             with _cursor(conn) as cur:
+                cur.execute(IDENTITY_WRITE_LOCK_SQL)
                 for key, result in results.items():
                     context, observed_players, observed_teams = requests[key]
                     player_overrides, team_overrides = overrides_by_key.get(key, ({}, {}))

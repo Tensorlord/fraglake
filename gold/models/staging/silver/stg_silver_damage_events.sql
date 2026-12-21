@@ -45,7 +45,7 @@ select
     src.is_world_damage
 from {{ source('silver', 'damage_events') }} as src
 where
-    {% if var('window_start_date', none) is not none and var('window_end_date', none) is not none -%}
+    {% if gold_window_is_set() -%}
     {{ gold_scope_predicate('src') }}
     {%- else -%}
     true

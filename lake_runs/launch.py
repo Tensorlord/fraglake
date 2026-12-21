@@ -2,8 +2,9 @@
 
 The Docker daemon owns the container, so a run survives the SSH session that started it. Under
 ``<base_dir>/lake-runs/`` the run directory ``runs/<run_id>`` holds its spec, status and logs,
-``work/<run_id>`` its DuckDB spill, and ``.start.lock`` serialises starts. One run at a time: the
-configured memory caps are sized for the whole host. Finished containers stay until ``prune``.
+``work/<run_id>`` its DuckDB spill, and ``.start.lock`` serialises starts. How many runs may run at
+once is the host configuration's ``max_concurrent_runs``, under the rules of
+``lake_runs.concurrency``; each run takes its own memory cap. Finished containers stay until ``prune``.
 
 The container receives the launcher's configuration locations: ``CS_PLATFORM_HOST_CONFIG`` (the host
 configuration the launcher read) and, when the launcher has it, ``CS_PLATFORM_CONFIG_DIR``, each with
@@ -23,11 +24,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from lake_runs import status
+from lake_runs import concurrency, status
 from lake_runs.layout import HOME_DIR, RUNNER_DIR, SECRETS_DIR, ContainerLayout
-from lake_runs.spec import RunSpec
+from lake_runs.spec import GOLD_KINDS, RunSpec
 from platform_release import images, release_manifest
-from platform_release.host_config import HOST_CONFIG_VARIABLE, RELEASES_DIR, HostConfig
+from platform_release.host_config import (
+    HOST_CONFIG_VARIABLE,
+    RELEASES_DIR,
+    HostConfig,
+    container_memory_bytes,
+)
 
 RUN_LABEL = "cs.lake-run"
 # Names the directory of the real ML configuration.
@@ -41,14 +47,29 @@ IMAGE_REPOSITORIES = {"silver": images.SILVER.repository, "gold": images.GOLD.re
 LAKE_FILE = "ovh-s3.env"
 IDENTITY_FILE = "identity-resolution.env"
 GOLD_PLATFORM_PG_FILE = "gold-platform-pg.env"
-# The image and the resource section of each run kind.
-KIND_GROUPS = {"silver": "silver", "select": "silver", "gold": "gold", "replay": "silver"}
-RESOURCE_SECTIONS = {"silver": "silver", "select": "silver", "gold": "gold", "replay": "replay"}
+# The image of each run kind: a silver-gold run runs in the gold image, which carries the silver
+# libraries too.
+KIND_GROUPS = {
+    "silver": "silver",
+    "select": "silver",
+    "gold": "gold",
+    "silver-gold": "gold",
+    "replay": "silver",
+}
+# The resource sections of each run kind, in the order of its steps.
+RESOURCE_SECTIONS = {
+    "silver": ("silver",),
+    "select": ("silver",),
+    "gold": ("gold",),
+    "silver-gold": ("silver", "gold"),
+    "replay": ("replay",),
+}
 SECRET_FILES = {
     "silver": (LAKE_FILE, IDENTITY_FILE),
     # The selector judges deferred matches against the identity database.
     "select": (LAKE_FILE, IDENTITY_FILE),
     "gold": (LAKE_FILE, GOLD_PLATFORM_PG_FILE),
+    "silver-gold": (LAKE_FILE, IDENTITY_FILE, GOLD_PLATFORM_PG_FILE),
     "replay": (LAKE_FILE, IDENTITY_FILE),
 }
 TMPFS = "/tmp:rw,exec,size=1g,mode=1777"
@@ -154,14 +175,17 @@ def docker_argv(
     # run through ``current``, which the daemon resolves only when the container starts.
     release = base / RELEASES_DIR / spec.release
     lake_runs = lake_runs_dir(config)
-    group = KIND_GROUPS[spec.kind]
-    memory = config.resources[RESOURCE_SECTIONS[spec.kind]].container_memory
+    # The steps of a run follow each other: the container gets the largest cap among them.
+    memory = max(
+        (config.resources[name].container_memory for name in RESOURCE_SECTIONS[spec.kind]),
+        key=container_memory_bytes,
+    )
     layout = ContainerLayout()
     sources = [("common/src", layout.common_dir), ("lake_runs", Path(RUNNER_DIR) / "lake_runs")]
-    if group == "gold":
-        sources.append(("gold", layout.gold_dir))
-    else:
+    if spec.kind != "gold":
         sources += [("silver", layout.silver_dir), ("pipeline", layout.pipeline_dir)]
+    if spec.kind in GOLD_KINDS:
+        sources.append(("gold", layout.gold_dir))
     argv = [
         "docker", "run", "--detach", "--init", "--pull", "never",
         "--name", f"cs-lake-run-{spec.run_id}",
@@ -186,8 +210,8 @@ def docker_argv(
     argv += ["--volume", f"{run_dir(config, spec.run_id)}:{layout.run_dir.as_posix()}"]
     argv += ["--volume", f"{lake_runs / 'work' / spec.run_id}:{layout.work_dir.as_posix()}"]
     argv += ["--workdir", "/tmp"]
-    image = image_name(group, spec.release)
-    if group == "gold":
+    image = image_name(KIND_GROUPS[spec.kind], spec.release)
+    if spec.kind == "gold":
         shim = f"{layout.gold_dir.as_posix()}/scripts/with_lake_secrets.sh"
         argv += ["--env", f"GOLD_SECRETS_DIR={SECRETS_DIR}", "--entrypoint", "sh", image]
         return [*argv, shim, "python3", "-m", "lake_runs.supervise"]
@@ -223,6 +247,26 @@ def _query(docker: Docker, argv: list[str]) -> str:
     return result.stdout.strip()
 
 
+def _active_runs(config: HostConfig, docker: Docker) -> dict[str, dict]:
+    """``{run_id: status document}`` of every run whose container is running."""
+    listing = _query(
+        docker,
+        [
+            "docker", "ps", "--filter", f"label={RUN_LABEL}",
+            "--format", f'{{{{.Label "{RUN_LABEL}"}}}}',
+        ],
+    )  # fmt: skip
+    active = {}
+    for run_id in listing.split():
+        try:
+            active[run_id] = status.read(run_dir(config, run_id) / "status.json")
+        except (OSError, ValueError) as exc:
+            raise LaunchError(
+                f"lake run {run_id} is running and its status cannot be read: {exc}"
+            ) from exc
+    return active
+
+
 def start(
     config: HostConfig, spec: RunSpec, docker: Docker, locations: ConfigurationLocations
 ) -> tuple[bool, dict]:
@@ -236,12 +280,15 @@ def start(
             f"image {image} is not built on this host (python -m platform_release deliver)"
         )
     with _start_lock(base):
-        if _query(docker, ["docker", "ps", "--quiet", "--filter", f"label={RUN_LABEL}"]):
-            raise LaunchError("another lake run is running on this host; query it with 'status'")
-        # Spill and database files a killed run could not remove; no run is using them now.
+        active = _active_runs(config, docker)
+        reason = concurrency.refusal(spec, active, config.max_concurrent_runs)
+        if reason:
+            raise LaunchError(f"{reason}; query with 'status'")
+        # Spill and database files a killed run could not remove; a running run keeps its own.
         if (base / "work").is_dir():
             for leftover in (base / "work").iterdir():
-                shutil.rmtree(leftover)
+                if leftover.name not in active:
+                    shutil.rmtree(leftover)
         directory = run_dir(config, spec.run_id)
         try:
             directory.mkdir(parents=True)

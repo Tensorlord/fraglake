@@ -14,6 +14,7 @@ Coverage:
       DERIVED only in silver (is_suicide, is_team_kill, is_world_damage,
       is_self_damage, is_team_damage, plus winner_team_id / round_end_reason_name)
       are honored.
+  (g) A window run judges the rows it holds, before any table is written.
 
 Fixtures model the SILVER schema: each synthetic source view includes the
 silver-derived columns (e.g. is_suicide / is_team_kill on kill_events,
@@ -21,7 +22,7 @@ is_world_damage / is_self_damage / is_team_damage on damage_events) exactly as t
 real silver transform materializes them — because the detection reads silver, those
 columns must be present.
 
-These tests use only DuckDB in-memory (no MinIO / live Delta / PySpark).
+These tests use DuckDB in-memory and, for (g), local Delta tables (no MinIO / PySpark).
 """
 
 from __future__ import annotations
@@ -32,7 +33,9 @@ from datetime import date
 from typing import Dict, List, Tuple
 
 import duckdb
+import pyarrow as pa
 import pytest
+from deltalake import DeltaTable
 
 # ---------------------------------------------------------------------------
 # Path setup — ensure the `silver` package resolves even if this file is run
@@ -60,6 +63,8 @@ from silver.pipeline.duckdb_entity_pipelines import (
     DuckDBRejectedMapsPipeline,
 )
 from silver.pipeline.config_loader import load_config
+from silver.pipeline.run_outputs import open_run_outputs
+from duckdb_golden_helpers import make_local_config
 from silver.pipeline.duckdb_runner import (
     _resolve_entity_run_order,
     FORCE_FIRST_ENTITY,
@@ -1207,3 +1212,48 @@ class TestConfigGrainKeys:
             ec = self._entity_config(config_filename)
             assert set(ec.deduplication_keys) == set(self._EXPECTED_KEYS)
             assert set(ec.merge_keys) == set(self._EXPECTED_KEYS)
+
+
+# ---------------------------------------------------------------------------
+# (g) Verdicts before the write
+# ---------------------------------------------------------------------------
+
+class TestVerdictsBeforeTheWrite:
+    def test_a_window_run_judges_its_held_rows_before_any_table_is_written(self, tmp_path):
+        day = date(2026, 6, 1)
+        window = {"match_date_start": day.isoformat(), "match_date_end": day.isoformat()}
+        config = make_local_config(tmp_path / "bronze", tmp_path / "silver")
+        rounds = pa.table(
+            {
+                "match_id": pa.array([1, 2, 3], pa.int64()),
+                "map_partition": pa.array([1, 1, 80], pa.int64()),
+                "match_date": pa.array([day] * 3, pa.date32()),
+                "ct_clan_name": ["ClanA", "", "ClanA"],
+                "t_clan_name": ["ClanB"] * 3,
+                "winner_clan_name": ["ClanB"] * 3,
+                "winner_team_id": pa.array([3] * 3, pa.int64()),
+                "round_end_reason_name": ["CTWin"] * 3,
+            }
+        )
+        round_events = tmp_path / "silver" / "round_events"
+
+        with open_run_outputs(**window) as outputs:
+            outputs.table(
+                config.get_silver_table_path("round_events"), owner="round_events", partition_by=["match_date"]
+            ).append(rounds)
+            DuckDBRejectedMapsPipeline(_con(), config, run_outputs=outputs, **window).run(write_output=True)
+            assert not DeltaTable.is_deltatable(str(round_events))  # judged, nothing written yet
+            outputs.commit().raise_first()
+
+        verdicts = DeltaTable(str(tmp_path / "silver" / "dq_rejected_maps")).to_pyarrow_table().to_pylist()
+        assert {(int(r["match_id"]), r["map_partition"], r["rejection_reason"]) for r in verdicts} == {
+            (2, 1, "blank_clan_identity"),
+            (3, 80, "partition_out_of_range"),
+        }
+        written = DeltaTable(str(round_events))
+        assert written.version() == 0
+        # the blank-clan map keeps its rows, the out-of-range map is not written
+        assert {(r["match_id"], r["map_partition"]) for r in written.to_pyarrow_table().to_pylist()} == {
+            (1, 1),
+            (2, 1),
+        }

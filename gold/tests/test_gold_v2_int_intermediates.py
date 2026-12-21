@@ -14,17 +14,19 @@ edit cannot silently break them:
    "Event-state routing"): no ISO date literal may appear in any int file —
    routing flows exclusively through int_round_capture_status /
    silver.event_state_availability.
-4. DD16: ints read silver ONLY via ``source('silver', ...)`` — never
+4. DD16: ints read silver ONLY via ``source('silver_window', ...)`` (the window
+   prefetch of the run, see test_silver_window_prefetch.py) — never
    hand-inlined ``delta_scan(``.
 5. AC3 / DD16 terminal isolation: no gold_v2 model outside the int_* set reads
    silver directly. Only smoke scaffolding (being replaced by the
    M2 tasks) may exist beside the ints today; any future terminal SQL/python
-   model containing ``source('silver'`` / ``dbt.source(`` / ``delta_scan(``
+   model containing ``source('silver'`` / ``source('silver_window'`` /
+   ``dbt.source(`` / ``delta_scan(``
    fails this guard.
 6. The DQ schema yml declares all 8 ints with enforced native contracts and
    the card-§6 windowed tests (window-scoped uniqueness on the grain key,
    not_null on grain keys + match_date, the card-named accepted_values sets,
-   and no_rejected_map_leakage on the 4 mart-anchoring ints).
+   and no_rejected_map_leakage_windowed on the 4 mart-anchoring ints).
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ GOLD_V2_MODELS_DIR = GOLD_ROOT / "models" / "marts" / "gold_v2"
 SCHEMA_YML = GOLD_V2_MODELS_DIR / "schema_int_intermediates.yml"
 
 INT_MODEL_NAMES = [
+    "int_rejected_map_keys",
     "int_round_base",
     "int_run_scope",
     "int_kills_clean",
@@ -61,6 +64,7 @@ LEAKAGE_TESTED_INTS = {
 }
 
 GRAIN_KEYS = {
+    "int_rejected_map_keys": ["match_id", "map_partition"],
     "int_round_base": ["match_id", "map_partition", "round_num"],
     "int_run_scope": ["match_id", "map_partition", "round_num"],
     "int_kills_clean": ["kill_event_key"],
@@ -91,7 +95,7 @@ GRAIN_KEYS = {
 # mechanics" + each fact card's §2) are named ``int_<mart>_<source>_scoped.sql``
 # and live beside the shared ints. They are NOT part of the shared contract set
 # above, but they follow every int rule (verified by
-# MartLocalScopedIntLintTests below): silver only via source('silver', ...) with
+# MartLocalScopedIntLintTests below): silver only via source('silver_window', ...) with
 # gold_scope_predicate in the FIRST CTE, int_run_scope round-key join, no date
 # literals, no hand-inlined delta reads.
 SCOPED_INT_RE = re.compile(r"^int_[a-z0-9]+(?:_[a-z0-9]+)*_scoped$")
@@ -253,7 +257,7 @@ class SilverAccessTests(unittest.TestCase):
         for name in INT_MODEL_NAMES:
             src = _read(GOLD_V2_MODELS_DIR / f"{name}.sql")
             with self.subTest(model=name):
-                self.assertNotIn("delta_scan(", src, f"{name}: use source('silver', ...)")
+                self.assertNotIn("delta_scan(", src, f"{name}: use source('silver_window', ...)")
 
     def test_no_terminal_model_references_silver_directly(self) -> None:
         """AC3: terminal (non-int) gold_v2 models never read silver directly.
@@ -273,7 +277,14 @@ class SilverAccessTests(unittest.TestCase):
             if path.name in allowed_non_int:
                 continue
             src = _read(path)
-            for needle in ("source('silver'", 'source("silver"', "dbt.source(", "delta_scan("):
+            for needle in (
+                "source('silver'",
+                'source("silver"',
+                "source('silver_window'",
+                'source("silver_window"',
+                "dbt.source(",
+                "delta_scan(",
+            ):
                 if needle in src:
                     offenders.append(f"{path.name}: contains {needle!r}")
         self.assertEqual(
@@ -322,10 +333,10 @@ class MartLocalScopedIntLintTests(unittest.TestCase):
                 self.assertNotIn(
                     "delta_scan(",
                     src,
-                    f"{path.name}: silver reads go through source('silver', ...)",
+                    f"{path.name}: silver reads go through source('silver_window', ...)",
                 )
                 self.assertIn(
-                    "source('silver'",
+                    "source('silver_window'",
                     src,
                     f"{path.name}: a scoped int must read a silver source",
                 )
@@ -401,14 +412,14 @@ class SchemaYmlTests(unittest.TestCase):
         for name in INT_MODEL_NAMES:
             model_tests = self.models[name].get("tests", [])
             has_leakage = any(
-                isinstance(t, dict) and "no_rejected_map_leakage" in t
+                isinstance(t, dict) and "no_rejected_map_leakage_windowed" in t
                 for t in model_tests
             )
             with self.subTest(model=name):
                 self.assertEqual(
                     has_leakage,
                     name in LEAKAGE_TESTED_INTS,
-                    f"{name}: no_rejected_map_leakage expected={name in LEAKAGE_TESTED_INTS}",
+                    f"{name}: no_rejected_map_leakage_windowed expected={name in LEAKAGE_TESTED_INTS}",
                 )
 
     def test_grain_key_not_null_and_match_date(self) -> None:

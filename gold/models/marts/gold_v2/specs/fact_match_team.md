@@ -41,8 +41,8 @@ owner of `team_identity_key` / `team_identity_status` / `team_hltv_id` /
 `dim_team_rank_asof` (platform_pg ATTACH — DD4 bake).
 Mart-local scoped ints (silver DIRECT, first-CTE `gold_scope_predicate`, ref
 `int_run_scope` — full int rules per `_crosscutting.md`):
-- `int_match_team_bomb_plant_events_scoped.sql` ← `source('silver', 'bomb_plant_events')`
-- `int_match_team_bomb_defuses_scoped.sql` ← `source('silver', 'bomb_defuses')`
+- `int_match_team_bomb_plant_events_scoped.sql` ← `source('silver_window', 'bomb_plant_events')`
+- `int_match_team_bomb_defuses_scoped.sql` ← `source('silver_window', 'bomb_defuses')`
 
 ## 3. Join graph & fan-out proof
 

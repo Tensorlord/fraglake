@@ -35,7 +35,7 @@ WITH flagged_player_event_states AS (
         pes.map_partition,
         pes.steam_id_64,
         rs.match_date
-    FROM {{ source('silver', 'player_event_states') }} AS pes
+    FROM {{ source('silver_window', 'player_event_states') }} AS pes
     INNER JOIN {{ ref('int_run_scope') }} AS rs
         ON pes.match_id = rs.match_id
         AND pes.map_partition = rs.map_partition

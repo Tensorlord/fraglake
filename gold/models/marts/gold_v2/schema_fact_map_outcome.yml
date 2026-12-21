@@ -94,7 +94,7 @@ models:
               - {name: won_second_half, data_type: INTEGER}
               - {name: overtime_rounds_won, data_type: BIGINT}
               - {name: map_decided, data_type: INTEGER}
-      - no_rejected_map_leakage:
+      - no_rejected_map_leakage_windowed:
           config:
             tags: ['gold_v2', 'dq']
       - unique_combination_windowed:

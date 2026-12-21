@@ -24,14 +24,14 @@
 
   HOW TO RUN ON DEMAND
   ─────────────────────
-    dbt test --select gold_clutch_events_window_replacement_idempotent \
-      --vars '{window_start_date: YYYY-MM-DD, window_end_date: YYYY-MM-DD}'
+    DBT_WINDOW_START_DATE=YYYY-MM-DD DBT_WINDOW_END_DATE=YYYY-MM-DD \
+      dbt test --select gold_clutch_events_window_replacement_idempotent
 #}
 
-{% if var('window_start_date', none) is none or var('window_end_date', none) is none %}
--- WARNING: window_start_date / window_end_date not supplied.
--- This integration test requires --vars '{window_start_date: ..., window_end_date: ...}'.
--- Returning 0 rows (vacuous pass) — re-run with vars to exercise the contract.
+{% if not gold_window_is_set() %}
+-- WARNING: DBT_WINDOW_START_DATE / DBT_WINDOW_END_DATE not set.
+-- This integration test requires the DBT_WINDOW_START_DATE and DBT_WINDOW_END_DATE environment variables.
+-- Returning 0 rows (vacuous pass) — re-run with the window set to exercise the contract.
 SELECT 1 WHERE 1 = 0
 
 {% else %}
@@ -44,8 +44,8 @@ eligible_window_rounds AS (
         r.map_partition,
         r.match_date
     FROM {{ ref('stg_silver_round_events') }} AS r
-    WHERE r.match_date >= DATE '{{ var("window_start_date") }}'
-      AND r.match_date <= DATE '{{ var("window_end_date") }}'
+    WHERE r.match_date >= DATE '{{ gold_window_start_date() }}'
+      AND r.match_date <= DATE '{{ gold_window_end_date() }}'
       AND NOT EXISTS (
             SELECT 1
             FROM ( {{ gold_rejected_maps_cte() }} ) AS rm
@@ -62,8 +62,8 @@ gold_window_rows AS (
         player_steam_id,
         match_date
     FROM {{ ref('gold_clutch_events') }}
-    WHERE match_date >= DATE '{{ var("window_start_date") }}'
-      AND match_date <= DATE '{{ var("window_end_date") }}'
+    WHERE match_date >= DATE '{{ gold_window_start_date() }}'
+      AND match_date <= DATE '{{ gold_window_end_date() }}'
 ),
 
 duplicate_keys AS (
@@ -75,8 +75,8 @@ duplicate_keys AS (
         COUNT(*) AS dup_count,
         'duplicate_composite_key_in_window' AS violation_type
     FROM {{ ref('gold_clutch_events') }}
-    WHERE match_date >= DATE '{{ var("window_start_date") }}'
-      AND match_date <= DATE '{{ var("window_end_date") }}'
+    WHERE match_date >= DATE '{{ gold_window_start_date() }}'
+      AND match_date <= DATE '{{ gold_window_end_date() }}'
     GROUP BY match_id, map_partition, round_num, player_steam_id, match_date
     HAVING COUNT(*) > 1
 ),

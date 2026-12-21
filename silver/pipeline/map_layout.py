@@ -30,19 +30,21 @@ MIN_REJECTED_DISTANCE_RATIO = 5
 _QUANTILES = (("x", 0.1), ("x", 0.5), ("x", 0.9), ("y", 0.1), ("y", 0.5), ("y", 0.9))
 
 
-def map_layout_sql(kill_relation: str) -> str:
-    """DuckDB SELECT: one row per judged map key of ``kill_relation`` (``LAYOUT_COLUMNS``).
+# The per-map values the judgement reads (see ``map_layout_features_sql``): the map name and six quantiles.
+LAYOUT_FEATURE_COLUMNS = tuple(f"{axis}{int(q * 100)}" for axis, q in _QUANTILES)
 
-    A map key is judged when it has ``MIN_LAYOUT_KILLS`` positioned kills and its name has a reference
-    profile. Output: ``match_id``, ``map_partition``, ``map_name``, ``layout_map_name`` (the closest
-    profile), ``name_distance``, ``layout_distance`` and ``name_rejected``.
+
+def map_layout_features_sql(kill_relation: str) -> str:
+    """DuckDB SELECT: the layout features of every map key of ``kill_relation`` (``LAYOUT_COLUMNS``).
+
+    One row per map key with ``MIN_LAYOUT_KILLS`` positioned kills: ``match_id``, ``map_partition``,
+    ``map_name`` (the most frequent name of the key) and ``LAYOUT_FEATURE_COLUMNS``. The features of one map
+    depend on its own kills only, so they can be stored per map and judged later (``map_layout_judgement_sql``).
     """
-    features = [f"{axis}{int(q * 100)}" for axis, q in _QUANTILES]
     map_features = ",\n        ".join(
-        f"quantile_cont(victim_{axis}, {q}) AS {name}" for name, (axis, q) in zip(features, _QUANTILES)
+        f"quantile_cont(victim_{axis}, {q}) AS {name}"
+        for name, (axis, q) in zip(LAYOUT_FEATURE_COLUMNS, _QUANTILES)
     )
-    profile_features = ",\n        ".join(f"median({name}) AS {name}" for name in features)
-    distance = " + ".join(f"abs(maps.{name} - profiles.{name})" for name in features)
     return f"""
 WITH kills AS (
     SELECT DISTINCT match_id, map_partition, map_name, tick, victim_x, victim_y
@@ -50,16 +52,31 @@ WITH kills AS (
     WHERE round_num > 0
       AND victim_x IS NOT NULL AND victim_y IS NOT NULL
       AND map_name IS NOT NULL AND map_name <> '{UNNAMED_MAP}'
-),
-maps AS (
-    SELECT
-        match_id,
-        map_partition,
-        mode(map_name) AS map_name,
-        {map_features}
-    FROM kills
-    GROUP BY match_id, map_partition
-    HAVING COUNT(*) >= {MIN_LAYOUT_KILLS}
+)
+SELECT
+    match_id,
+    map_partition,
+    mode(map_name) AS map_name,
+    {map_features}
+FROM kills
+GROUP BY match_id, map_partition
+HAVING COUNT(*) >= {MIN_LAYOUT_KILLS}
+"""
+
+
+def map_layout_judgement_sql(features_relation: str) -> str:
+    """DuckDB SELECT: judge the map names of ``features_relation`` (the output of ``map_layout_features_sql``).
+
+    The relation may hold the maps of all history: the reference profile of a name is the median of the maps
+    that carry it. Output: ``match_id``, ``map_partition``, ``map_name``, ``layout_map_name`` (the closest
+    profile), ``name_distance``, ``layout_distance`` and ``name_rejected``. A map whose name has no
+    reference profile is left out.
+    """
+    profile_features = ",\n        ".join(f"median({name}) AS {name}" for name in LAYOUT_FEATURE_COLUMNS)
+    distance = " + ".join(f"abs(maps.{name} - profiles.{name})" for name in LAYOUT_FEATURE_COLUMNS)
+    return f"""
+WITH maps AS (
+    SELECT * FROM {features_relation}
 ),
 profiles AS (
     SELECT
@@ -103,3 +120,12 @@ SELECT
 FROM nearest
 WHERE name_distance IS NOT NULL
 """
+
+
+def map_layout_sql(kill_relation: str) -> str:
+    """DuckDB SELECT: one row per judged map key of ``kill_relation`` (``LAYOUT_COLUMNS``).
+
+    A map key is judged when it has ``MIN_LAYOUT_KILLS`` positioned kills and its name has a reference
+    profile. Output columns: those of ``map_layout_judgement_sql``.
+    """
+    return map_layout_judgement_sql(f"({map_layout_features_sql(kill_relation)})")

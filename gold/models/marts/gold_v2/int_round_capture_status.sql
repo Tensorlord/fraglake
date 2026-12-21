@@ -34,7 +34,7 @@ WITH event_state_availability_scoped AS (
         esa.event_state_capture_status,
         esa.has_player_event_states,
         esa.has_team_event_states
-    FROM {{ source('silver', 'event_state_availability') }} AS esa
+    FROM {{ source('silver_window', 'event_state_availability') }} AS esa
     WHERE {{ gold_scope_predicate('esa') }}
 )
 

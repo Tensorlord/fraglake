@@ -1,10 +1,11 @@
 """The gold_v2 driver runs only tests whose parents the chain builds.
 
-A window of the gold_v2 chain is two dbt processes: the int phase
-builds ``+tag:gold_v2`` minus the terminals, then the terminal phase builds
-the terminals against the same DuckDB file. Spec A (data-quality follow-ups):
+A window of the gold_v2 chain is one dbt process that builds ``+tag:gold_v2``.
+On a Windows host it is two: the int phase builds ``+tag:gold_v2`` minus the
+terminals, then the terminal phase builds the terminals against the same DuckDB
+file. Spec A (data-quality follow-ups):
 
-* no phase runs a test of a model the chain does not build (the legacy gold
+* no process runs a test of a model the chain does not build (the legacy gold
   marts are never built, so their tests must not run);
 * every test whose parents the chain builds still runs, among them the
   terminal DQ test ``dq_team_id_in_match_teams``.
@@ -129,13 +130,15 @@ def dbt_ls(tmp_path_factory: pytest.TempPathFactory):
         mp.setenv("DBT_TARGET", "duckdb")
         mp.setenv("DBT_DUCKDB_PATH", str(tmp_path / "unused.duckdb"))
 
-        # The window vars decide some tests' parents at parse time (the legacy
-        # gold_*_window_replacement_idempotent tests ref their models only when
-        # the window is set), so the parse uses the driver's own --vars.
-        build = _build_argv("int")
-        window_vars = build[build.index("--vars") + 1]
+        # Some tests' parents depend on the window being set (the legacy
+        # gold_*_window_replacement_idempotent tests ref their models only then).
+        # The parse renders that windowed branch whatever the environment holds
+        # (macros/gold_window.sql), so it needs no window of its own: it is the
+        # parse the driver's dbt processes use.
+        for name in ("DBT_WINDOW_START_DATE", "DBT_WINDOW_END_DATE"):
+            mp.delenv(name, raising=False)
         parsed = dbtRunner().invoke(
-            ["parse", "--quiet", *common, "--target", "duckdb", "--vars", window_vars]
+            ["parse", "--quiet", *common, "--target", "duckdb"]
         )
         assert parsed.success, parsed.exception
         runner = dbtRunner(manifest=parsed.result)
@@ -178,6 +181,25 @@ def test_every_selected_test_reads_only_nodes_the_chain_built(phases, phase) -> 
         if parents - available
     }
     assert unbuilt == {}
+
+
+def test_the_one_process_of_a_window_runs_what_both_phases_run(dbt_ls, phases) -> None:
+    both = dbt_ls(_ls_argv("both"))
+
+    assert both.built == phases["int"].built | phases["terminal"].built
+    # No test of either phase is lost, and no test reads a node the chain does not build.
+    assert set(both.test_parents) >= set(phases["int"].test_parents) | set(
+        phases["terminal"].test_parents
+    )
+    assert {
+        test: sorted(parents - both.built)
+        for test, parents in both.test_parents.items()
+        if parents - both.built
+    } == {}
+    eager = dbt_ls(_ls_argv("both", indirect_selection="eager"))
+    assert set(both.test_parents) == {
+        test for test, parents in eager.test_parents.items() if parents <= both.built
+    }
 
 
 def test_terminal_dq_test_runs_in_the_terminal_phase(phases) -> None:

@@ -8,8 +8,8 @@ no watermark lookup in the current build.
 
 ## Windowing (replaces watermark semantics)
 - The dbt driver walks history in explicit weekly `match_date` windows
-  (`--window-days`, default 8-day inclusive weeks) passed to dbt as
-  `--vars '{window_start_date, window_end_date}'` — there is no per-model
+  (`--window-days`, default 8-day inclusive weeks) passed to dbt through the
+  `DBT_WINDOW_START_DATE` / `DBT_WINDOW_END_DATE` environment variables (not `--vars`) — there is no per-model
   high-water-mark lookup.
 - Every gold mart is `materialized='incremental'` with an `is_incremental()`-guarded
   pre-hook that `DELETE`s the current window's `match_date` range before the

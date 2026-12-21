@@ -122,15 +122,16 @@ class OvhDeltaTarget:
     added at the Airflow layer rather than in this guard. The maintenance
     DAG's `run_silver_maintenance` task
     (`pipeline/dags/tasks/silver_delta_maintenance_tasks.py`) joins
-    the 1-slot pool `lake_runs` -- the pool of every lake run task,
+    every slot of the pool `lake_runs` -- the pool of every lake run task,
     `cs2_silver_duckdb`'s `build_window` among them
     (`pipeline/dags/tasks/lake_run_tasks.py`; it was formerly `silver_pool`).
     Airflow pools are enforced globally, so the two DAGs'
     writer tasks serialise: a rebuild that starts after the guard passes
     still cannot run its lake run concurrently with the maintenance task,
-    because both contend for the same single slot (a lake run started by
-    hand is not bound by the pool). This was chosen over creating a second,
-    dedicated pool (redundant -- a 1-slot pool already existed) and over a lease/DynamoDB-compatible LockClient (more coverage,
+    because the maintenance task holds all the slots and a window task needs
+    one (a lake run started by hand is not bound by the pool). This was
+    chosen over creating a second, dedicated pool (redundant -- the pool
+    already existed) and over a lease/DynamoDB-compatible LockClient (more coverage,
     more infra to build and operate); see
     SILVER_MAINTENANCE_RUNBOOK.md's AC11 section for the full trade-off,
     including the accepted cost that maintenance now QUEUES behind a long

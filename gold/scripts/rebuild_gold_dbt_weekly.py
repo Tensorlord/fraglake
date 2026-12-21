@@ -48,7 +48,7 @@ Run shape
 The intended per-window run shape is::
 
     dbt build --target duckdb --select +tag:gold --threads 1 \\
-        --vars '{window_start_date: <d>, window_end_date: <d>}'
+        (environment: DBT_WINDOW_START_DATE=<d> DBT_WINDOW_END_DATE=<d>)
 
 (or ``dbt run`` per window + one final ``dbt test`` — see ``--test-each-window``).
 
@@ -253,6 +253,11 @@ _TELEMETRY_TABLE = "gold_opening_duels"
 
 DATE_FMT = "%Y-%m-%d"
 
+# The environment variables that carry a window to dbt, its models and macros.
+WINDOW_START_ENV = "DBT_WINDOW_START_DATE"
+WINDOW_END_ENV = "DBT_WINDOW_END_DATE"
+WINDOW_ENV_NAMES = (WINDOW_START_ENV, WINDOW_END_ENV)
+
 # Per-window logs live here (next to this script). Created on import-free demand.
 LOG_DIR = Path(__file__).resolve().parent / "logs"
 
@@ -355,7 +360,8 @@ def build_dbt_argv(
     target: str,
     selector: str = BUILD_SELECTOR,
 ) -> list[str]:
-    """Build the host-venv dbt subprocess argv for one window.
+    """Build the host-venv dbt subprocess argv for one window (see the window
+    note below: the window itself travels in the environment).
 
     This is the single source of truth for the dbt verb/flags per window:
 
@@ -364,6 +370,11 @@ def build_dbt_argv(
       runs once at the end over the full accumulated history).
     * ``--full-refresh`` is included ONLY when ``full_refresh=True`` (window 0 of
       a full / ``--reset`` rebuild). It must never appear on a later window.
+    * The window is NOT on the command line: it reaches dbt (and so every model
+      and macro) through ``DBT_WINDOW_START_DATE`` / ``DBT_WINDOW_END_DATE`` in
+      the subprocess environment (:func:`build_window_env`). ``--vars`` would make
+      dbt re-parse the whole project for every window and every phase; an
+      environment variable only reparses the files that use it.
     * ``selector`` is the ``--select`` argument. It defaults to
       ``BUILD_SELECTOR`` (``+tag:gold`` — the full gold layer), so every
       whole-layer caller is unchanged. The per-mart reprocess wrappers pass
@@ -380,10 +391,6 @@ def build_dbt_argv(
     argv.extend(["--target", target])
     argv.extend(["--threads", str(threads)])
     argv.extend(["--select", selector])
-    argv.extend([
-        "--vars",
-        f"{{window_start_date: {window.start_str}, window_end_date: {window.end_str}}}",
-    ])
     return argv
 
 
@@ -428,9 +435,16 @@ def build_window_env(
     Single choke point for every env var the ``dbt`` python-model subprocess
     needs beyond what it inherits from ``base_env`` (normally ``os.environ``):
 
-    * ``DBT_WINDOW_START_DATE`` / ``DBT_WINDOW_END_DATE`` -- read by
-      ``gold_pipeline.model_bootstrap.require_window_dates()`` inside each
-      windowed model.
+    * ``DBT_WINDOW_START_DATE`` / ``DBT_WINDOW_END_DATE`` -- the one place the
+      window is handed to dbt. Python models read them through
+      ``gold_pipeline.model_bootstrap.require_window_dates()``, SQL models and
+      macros through the ``gold_window_*`` macros (``macros/gold_window.sql``).
+      Both are always set to this window's values, so a value left in the
+      caller's environment never carries over.
+    * ``DBT_PARTIAL_PARSE`` -- forced on: every dbt invocation of a run (the
+      phases of a window, and later windows) reuses the project parse the first
+      one saved in the target directory instead of parsing again; dbt reparses
+      only files whose env_var values changed.
     * ``PYTHONPATH`` -- makes ``import gold_pipeline`` resolve inside every
       dbt-python model with ZERO per-model ``sys.path`` mutation.
       dbt is a console-script entry point, so a python model exec'd by
@@ -452,12 +466,19 @@ def build_window_env(
     )
     return {
         **base_env,
-        "DBT_WINDOW_START_DATE": window_start,
-        "DBT_WINDOW_END_DATE": window_end,
+        WINDOW_START_ENV: window_start,
+        WINDOW_END_ENV: window_end,
+        "DBT_PARTIAL_PARSE": "true",
         "PYTHONPATH": pythonpath,
         **(extra_env or {}),
     }
 
+
+def build_unwindowed_env(base_env: Mapping[str, str]) -> dict[str, str]:
+    """Environment for a dbt invocation that must see no window (the final
+    full-history ``dbt test``): ``base_env`` without ``DBT_WINDOW_*``, so a window
+    exported in the operator's shell cannot narrow it."""
+    return {k: v for k, v in base_env.items() if k not in WINDOW_ENV_NAMES}
 
 def resume_command_hint(
     window: Window,
@@ -864,7 +885,12 @@ def run(args: argparse.Namespace, argv: Sequence[str]) -> int:
         log_path = LOG_DIR / "rebuild_final_test.log"
         print(f"  log: {log_path}")
         print(f"  argv: {test_dbt_argv!r}")
-        code = run_streamed(test_dbt_argv, log_path, cwd=args.project_dir)
+        code = run_streamed(
+            test_dbt_argv,
+            log_path,
+            cwd=args.project_dir,
+            env=build_unwindowed_env(os.environ),
+        )
         if code != 0:
             print(
                 f"\n[final] dbt test FAILED (exit {code}). The history was built but "

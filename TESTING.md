@@ -150,10 +150,12 @@ cd "$RUNNER_TEMP"
 
 The files that build or read `dq_rejected_maps` (the SQL builder `build_dq_rejected_maps_select_sql`, the purge
 list, the window refresh), the deferral of matches with unmapped players, the date selection (window coverage and
-released matches), the boundary-row guard with its accepted maps, and the non-player pre-pass read of
-bronze days; also the lookup of the pipeline package from a checkout (team stamping, identity resolution, map name
-repair, local runner) and the flash events config. Libraries: the `pip install` line of
-`silver/docker/Dockerfile` (the silver run image),
+released matches), the boundary-row guard with its accepted maps, the non-player pre-pass read of
+bronze days, the per-entity SteamID authority layers of one window run (the authority source built first),
+the single read of the window's bronze tables into the run (`window_sources`), and the per-day computation of
+`player_states`, `economy_events` and `player_event_states`; also the lookup of the pipeline package from a
+checkout (team stamping, identity resolution, map name repair, local runner) and the flash events config.
+Libraries: the `pip install` line of `silver/docker/Dockerfile` (the silver run image),
 plus pytest and `common`, which the image takes from the mounted source.
 
 ```bash
@@ -176,6 +178,10 @@ python -m pytest -q -rs \
   silver/tests/test_match_deferral.py \
   silver/tests/test_deferred_match_selection.py \
   silver/tests/test_silver_window_coverage.py \
+  silver/tests/test_window_run_authority_layers.py \
+  silver/tests/test_window_sources.py \
+  silver/tests/test_day_chunk_batching.py \
+  silver/tests/test_run_outputs.py \
   silver/tests/test_identity_package_path_resolver.py \
   silver/tests/test_identity_resolution_silver.py \
   silver/tests/test_map_name_repair.py \
