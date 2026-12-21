@@ -456,6 +456,18 @@ def test_one_blocking_id_purges_every_map_of_the_match_and_keeps_the_clean_match
     }
 
 
+def test_the_deferral_tables_are_created_with_the_silver_table_properties(lake):
+    maps = _three_map_match_and_a_clean_match()
+    lake.build(maps)
+
+    lake.run(maps)
+
+    manifest = yaml.safe_load((PIPELINE_DIR / "delta_table_properties.yaml").read_text(encoding="utf-8"))
+    for table in ("deferred_match_maps", "deferred_match_history"):
+        configuration = DeltaTable(str(lake.silver_root / table)).metadata().configuration
+        assert configuration == manifest["properties"], table
+
+
 def test_a_date_with_only_deferred_matches_ends_empty(lake):
     maps = {key: value for key, value in _three_map_match_and_a_clean_match().items() if key[0] == 10}
     lake.build(maps)

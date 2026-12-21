@@ -32,6 +32,7 @@ import pyarrow.dataset as ds
 
 from . import non_player_detection, round_instances
 from .config_loader import PipelineConfig
+from .delta_table_properties import load_properties
 from .duckdb_base_pipeline import AUTHORITATIVE_PLAYER_STATE_COLUMNS, DuckDBBaseEntityPipeline
 from .duckdb_partition_normalization import (
     normalize_map_partition_projection_exprs,
@@ -3259,7 +3260,8 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
 
         target_path = self._resolve_output_path(entity_name=DEFERRED_MATCH_MAPS_TABLE, output_path=output_path)
         storage_options = self._get_storage_options()
-        if not self._defers_matches and not table_exists(target_path, storage_options=storage_options):
+        exists = table_exists(target_path, storage_options=storage_options)
+        if not self._defers_matches and not exists:
             return
         retry_with_backoff()(write_deltalake)(
             target_path,
@@ -3269,6 +3271,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
             storage_options=storage_options,
             schema_mode="merge",
             predicate=self._build_run_predicate(),
+            configuration=None if exists else load_properties(),
         )
 
     def _record_held_matches(self, output_path: Optional[str]) -> None:

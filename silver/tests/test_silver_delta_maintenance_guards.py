@@ -419,6 +419,24 @@ def test_compaction_rowcount_mismatch_restores_and_raises(monkeypatch):
     assert fake.restored_to == 11, "must restore the pre-compaction version"
 
 
+def test_compaction_bounds_concurrent_tasks_and_commits_each_bin(monkeypatch):
+    """delta-rs runs one compaction task per CPU and commits once at the end unless told
+    otherwise: the memory bound needs 2 tasks, and an interrupted run keeps its finished bins only
+    with a commit interval of 0."""
+    calls = []
+    fake = _FakeDT(active=["a.parquet"], dry_run_files=[])
+    fake.optimize = SimpleNamespace(compact=lambda **kwargs: calls.append(kwargs) or "compacted")
+    monkeypatch.setattr(sdm, "open_delta_table", lambda cfg, t: fake)
+    monkeypatch.setattr(sdm, "row_count_via_add_actions", lambda dt: 397)
+    monkeypatch.setattr(sdm, "assert_endpoint_matches_target", lambda cfg, target: None)
+
+    run_compaction_stage(config=object(), table="probe", expected_target="ovh")
+
+    assert len(calls) == 1
+    assert calls[0]["max_concurrent_tasks"] == 2
+    assert calls[0]["min_commit_interval"] == 0
+
+
 def test_run_maintenance_cleans_logs_before_compaction_and_only_reports_a_failure(monkeypatch):
     """The writers delete no log files, so every run cleans each table, before the commits of the
     run; a table whose cleanup fails is in the report and does not fail the run."""

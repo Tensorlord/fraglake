@@ -30,6 +30,7 @@ from typing import AbstractSet, Any, Callable, Dict, Iterable, List, Mapping, Op
 import pyarrow as pa
 from cs_platform_common.lake_access import writer_post_commit_properties
 
+from .delta_table_properties import load_properties
 from .identity_resolution import (
     IDENTITY_OBSERVATIONS_TABLE,
     PLAYER_IDENTITY_MAP_TABLE,
@@ -507,6 +508,7 @@ def record_history(
             mode="overwrite",
             storage_options=storage_options,
             post_commithook_properties=writer_post_commit_properties(),
+            configuration=load_properties() if table is None else None,
         )
 
     retry_with_backoff()(read_and_write)()

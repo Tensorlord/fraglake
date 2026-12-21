@@ -208,7 +208,7 @@ silver/
     round_instances.py, round_numbering.py, team_stamping.py, clan_majority.py
     steam_id_map_repair.py, identity_resolution.py, non_player_detection.py
     rejected_maps_dq.py, rejected_maps_purge.py, boundary_row_guard.py
-    owned_date_clearing.py, delta_snapshots.py, delta_table_properties.yaml
+    owned_date_clearing.py, delta_snapshots.py, delta_table_properties.py and .yaml
     README.md, LOCAL_TESTING_GUIDE.md
   groundtruth_replay/             # read-only gate against HLTV scoreboards
   maintenance/                    # Delta compaction, vacuum, table properties

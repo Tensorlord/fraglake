@@ -24,7 +24,6 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-import yaml
 from cs_platform_common.lake_access import writer_post_commit_properties
 
 from silver.maintenance.delta_backend import resolve_delta_config
@@ -36,16 +35,10 @@ from silver.maintenance.delta_ops import (
     open_delta_table,
     row_count_via_duckdb,
 )
+from silver.pipeline.delta_table_properties import PROPERTIES_MANIFEST, load_properties
 
 MANIFEST_DIR = Path(__file__).parent / "manifests"
-PROPERTIES_MANIFEST = Path(__file__).parent.parent / "pipeline" / "delta_table_properties.yaml"
 BASELINE_MANIFEST = MANIFEST_DIR / "vacuum_orphans_baseline.json"
-
-
-def load_properties(path: Path = PROPERTIES_MANIFEST) -> dict[str, str]:
-    """The single source of truth for Delta table properties."""
-    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return dict(payload["properties"])
 
 
 def _write_json(name: str, payload: dict) -> Path:
