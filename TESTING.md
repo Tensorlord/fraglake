@@ -151,7 +151,9 @@ cd "$RUNNER_TEMP"
 The files that build or read `dq_rejected_maps` (the SQL builder `build_dq_rejected_maps_select_sql`, the purge
 list, the window refresh), the deferral of matches with unmapped players, the date selection (window coverage and
 released matches), the boundary-row guard with its accepted maps, and the non-player pre-pass read of
-bronze days. Libraries: the `pip install` line of `silver/docker/Dockerfile` (the silver run image),
+bronze days; also the lookup of the pipeline package from a checkout (team stamping, identity resolution, map name
+repair, local runner) and the flash events config. Libraries: the `pip install` line of
+`silver/docker/Dockerfile` (the silver run image),
 plus pytest and `common`, which the image takes from the mounted source.
 
 ```bash
@@ -173,7 +175,13 @@ python -m pytest -q -rs \
   silver/tests/test_non_player_bronze_read.py \
   silver/tests/test_match_deferral.py \
   silver/tests/test_deferred_match_selection.py \
-  silver/tests/test_silver_window_coverage.py
+  silver/tests/test_silver_window_coverage.py \
+  silver/tests/test_identity_package_path_resolver.py \
+  silver/tests/test_identity_resolution_silver.py \
+  silver/tests/test_map_name_repair.py \
+  silver/tests/test_team_stamping.py \
+  silver/tests/test_local_runner_readiness.py \
+  silver/tests/test_flash_events.py
 ```
 
 ### 9. Pipeline unit tests (no workflow; image `apache/airflow:3.0.2`, working directory `pipeline`)
