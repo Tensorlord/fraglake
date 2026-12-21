@@ -877,15 +877,17 @@ static test.
   intersects it with the table's currently-ACTIVE file paths *before*
   calling the real (non-dry-run) vacuum. A non-empty intersection aborts
   with no files deleted -- this is prevention, not post-hoc detection.
-- **Compaction**: `run_compaction_stage()` uses delta-rs's own atomic
+- **Compaction**: `run_compaction_stage()` uses delta-rs's own
   `optimize.compact()` (generalising bronze's `_run_compaction`, not
   the earlier one-shot hand-rolled reader+writer rewrite -- see Non-Goals).
-  Because the commit is atomic there is no partially-written state for a
+  Because each commit is atomic there is no partially-written state for a
   retry bug to land in (the defect class that emptied
   `player_event_states`). A row-count check immediately
-  after the commit calls `DeltaTable.restore()` back to the pre-compaction
-  version on any mismatch, rather than leaving a silently corrupted table
-  for a later `verify` stage to discover.
+  after `compact()` returns calls `DeltaTable.restore()` back to the
+  pre-compaction version on any mismatch, rather than leaving a silently
+  corrupted table for a later `verify` stage to discover. A call that fails
+  midway keeps the bins it had committed and does not reach this check (see
+  "Compaction memory and commits").
 - **M3 (round 2): both guards above are now unit-tested, closing a gap
   carried across every prior round.** `grep -rn PreCommitGuardError
   silver/tests/` previously returned zero hits -- neither the vacuum
@@ -909,6 +911,46 @@ static test.
   (`ConfigurationDriftError` -- see n3 below) is now caught alongside the
   others, so one table's failure is isolated to its own result and the
   loop continues.
+
+## Compaction memory and commits
+
+`run_compaction_stage()` passes `max_concurrent_tasks=2` and
+`min_commit_interval=0` to `optimize.compact()`
+(`COMPACTION_MAX_CONCURRENT_TASKS`, `COMPACTION_MIN_COMMIT_INTERVAL_SECONDS`).
+
+**Memory.** Without a limit delta-rs runs one task per CPU. Each task holds the
+output file it is building, so peak memory grows with the number of concurrent
+tasks, not with the table size. `max_spill_size` does not bound it: compaction
+has no operator that spills. Measured with `deltalake` 1.6.2 on a local copy of
+24 `player_states` partitions (392 files, 5.3 GiB), peak resident memory of the
+process:
+
+| concurrent tasks | peak MiB | seconds |
+|---|---|---|
+| 16 | 5277 | 46 |
+| 16, `max_spill_size` 512 MiB | 5743 | 39 |
+| 8 | 4030 | 51 |
+| 4 | 2957 | 65 |
+| 2 | 2018 | 102 |
+| 1 | 1377 | 169 |
+
+With three times the data (1176 files, about 16 GiB) 2 tasks peaked at 2085 MiB,
+and at 2095 MiB with a commit per bin. The same 2 tasks against a local S3 server
+peaked at 1642 MiB (16 tasks: 6188 MiB). The process that runs the maintenance
+needs about 2 GiB for compaction, on top of whatever else shares its memory limit.
+
+**Commits.** An interval of 0 commits each finished bin, so a killed or failed run
+keeps the bins it committed and the next run compacts only what is left. It does
+not lower memory. Consequences:
+
+- One compaction of a fragmented table makes many versions, not one.
+- The row-count check runs only when `compact()` returns. Bins committed by a
+  call that failed midway are not checked by it.
+- A run started within the quiet period after an interrupted one is refused by
+  the in-flight guard, which counts these commits. The DAG's retries span longer
+  than the quiet period.
+- Output files of bins that were not committed stay on storage until a full
+  vacuum removes them after the retention period.
 
 ## AC7-AC9: backend selection (fail-closed)
 

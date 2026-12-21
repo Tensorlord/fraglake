@@ -24,7 +24,7 @@ Per-run stages:
                  table (the writers' commits delete none; a failed cleanup is
                  reported per table and fails nothing), then per table:
                  optimize.compact() (the
-                 delta-rs built-in, atomic, small-file compaction -- NOT
+                 delta-rs built-in small-file compaction, atomic per commit -- NOT
                  the one-shot windowed rewrite, which is a
                  non-recurring tool by design; see module Non-Goals) with
                  an automatic post-commit row-count verify + restore-on-
@@ -392,18 +392,27 @@ def run_log_cleanup_stage(
     return results
 
 
+# Peak memory of a compaction grows with the number of concurrent tasks, each of which holds the
+# output file it is writing. delta-rs runs one task per CPU by default.
+COMPACTION_MAX_CONCURRENT_TASKS = 2
+# 0 commits each finished bin of files, so an interrupted run keeps the bins it committed.
+COMPACTION_MIN_COMMIT_INTERVAL_SECONDS = 0
+
+
 def run_compaction_stage(config: DeltaLakeConfig, table: str, expected_target: str) -> dict:
-    """Delta-rs's own atomic optimize.compact() -- generalising bronze's
+    """Delta-rs's own optimize.compact() -- generalising bronze's
     exact `_run_compaction` pattern (pipeline/dags/tasks/bronze_v2_maintenance_tasks.py
     ::_run_compaction), not the one-shot windowed rewrite (that
-    machinery stays a one-shot tool; see module docstring Non-Goals). This
-    call either fully commits or raises -- unlike a hand-rolled
+    machinery stays a one-shot tool; see module docstring Non-Goals). Each
+    commit is atomic and replaces whole files -- unlike a hand-rolled
     reader+writer overwrite, there is no partially-written intermediate
     state for a retry bug to land in (the exact defect class that emptied
-    player_event_states, recovered via DeltaTable.restore).
+    player_event_states, recovered via DeltaTable.restore). The call as a
+    whole is not atomic: it commits bin by bin, and the bins committed before
+    a failure stay committed.
 
-    Still, a row-count guard runs immediately after the commit (prevention,
-    not just later detection): if the commit somehow changed the row
+    A row-count guard runs immediately after compact() returns (prevention,
+    not just later detection): if the commits somehow changed the row
     count, this function immediately restores the pre-compaction version
     rather than leaving a silently corrupted steady state for a later
     `verify` stage to discover. Reopens the table via open_delta_table()
@@ -420,7 +429,11 @@ def run_compaction_stage(config: DeltaLakeConfig, table: str, expected_target: s
     dt = open_delta_table(config, table)
     version_before = dt.version()
     rows_before = row_count_via_add_actions(dt)
-    result = dt.optimize.compact(post_commithook_properties=writer_post_commit_properties())
+    result = dt.optimize.compact(
+        max_concurrent_tasks=COMPACTION_MAX_CONCURRENT_TASKS,
+        min_commit_interval=COMPACTION_MIN_COMMIT_INTERVAL_SECONDS,
+        post_commithook_properties=writer_post_commit_properties(),
+    )
     dt2 = open_delta_table(config, table)
     rows_after = row_count_via_add_actions(dt2)
     if rows_after != rows_before:

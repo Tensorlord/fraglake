@@ -6,7 +6,7 @@
 # maintenance job and any future `write_deltalake(..., configuration=...)` call
 # creating a new silver table should read this same file. Do not duplicate
 # these literals in another script -- import/parse this file instead
-# (see silver/maintenance/set_silver_table_properties.py for the loader).
+# (see silver/pipeline/delta_table_properties.py for the loader).
 #
 # Values are applied via deltalake 1.6.0's
 # `DeltaTable(...).alter.set_table_properties(properties)` -- a metadata-only
