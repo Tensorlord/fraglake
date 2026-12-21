@@ -436,7 +436,8 @@ def _run_window(
         entity_names=entities,
         write_output=True,
         output_path=output.as_posix(),
-        **WINDOW,
+        match_date_from=D1.isoformat(),
+        match_date_to=D2.isoformat(),
         **options,
     )
 

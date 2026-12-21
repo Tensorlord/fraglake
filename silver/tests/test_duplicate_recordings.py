@@ -930,7 +930,8 @@ def test_judging_stored_features_equals_judging_the_kills():
     kills = pa.Table.from_pylist([{column: row[column] for column in LAYOUT_COLUMNS} for row in rows])
     con = duckdb.connect(":memory:")
     con.register("kills", kills)
-    con.register("features", con.execute(map_layout_features_sql("kills")).arrow())
+    # a table, as the stored signatures are: the judgement reads the features more than once, a reader gives them once
+    con.register("features", con.execute(map_layout_features_sql("kills")).arrow().read_all())
 
     from_kills = con.execute(f"SELECT * FROM ({map_layout_sql('kills')}) ORDER BY match_id").fetchall()
     from_features = con.execute(f"SELECT * FROM ({map_layout_judgement_sql('features')}) ORDER BY match_id").fetchall()

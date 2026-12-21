@@ -267,22 +267,25 @@ def test_run_with_no_readable_silver_source_fails_and_keeps_existing_rejections(
 # runner places it after all the other entities.
 # ---------------------------------------------------------------------------
 
-def _entrypoint_phase_entities() -> List[str]:
+def _entrypoint_entities() -> List[str]:
     text = ENTRYPOINT_PATH.read_text(encoding="utf-8")
-    match = re.search(r'^A2_ENTITIES="(?P<body>(?:[^"\\]|\\.)*)"', text, re.MULTILINE | re.DOTALL)
-    assert match, "A2_ENTITIES assignment not found in run_silver_window.sh"
+    match = re.search(r'^ENTITIES="(?P<body>(?:[^"\\]|\\.)*)"', text, re.MULTILINE | re.DOTALL)
+    assert match, "ENTITIES assignment not found in run_silver_window.sh"
     return match.group("body").replace("\\\n", " ").split()
 
 
 def test_window_entrypoint_runs_rejected_maps_entity():
-    assert "dq_rejected_maps" in _entrypoint_phase_entities()
+    assert "dq_rejected_maps" in _entrypoint_entities()
 
 
 def test_rejected_maps_runs_after_every_other_entity_of_the_window_run():
-    requested = _entrypoint_phase_entities()
-    enabled = ["match_metadata", "economy_events", *requested]
+    requested = _entrypoint_entities()
+    enabled = ["match_metadata", *requested]
 
-    ordered = _resolve_entity_run_order(requested, enabled, write_output=True)
+    # the run builds economy_events from the bronze authority first; the other entities read its silver table
+    ordered = _resolve_entity_run_order(
+        requested, enabled, write_output=True, authority_producer="economy_events"
+    )
 
     assert ordered[-1] == "dq_rejected_maps"
     assert ordered.count("dq_rejected_maps") == 1

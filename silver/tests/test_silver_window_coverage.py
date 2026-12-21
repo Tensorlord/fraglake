@@ -490,7 +490,7 @@ def test_selection_over_the_candidates_equals_selection_over_every_date(mode, li
         latest_build=lambda: latest_build_lower_bound(silver_log, deferral_day),
         deferred_dates=[held.match_date for held in deferred],
     )
-    latest_anywhere = max([s.last_built for s in silver.values()] + [deferral_day])
+    latest_anywhere = max([s.last_built_date for s in silver.values()] + [deferral_day])
     actual = select_dates(
         {day: bronze[day] for day in candidates if day in bronze},
         {day: silver[day] for day in candidates if day in silver},
