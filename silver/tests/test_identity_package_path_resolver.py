@@ -119,6 +119,27 @@ def test_resolves_via_parent_walk_when_env_unset(monkeypatch, restore_sys_path):
     assert result != str(HARDCODED_FALLBACK.resolve())
 
 
+@pytest.mark.parametrize("root_name", ["pipeline", "CS_data_pipeline"])
+def test_parent_walk_finds_the_package_root_beside_silver(
+    root_name, tmp_path, monkeypatch, restore_sys_path
+):
+    """A checkout names the package root ``pipeline``; a lake run mounts it as ``CS_data_pipeline``.
+
+    ``silver/pipeline`` carries the first name too but holds no package, so it is passed over.
+    """
+    monkeypatch.delenv(DEFAULT_ENV, raising=False)
+    module_dir = tmp_path / "silver" / "pipeline"
+    module_dir.mkdir(parents=True)
+    package_root = tmp_path / root_name
+    (package_root / "cs_data_pipeline").mkdir(parents=True)
+    monkeypatch.setattr(ir, "__file__", str(module_dir / "identity_resolution.py"))
+
+    result = ensure_shared_identity_package_path()
+
+    assert result == str(package_root.resolve())
+    assert sys.path[0] == result
+
+
 def test_returns_none_when_nothing_exists(monkeypatch, restore_sys_path):
     """Env unset + no candidate exists (incl. the C:\\ fallback) -> None, sys.path intact."""
     monkeypatch.delenv(DEFAULT_ENV, raising=False)
