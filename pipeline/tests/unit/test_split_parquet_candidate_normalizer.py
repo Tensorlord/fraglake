@@ -2817,10 +2817,10 @@ def test_reconcile_round_map_against_team_states_truth_flags_lossy_missing_on_ge
     )
     round_events_path = tmp_path / "round_events.parquet"
     # Only round 2 (sum=2) survived; sum=1 is missing everywhere -- a genuine gap, not a
-    # duplicate/inflation.
+    # duplicate/inflation. The surviving round keeps its number.
     _write_rows(
         round_events_path,
-        [{"round_num": 1, "ct_score": 1, "t_score": 1, "winner_team": 3}],
+        [{"round_num": 2, "ct_score": 1, "t_score": 1, "winner_team": 3}],
     )
     round_map = RoundMapResult(total_canonical_rounds=1)
 
@@ -2833,6 +2833,35 @@ def test_reconcile_round_map_against_team_states_truth_flags_lossy_missing_on_ge
     assert result == TeamStatesReconciliationResult(
         status="lossy_missing", truth=2, merged=1, missing_count=1
     )
+
+
+@pytest.mark.parametrize(
+    "round_rows",
+    [
+        # fewer rounds than truth, and the one that survived is numbered below its score sum
+        [{"round_num": 1, "ct_score": 1, "t_score": 1, "winner_team": 3}],
+        # as many rounds as truth, but the last round was numbered first
+        [
+            {"round_num": 1, "ct_score": 1, "t_score": 1, "winner_team": 3},
+            {"round_num": 2, "ct_score": 1, "t_score": 0, "winner_team": 2},
+        ],
+    ],
+    ids=["short_of_truth", "equal_to_truth"],
+)
+def test_reconcile_round_map_against_team_states_truth_refuses_shifted_round_numbers(
+    tmp_path: Path, round_rows
+):
+    team_states_path = tmp_path / "team_states.parquet"
+    _write_rows(team_states_path, [_team_states_row(100, 2, 1), _team_states_row(100, 3, 1)])
+    round_events_path = tmp_path / "round_events.parquet"
+    _write_rows(round_events_path, round_rows)
+
+    with pytest.raises(ValueError, match=r"^Split merge invariant violation \(map_misaligned\)"):
+        _reconcile_round_map_against_team_states_truth(
+            team_states_path=team_states_path,
+            round_events_path=round_events_path,
+            round_map=RoundMapResult(total_canonical_rounds=len(round_rows)),
+        )
 
 
 def test_reconcile_round_map_against_team_states_truth_raises_map_misaligned_on_merged_exceeds_truth(
@@ -2993,255 +3022,348 @@ def test_normalize_split_candidate_parquet_directory_raises_map_misaligned_end_t
         )
 
 
-# --- part selection from content: aborted earlier recordings, recording order, final score ---
+# --- part order from content, drawn rounds and round numbers ---
 
 _SELECTION_TABLES = ["round_events.parquet", "team_states.parquet"]
+_KILL_TABLES = _SELECTION_TABLES + ["kill_events.parquet"]
 
 
-def _recorded_round(round_num, ct_score, t_score, round_start_count, winner_team=2):
-    """A complete round_events row that also carries the server's round counter."""
+def _recorded_round(round_num, ct_score, t_score, winner_team=2, round_start_count=None):
+    """A round_events row; `round_start_count` is the server's round counter."""
     row = _complete_round(round_num, ct_score=ct_score, t_score=t_score, winner_team=winner_team)
-    row["round_start_count"] = round_start_count
+    if round_start_count is not None:
+        row["round_start_count"] = round_start_count
     return row
 
 
-def _write_recorded_part(part_dir: Path, rounds: list[dict], *, tail_scores=None, with_counter=True):
-    """Write round_events and team_states for one synthetic part.
+def _write_recorded_part(part_dir: Path, rounds: list[dict], *, tail_scores=None):
+    """Write round_events, team_states and kill_events for one synthetic part.
 
     team_states gets one tick per round showing the round's cumulative score (team 3 = ct_score,
     team 2 = t_score). `tail_scores` = (ct, t, round_num) appends one last tick, e.g. a scoreboard
-    that drops back at the end of an aborted recording."""
+    that drops back at the end of an aborted recording. Every round gets one kill whose weapon is
+    the part's directory name, so a merged kill says which part it came from."""
     part_dir.mkdir(parents=True, exist_ok=True)
-    round_rows = [dict(row) for row in rounds]
-    if not with_counter:
-        for row in round_rows:
-            row.pop("round_start_count")
-    _write_rows(part_dir / "round_events.parquet", round_rows)
+    _write_rows(part_dir / "round_events.parquet", rounds)
     team_rows = []
+    kill_rows = []
     tick = 0
     for row in rounds:
         tick += 100
         team_rows.append(_team_states_row(tick, 3, row["ct_score"], round_num=row["round_num"]))
         team_rows.append(_team_states_row(tick, 2, row["t_score"], round_num=row["round_num"]))
+        kill_rows.append(
+            {
+                "round_num": row["round_num"],
+                "tick": tick,
+                "killer_steam_id": 1,
+                "victim_steam_id": 2,
+                "weapon_type": part_dir.name,
+            }
+        )
     if tail_scores is not None:
         ct_score, t_score, round_num = tail_scores
         tick += 100
         team_rows.append(_team_states_row(tick, 3, ct_score, round_num=round_num))
         team_rows.append(_team_states_row(tick, 2, t_score, round_num=round_num))
     _write_rows(part_dir / "team_states.parquet", team_rows)
+    _write_rows(part_dir / "kill_events.parquet", kill_rows)
+
+
+def _merge_parts(tmp_path: Path, part_dirs: list[Path]) -> dict:
+    return normalize_split_candidate_parquet_directory(
+        part_dirs=part_dirs,
+        output_dir=tmp_path / "merged",
+        required_parquet_files=_KILL_TABLES,
+    )["normalization_stats"]
+
+
+def _merged_round_nums(tmp_path: Path) -> list[int]:
+    table = pq.read_table(tmp_path / "merged" / "round_events.parquet")
+    return sorted(table.column("round_num").to_pylist())
+
+
+def _merged_kill_sources(tmp_path: Path) -> dict[int, str]:
+    table = pq.read_table(tmp_path / "merged" / "kill_events.parquet")
+    return {row["round_num"]: row["weapon_type"] for row in table.to_pylist()}
 
 
 def _full_map_rounds():
-    """A whole (4-round) map recorded late on the server: scoreboard 1:0 .. 3:1."""
+    """A whole (4-round) map: scoreboard 1:0 .. 3:1."""
     return [
-        _recorded_round(1, 1, 0, 10),
-        _recorded_round(2, 1, 1, 11, winner_team=3),
-        _recorded_round(3, 2, 1, 12),
-        _recorded_round(4, 3, 1, 13),
+        _recorded_round(1, 1, 0),
+        _recorded_round(2, 1, 1, winner_team=3),
+        _recorded_round(3, 2, 1),
+        _recorded_round(4, 3, 1),
     ]
 
 
-def _aborted_start_rounds():
-    """An earlier recording of the same map: two rounds (0:1, 0:2), server counter below the
-    full map's, then the scoreboard drops back (see `tail_scores` of the tests)."""
-    return [
-        _recorded_round(1, 0, 1, 6, winner_team=3),
-        _recorded_round(2, 0, 2, 7, winner_team=3),
-    ]
-
-
-@pytest.mark.parametrize("aborted_part_listed_first", [False, True])
-def test_aborted_earlier_recording_is_skipped_when_another_part_is_a_full_map(
-    tmp_path: Path, aborted_part_listed_first: bool
+@pytest.mark.parametrize("earlier_part_listed_first", [False, True])
+def test_replayed_rounds_of_an_earlier_recording_are_taken_from_the_full_map(
+    tmp_path: Path, earlier_part_listed_first: bool
 ):
-    full_part = tmp_path / "part_1"
-    aborted_part = tmp_path / "part_2"
-    if aborted_part_listed_first:
-        full_part, aborted_part = aborted_part, full_part
+    """An earlier recording stops after two rounds (0:1, 0:2) and drops back on the scoreboard;
+    the full map plays those rounds again."""
+    full_part = tmp_path / "part_full"
+    earlier_part = tmp_path / "part_earlier"
     _write_recorded_part(full_part, _full_map_rounds())
-    _write_recorded_part(aborted_part, _aborted_start_rounds(), tail_scores=(1, 0, 2))
-    part_dirs = [aborted_part, full_part] if aborted_part_listed_first else [full_part, aborted_part]
-
-    result = normalize_split_candidate_parquet_directory(
-        part_dirs=part_dirs,
-        output_dir=tmp_path / "merged",
-        required_parquet_files=_SELECTION_TABLES,
+    _write_recorded_part(
+        earlier_part,
+        [_recorded_round(1, 0, 1, winner_team=3), _recorded_round(2, 0, 2, winner_team=3)],
+        tail_scores=(1, 0, 2),
     )
+    part_dirs = [earlier_part, full_part] if earlier_part_listed_first else [full_part, earlier_part]
 
-    stats = result["normalization_stats"]
+    stats = _merge_parts(tmp_path, part_dirs)
+
     assert stats["part_selection"] == {
-        "used_parts": [full_part.name],
-        "skipped_parts": [
-            {
-                "part": aborted_part.name,
-                "reason": "aborted_earlier_recording",
-                "covered_by": full_part.name,
-            }
-        ],
-        "reordered": False,
+        "used_parts": ["part_earlier", "part_full"],
+        "reordered": not earlier_part_listed_first,
     }
-    # The final score is the full map's own highest score (3:1 = 4 rounds), not the aborted
-    # recording's last tick (1:0); merged and truth agree.
+    # The final score is the full map's (3:1 = 4 rounds), not the earlier recording's.
     assert stats["team_states_reconciliation"] == {
         "status": "pass",
         "truth": 4,
         "merged": 4,
         "missing_count": 0,
     }
-    merged_rounds = pq.read_table(tmp_path / "merged" / "round_events.parquet")
-    assert sorted(merged_rounds.column("round_num").to_pylist()) == [1, 2, 3, 4]
-    # Nothing of the aborted recording reaches the output: 4 ticks x 2 teams from the full map.
+    assert _merged_round_nums(tmp_path) == [1, 2, 3, 4]
+    assert set(_merged_kill_sources(tmp_path).values()) == {"part_full"}
     assert pq.read_table(tmp_path / "merged" / "team_states.parquet").num_rows == 8
 
 
-def test_parts_without_round_counter_keep_their_order_and_are_all_used(tmp_path: Path):
-    """Valid case of the aborted-start fixture with one change: the round counter is absent, so
-    no recording order can be derived and nothing is skipped or reordered."""
-    full_part = tmp_path / "part_1"
-    aborted_part = tmp_path / "part_2"
-    _write_recorded_part(full_part, _full_map_rounds(), with_counter=False)
-    _write_recorded_part(aborted_part, _aborted_start_rounds(), tail_scores=(1, 0, 2), with_counter=False)
-
-    selection = select_split_parts_from_directories([full_part, aborted_part])
-
-    assert selection.used_indices == [0, 1]
-    assert selection.skipped == []
-    assert selection.reordered is False
-
-
-@pytest.mark.parametrize("part_order", ["name_order", "reversed"])
-def test_crash_continuation_split_is_merged_in_recording_order(tmp_path: Path, part_order: str):
-    """A genuine continuation: part 1 ends after round 2, part 2 replays round 2 and plays on to
-    round 5 (it does not start at the map start, so it is not a covering full map and part 1 is
-    not an aborted recording). Listing the parts in reverse name order changes only the input
-    order; the content puts them back in recording order and the merge is identical."""
+def test_round_counter_reset_between_parts_does_not_change_the_order(tmp_path: Path):
+    """The server restarted between the parts, so the second part's round counter is lower."""
     part_1 = tmp_path / "part_1"
     part_2 = tmp_path / "part_2"
     _write_recorded_part(
         part_1,
-        [_recorded_round(1, 1, 0, 1), _recorded_round(2, 1, 1, 2, winner_team=3)],
+        [
+            _recorded_round(1, 1, 0, round_start_count=12),
+            _recorded_round(2, 2, 0, round_start_count=13),
+            _recorded_round(3, 3, 0, round_start_count=14),
+        ],
     )
     _write_recorded_part(
         part_2,
         [
-            _recorded_round(2, 1, 1, 3, winner_team=3),
-            _recorded_round(3, 2, 1, 4),
-            _recorded_round(4, 2, 2, 5, winner_team=3),
-            _recorded_round(5, 3, 2, 6),
+            _recorded_round(4, 4, 0, round_start_count=7),
+            _recorded_round(5, 5, 0, round_start_count=8),
         ],
     )
-    part_dirs = [part_1, part_2] if part_order == "name_order" else [part_2, part_1]
 
-    result = normalize_split_candidate_parquet_directory(
-        part_dirs=part_dirs,
-        output_dir=tmp_path / "merged",
-        required_parquet_files=_SELECTION_TABLES,
+    stats = _merge_parts(tmp_path, [part_1, part_2])
+
+    assert stats["part_selection"] == {"used_parts": ["part_1", "part_2"], "reordered": False}
+    assert stats["team_states_reconciliation"]["status"] == "pass"
+    assert _merged_round_nums(tmp_path) == [1, 2, 3, 4, 5]
+
+
+def test_parts_named_against_play_order_are_merged_in_score_order(tmp_path: Path):
+    """part_2 holds rounds 1-4; part_1 replays from round 3 and plays on to round 6."""
+    part_1 = tmp_path / "part_1"
+    part_2 = tmp_path / "part_2"
+    _write_recorded_part(
+        part_1,
+        [_recorded_round(r, r, 0, round_start_count=r + 5) for r in range(3, 7)],
+    )
+    _write_recorded_part(
+        part_2,
+        [_recorded_round(r, r, 0, round_start_count=r + 8) for r in range(1, 5)],
     )
 
-    stats = result["normalization_stats"]
-    assert stats["part_selection"]["skipped_parts"] == []
-    assert stats["part_selection"]["used_parts"] == ["part_1", "part_2"]
-    assert stats["part_selection"]["reordered"] is (part_order == "reversed")
+    stats = _merge_parts(tmp_path, [part_1, part_2])
+
+    assert stats["part_selection"] == {"used_parts": ["part_2", "part_1"], "reordered": True}
+    assert stats["team_states_reconciliation"]["status"] == "pass"
+    assert _merged_round_nums(tmp_path) == [1, 2, 3, 4, 5, 6]
+    assert _merged_kill_sources(tmp_path) == {
+        1: "part_2",
+        2: "part_2",
+        3: "part_1",
+        4: "part_1",
+        5: "part_1",
+        6: "part_1",
+    }
+
+
+def test_replayed_final_round_alone_in_the_second_part_replaces_the_first_copy(tmp_path: Path):
+    part_1 = tmp_path / "part_1"
+    part_2 = tmp_path / "part_2"
+    _write_recorded_part(part_1, _full_map_rounds())
+    _write_recorded_part(part_2, [_recorded_round(4, 3, 1)])
+
+    stats = _merge_parts(tmp_path, [part_1, part_2])
+
+    assert stats["part_selection"] == {"used_parts": ["part_1", "part_2"], "reordered": False}
+    assert stats["team_states_reconciliation"]["status"] == "pass"
+    assert _merged_round_nums(tmp_path) == [1, 2, 3, 4]
+    assert _merged_kill_sources(tmp_path) == {1: "part_1", 2: "part_1", 3: "part_1", 4: "part_2"}
+
+
+def test_drawn_round_is_replaced_by_its_replay(tmp_path: Path):
+    """part_1 ends with a draw (winner 1): the score stays 1:1 and the next part plays round 3."""
+    part_1 = tmp_path / "part_1"
+    part_2 = tmp_path / "part_2"
+    _write_recorded_part(
+        part_1,
+        [
+            _recorded_round(1, 1, 0, winner_team=3),
+            _recorded_round(2, 1, 1, winner_team=2),
+            _recorded_round(3, 1, 1, winner_team=1),
+        ],
+    )
+    _write_recorded_part(
+        part_2,
+        [_recorded_round(3, 2, 1, winner_team=3), _recorded_round(4, 2, 2, winner_team=2)],
+    )
+
+    stats = _merge_parts(tmp_path, [part_1, part_2])
+
     assert stats["team_states_reconciliation"] == {
         "status": "pass",
-        "truth": 5,
-        "merged": 5,
+        "truth": 4,
+        "merged": 4,
         "missing_count": 0,
     }
-    merged_rounds = pq.read_table(tmp_path / "merged" / "round_events.parquet")
-    assert sorted(merged_rounds.column("round_num").to_pylist()) == [1, 2, 3, 4, 5]
-
-
-def _progression(min_sum, max_sum, min_counter, max_counter):
-    return SplitPartProgression(
-        min_score_sum=min_sum,
-        max_score_sum=max_sum,
-        min_round_start_count=min_counter,
-        max_round_start_count=max_counter,
-    )
-
-
-# Valid case: part 0 is the full map (counter 10-46, score total 0..29), part 1 an earlier
-# recording of the same map (counter 6-7, score total 1..2).
-_FULL_MAP = _progression(0, 29, 10, 46)
-_EARLIER_ABORTED = _progression(1, 2, 6, 7)
-
-
-def test_select_split_parts_skips_the_earlier_aborted_recording():
-    selection = select_split_parts([_FULL_MAP, _EARLIER_ABORTED])
-
-    assert selection.used_indices == [0]
-    assert selection.skipped == [
-        {"part_index": 1, "reason": "aborted_earlier_recording", "covered_by": 0}
-    ]
-    assert selection.reordered is False
+    assert stats["round_incomplete"] == []
+    assert _merged_round_nums(tmp_path) == [1, 2, 3, 4]
+    assert _merged_kill_sources(tmp_path)[3] == "part_2"
 
 
 @pytest.mark.parametrize(
-    "other_part",
+    "rounds",
     [
-        # the counter ranges overlap, so it cannot be told to be the earlier recording
-        _progression(1, 2, 8, 12),
-        # reached the same score total: not a recording that stopped short of the map's end
-        _progression(1, 29, 6, 7),
-        # does not start at the map start: a continuation chunk, not a restarted recording
-        _progression(12, 20, 6, 7),
+        # the server recorded rounds 1 and 2, the scoreboard says 2 and 3
+        [_recorded_round(1, 2, 0), _recorded_round(2, 3, 0)],
+        # the scoreboard goes back to a score an earlier round already reached
+        [_recorded_round(1, 1, 0), _recorded_round(2, 2, 0), _recorded_round(3, 0, 1, winner_team=3)],
     ],
-    ids=["overlapping_counter_ranges", "reached_same_score", "not_from_map_start"],
+    ids=["score_ahead_of_the_round_number", "score_goes_back"],
 )
-def test_select_split_parts_keeps_a_part_that_is_not_an_earlier_aborted_recording(other_part):
-    selection = select_split_parts([_FULL_MAP, other_part])
+def test_shifted_score_sums_are_refused(tmp_path: Path, rounds):
+    part_1 = tmp_path / "part_1"
+    _write_recorded_part(part_1, rounds)
 
-    assert selection.skipped == []
-
-
-def test_select_split_parts_orders_parts_by_recording_order():
-    # Listed latest first; no part starts at the map start, so nothing is skipped.
-    first = _progression(5, 9, 1, 4)
-    second = _progression(8, 14, 5, 9)
-    third = _progression(13, 20, 10, 15)
-
-    selection = select_split_parts([third, first, second])
-
-    assert selection.used_indices == [1, 2, 0]
-    assert selection.skipped == []
-    assert selection.reordered is True
+    with pytest.raises(ValueError, match=r"^Split merge invariant violation \(map_misaligned\)"):
+        _merge_parts(tmp_path, [part_1])
 
 
-def test_select_split_parts_refuses_overlapping_counter_ranges_out_of_order():
-    listed_first = _progression(5, 9, 10, 20)
-    overlapping_a = _progression(8, 14, 1, 4)
-    overlapping_b = _progression(13, 20, 3, 8)
+def test_missing_round_keeps_its_gap(tmp_path: Path):
+    """Round 3 is in neither part."""
+    part_1 = tmp_path / "part_1"
+    part_2 = tmp_path / "part_2"
+    _write_recorded_part(part_1, [_recorded_round(1, 1, 0), _recorded_round(2, 1, 1, winner_team=3)])
+    _write_recorded_part(part_2, [_recorded_round(4, 3, 1), _recorded_round(5, 4, 1)])
 
-    with pytest.raises(ValueError, match="parts_not_chronological"):
-        select_split_parts([listed_first, overlapping_a, overlapping_b])
+    stats = _merge_parts(tmp_path, [part_1, part_2])
+
+    assert stats["missing_rounds"] == [3]
+    assert stats["team_states_reconciliation"] == {
+        "status": "lossy_missing",
+        "truth": 5,
+        "merged": 4,
+        "missing_count": 1,
+    }
+    assert _merged_round_nums(tmp_path) == [1, 2, 4, 5]
+    assert _merged_kill_sources(tmp_path) == {1: "part_1", 2: "part_1", 4: "part_2", 5: "part_2"}
 
 
-def test_select_split_parts_refuses_a_later_part_that_restarts_below_an_earlier_one():
-    earlier_longer = _progression(0, 20, 1, 10)
-    later_restart = _progression(0, 8, 20, 30)
-
-    with pytest.raises(ValueError, match="scoreboard_restart"):
-        select_split_parts([earlier_longer, later_restart])
-
-
-def test_scoreboard_restart_is_reported_as_such_not_as_map_misaligned(tmp_path: Path):
-    earlier_part = tmp_path / "part_1"
-    later_restart = tmp_path / "part_2"
-    _write_recorded_part(earlier_part, _full_map_rounds())
+@pytest.mark.parametrize(
+    ("next_round", "missing_rounds"),
+    [(4, []), (5, [4])],
+    ids=["no_round_missing", "a_round_missing_after_it"],
+)
+def test_unfinished_round_that_the_next_part_does_not_replay_keeps_its_rows(
+    tmp_path: Path, next_round: int, missing_rounds: list[int]
+):
+    """part_1 ends during round 3 and part_2 starts at a later round."""
+    part_1 = tmp_path / "part_1"
+    part_2 = tmp_path / "part_2"
     _write_recorded_part(
-        later_restart,
-        [_recorded_round(1, 0, 1, 20, winner_team=3), _recorded_round(2, 0, 2, 21, winner_team=3)],
+        part_1,
+        [
+            _recorded_round(1, 1, 0),
+            _recorded_round(2, 2, 0),
+            _recorded_round(3, 0, 0, winner_team=0),
+        ],
+    )
+    _write_recorded_part(part_2, [_recorded_round(next_round, next_round, 0)])
+
+    stats = _merge_parts(tmp_path, [part_1, part_2])
+
+    assert stats["missing_rounds"] == missing_rounds
+    assert stats["round_incomplete"] == [3]
+    assert _merged_round_nums(tmp_path) == [1, 2, 3, next_round]
+    assert _merged_kill_sources(tmp_path)[3] == "part_1"
+
+
+@pytest.mark.parametrize(
+    ("winner_team", "complete"),
+    [(0, False), (1, False), (2, True), (3, True), ("CT", True), ("T", True), ("1", False), (None, False)],
+)
+def test_only_a_round_a_side_won_is_complete(tmp_path: Path, winner_team, complete: bool):
+    round_events_path = tmp_path / "round_events.parquet"
+    _write_rows(round_events_path, [{"round_num": 1, "winner_team": winner_team}])
+
+    unfinished = _assert_round_events_output_invariants(
+        round_events_path=round_events_path,
+        round_map=RoundMapResult(total_canonical_rounds=1),
     )
 
-    with pytest.raises(ValueError, match="scoreboard_restart") as raised:
-        normalize_split_candidate_parquet_directory(
-            part_dirs=[earlier_part, later_restart],
-            output_dir=tmp_path / "merged",
-            required_parquet_files=_SELECTION_TABLES,
-        )
+    assert unfinished == ([] if complete else [1])
 
-    assert "map_misaligned" not in str(raised.value)
+
+@pytest.mark.parametrize(
+    ("progressions", "expected_order"),
+    [
+        # lowest score sum first, whatever the listed order
+        ([(13, 20), (5, 9), (8, 14)], [1, 2, 0]),
+        # the same lowest sum: the part that reached the lower highest sum first
+        ([(1, 8), (1, 2)], [1, 0]),
+        # a tie keeps the listed order
+        ([(1, 8), (1, 8)], [0, 1]),
+        # a part without a completed round keeps its place, the others are ordered around it
+        ([(13, 20), None, (1, 9)], [2, 1, 0]),
+    ],
+    ids=["by_lowest", "by_highest", "tie", "part_without_completed_round"],
+)
+def test_select_split_parts_orders_by_completed_score_sums(progressions, expected_order):
+    selection = select_split_parts(
+        [None if sums is None else SplitPartProgression(*sums) for sums in progressions]
+    )
+
+    assert selection.used_indices == expected_order
+    assert selection.reordered is (expected_order != list(range(len(progressions))))
+
+
+def test_a_voided_recording_that_starts_last_and_ends_lower_is_refused():
+    """Rounds 1-12, then a voided recording of 13-16, then a restore to round 12 and 12-24: by
+    score the voided part would come last and its rows would replace the replayed ones."""
+    progressions = [SplitPartProgression(1, 12), SplitPartProgression(13, 16), SplitPartProgression(12, 24)]
+
+    with pytest.raises(ValueError, match="Split merge part order violation"):
+        select_split_parts(progressions)
+
+
+def test_unfinished_and_drawn_rounds_do_not_count_for_the_part_order(tmp_path: Path):
+    """part_1 opens with an unfinished row (score 0:0) and a draw at 0:0 but its completed rounds
+    come after part_2's."""
+    part_1 = tmp_path / "part_1"
+    part_2 = tmp_path / "part_2"
+    _write_recorded_part(
+        part_1,
+        [
+            _recorded_round(1, 0, 0, winner_team=0),
+            _recorded_round(2, 0, 0, winner_team=1),
+            _recorded_round(3, 3, 0),
+        ],
+    )
+    _write_recorded_part(part_2, [_recorded_round(1, 1, 0), _recorded_round(2, 2, 0)])
+
+    selection = select_split_parts_from_directories([part_1, part_2])
+
+    assert selection.used_indices == [1, 0]
 
 
 def test_team_states_truth_is_the_highest_cumulative_score_not_the_last_tick(tmp_path: Path):
@@ -3257,3 +3379,27 @@ def test_team_states_truth_is_the_highest_cumulative_score_not_the_last_tick(tmp
     )
 
     assert _team_states_truth_round_count(team_states_path) == 3
+
+
+@pytest.mark.parametrize("second_table", ["kill_events", "damage_events"])
+def test_normalize_split_candidate_parquet_directory_refuses_rows_of_two_parts_in_one_round(
+    tmp_path: Path, second_table: str
+):
+    """Without any round_events row no part wins a round, so both parts' rows of round 1 would be
+    written, within one table or across two."""
+    part_1 = tmp_path / "part_1"
+    part_2 = tmp_path / "part_2"
+    for part, tick in ((part_1, 10), (part_2, 20)):
+        part.mkdir()
+        (part / "round_events.parquet").write_bytes(b"")
+        for table in ("kill_events", "damage_events"):
+            (part / f"{table}.parquet").write_bytes(b"")
+        with_rows = "kill_events" if part == part_1 else second_table
+        _write_rows(part / f"{with_rows}.parquet", [{"round_num": 1, "tick": tick}])
+
+    with pytest.raises(ValueError, match=r"Split merge invariant violation \(mixed_parts\)"):
+        normalize_split_candidate_parquet_directory(
+            part_dirs=[part_1, part_2],
+            output_dir=tmp_path / "candidate_parquet_merged",
+            required_parquet_files=["round_events", "kill_events", "damage_events"],
+        )

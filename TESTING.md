@@ -214,6 +214,7 @@ python -m pytest -q -rs \
   tests/unit/test_install_parser_release.py \
   tests/unit/test_demo_parquet_optimization.py \
   tests/unit/test_pipeline_s3_client_config.py \
+  tests/unit/test_split_parquet_candidate_normalizer.py \
   tests/unit/test_split_strict_control_parquet_task.py \
   tests/unit/test_split_strict_orphan_part_detection.py \
   tests/unit/test_split_strict_parser_output_contract.py \

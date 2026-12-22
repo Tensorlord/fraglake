@@ -8,4 +8,4 @@ api-surface gate fails the PR otherwise); a metadata-only change that does not
 move PATCH (for example an extras edit) also needs a bump.
 """
 
-VERSION_BASE = "0.6"
+VERSION_BASE = "0.7"

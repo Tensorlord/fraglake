@@ -8,6 +8,8 @@ Shared primitives for the CS platform components (import name `cs_platform_commo
   `post_commithook_properties=writer_post_commit_properties()`, so no commit deletes expired log
   files. Maintenance deletes them with `cleanup_expired_logs`; for a whole lake prefix run
   `python -m cs_platform_common.lake_access.cleanup_delta_logs s3://<bucket>/<prefix>`.
+- `cs_platform_common.restore_burst`: the definition of a round restore burst in CS2 kill rows,
+  as DuckDB SQL; silver round instances and the split-demo merge gate share it.
 - `cs_platform_common.redaction`: the `Secret` wrapper and `RedactedOptions` mapping that
   `lake_access` builds on.
 - `cs_platform_common.artifact_store`: content-addressed, write-once store of ML artifacts

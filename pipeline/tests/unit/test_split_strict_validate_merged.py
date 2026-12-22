@@ -1,6 +1,6 @@
 """Unit tests for `validate_merged_control_parquet`.
 
-These exercise the strict content-level checks (round continuity, kills<=20/round, missing
+These exercise the strict content-level checks (round continuity, kills per round attempt, missing
 kill/plant, missing damage) directly against a `control_parquet_merged/`-shaped directory, i.e.
 the parquet that is actually loaded -- independent of the DAG task graph wiring covered by
 tests/integration/test_split_strict_dag_wiring.py.
@@ -107,11 +107,33 @@ def _write_rows(path: Path, rows: list[dict]):
     pq.write_table(table, path)
 
 
+def _kill(
+    round_num: int,
+    tick: int,
+    *,
+    round_start_tick: int | None = None,
+    killer: int = 1,
+    victim: int = 2,
+    weapon_type: int = 303,
+) -> dict:
+    """One kill row. Without `round_start_tick` the round started at tick `round_num`."""
+    return {
+        "round_num": round_num,
+        "tick": tick,
+        "round_start_tick": round_num if round_start_tick is None else round_start_tick,
+        "weapon_type": weapon_type,
+        "killer_steam_id": killer,
+        "victim_steam_id": victim,
+        "killer_name": f"player{killer}",
+        "victim_name": f"player{victim}",
+    }
+
+
 def _write_clean_merged_dir(merged_dir: Path, *, rounds: int = 2) -> None:
     merged_dir.mkdir(parents=True, exist_ok=True)
     _write_rows(
         merged_dir / "kill_events.parquet",
-        [{"round_num": r, "tick": r * 100, "killer_steam_id": 1} for r in range(1, rounds + 1)],
+        [_kill(r, r * 100) for r in range(1, rounds + 1)],
     )
     _write_rows(
         merged_dir / "damage_events.parquet",
@@ -162,7 +184,7 @@ def test_validate_merged_control_parquet_flags_round_continuity_gap(tmp_path: Pa
     # Rounds 1 and 3 present, round 2 missing entirely (gap).
     _write_rows(
         merged_dir / "kill_events.parquet",
-        [{"round_num": 1, "tick": 100, "killer_steam_id": 1}, {"round_num": 3, "tick": 300, "killer_steam_id": 1}],
+        [_kill(1, 100), _kill(3, 300)],
     )
     _write_rows(
         merged_dir / "damage_events.parquet",
@@ -192,7 +214,7 @@ def test_validate_merged_control_parquet_flags_round_continuity_gap(tmp_path: Pa
 def test_validate_merged_control_parquet_flags_kill_cap_but_demotes_missing_damage_to_warning(
     tmp_path: Path,
 ):
-    """Review fix A: kills>MAX_KILLS_PER_ROUND is a true dirtiness signal and stays a
+    """Review fix A: kills>MAX_KILLS_PER_ROUND in one attempt is a true dirtiness signal and stays a
     BLOCKING error, but "missing damage event" is a data-completeness heuristic and must now be
     a non-blocking WARNING, not an error. This still fails closed overall (because of the kill
     cap), so it does not by itself prove the demotion -- see
@@ -200,10 +222,10 @@ def test_validate_merged_control_parquet_flags_kill_cap_but_demotes_missing_dama
     split_module = _import_split_module()
     merged_dir = tmp_path / "run" / "control_parquet_merged"
     merged_dir.mkdir(parents=True, exist_ok=True)
-    # Round 1: 21 kills (over MAX_KILLS_PER_ROUND=20), no damage events at all.
+    # Round 1: 11 kills (over MAX_KILLS_PER_ROUND=10), no damage events at all.
     _write_rows(
         merged_dir / "kill_events.parquet",
-        [{"round_num": 1, "tick": 100 + i, "killer_steam_id": 1} for i in range(21)],
+        [_kill(1, 100 + i) for i in range(11)],
     )
     _write_rows(merged_dir / "damage_events.parquet", [])
     _write_rows(merged_dir / "grenade_events.parquet", [])
@@ -223,7 +245,7 @@ def test_validate_merged_control_parquet_flags_kill_cap_but_demotes_missing_dama
     result = split_module.validate_merged_control_parquet(control_result)
 
     assert result["passed"] is False
-    assert any("kill count 21 > 20" in err for err in result["errors"])
+    assert any("kill count 11 > 10" in err for err in result["errors"])
     # "missing damage event" moved OUT of errors and INTO warnings.
     assert not any("missing damage event" in err for err in result["errors"])
     assert any("missing damage event" in w for w in result["warnings"])
@@ -286,7 +308,7 @@ def test_validate_merged_control_parquet_completeness_issues_alone_do_not_block_
     # Round 2: has a damage row, but zero kills and zero plants (missing-kill-or-plant heuristic).
     _write_rows(
         merged_dir / "kill_events.parquet",
-        [{"round_num": 1, "tick": 100, "killer_steam_id": 1}],
+        [_kill(1, 100)],
     )
     _write_rows(
         merged_dir / "damage_events.parquet",
@@ -327,7 +349,7 @@ def test_validate_merged_control_parquet_round_continuity_gap_still_blocks(tmp_p
     merged_dir.mkdir(parents=True, exist_ok=True)
     _write_rows(
         merged_dir / "kill_events.parquet",
-        [{"round_num": 1, "tick": 100, "killer_steam_id": 1}, {"round_num": 3, "tick": 300, "killer_steam_id": 1}],
+        [_kill(1, 100), _kill(3, 300)],
     )
     _write_rows(
         merged_dir / "damage_events.parquet",
@@ -362,7 +384,7 @@ def test_validate_merged_control_parquet_kills_over_cap_still_blocks(tmp_path: P
     merged_dir.mkdir(parents=True, exist_ok=True)
     _write_rows(
         merged_dir / "kill_events.parquet",
-        [{"round_num": 1, "tick": 100 + i, "killer_steam_id": 1} for i in range(21)],
+        [_kill(1, 100 + i) for i in range(11)],
     )
     _write_rows(
         merged_dir / "damage_events.parquet",
@@ -385,7 +407,7 @@ def test_validate_merged_control_parquet_kills_over_cap_still_blocks(tmp_path: P
     result = split_module.validate_merged_control_parquet(control_result)
 
     assert result["passed"] is False
-    assert any("kill count 21 > 20" in err for err in result["errors"])
+    assert any("kill count 11 > 10" in err for err in result["errors"])
 
 
 def test_validate_merged_control_parquet_fails_closed_when_merge_did_not_succeed(tmp_path: Path):
@@ -507,7 +529,7 @@ def test_validate_merged_control_parquet_round_counts_not_polluted_by_zero_reads
     merged_dir.mkdir(parents=True, exist_ok=True)
     _write_rows(
         merged_dir / "kill_events.parquet",
-        [{"round_num": 1, "tick": 100, "killer_steam_id": 1}],
+        [_kill(1, 100)],
     )
     _write_rows(merged_dir / "damage_events.parquet", [])
     _write_rows(merged_dir / "grenade_events.parquet", [])
@@ -600,3 +622,142 @@ def test_relative_demo_key_without_a_base_fails_naming_the_variable(monkeypatch)
 
     with pytest.raises(ValueError, match="SPLIT_STRICT_DEMO_INPUT_BASE_DIR"):
         split_module._resolve_split_demo_input_path("7/a.dem")
+
+
+@pytest.mark.parametrize(
+    ("reported_missing", "expected_errors"),
+    [
+        ([3, 5], []),
+        ([3], ["Round continuity gaps in merged parquet: [5]"]),
+        ([], ["Round continuity gaps in merged parquet: [3, 5]"]),
+    ],
+    ids=["every_gap_reported", "one_gap_unreported", "no_gap_reported"],
+)
+def test_validate_merged_control_parquet_passes_only_reported_round_gaps(
+    tmp_path: Path, reported_missing: list[int], expected_errors: list[str]
+):
+    split_module = _import_split_module()
+    merged_dir = tmp_path / "control_parquet_merged"
+    _write_clean_merged_dir(merged_dir, rounds=6)
+    for table in ("kill_events", "damage_events"):
+        path = merged_dir / f"{table}.parquet"
+        _write_rows(path, [row for row in pq.read_table(path).to_pylist() if row["round_num"] not in (3, 5)])
+
+    result = split_module.validate_merged_control_parquet(
+        {
+            "success": True,
+            "control_parquet_path": str(merged_dir),
+            "split_normalization_stats": {"missing_rounds": reported_missing},
+        }
+    )
+
+    assert result["errors"] == expected_errors
+    assert result["passed"] is (not expected_errors)
+
+
+def _attempt(first_tick: int, kills: int, *, round_num: int = 1, round_start_tick: int = 500) -> list[dict]:
+    """`kills` ordinary kills of one attempt, one per tick from `first_tick`."""
+    return [
+        _kill(round_num, first_tick + i, round_start_tick=round_start_tick, killer=1 + i % 5, victim=6 + i % 5)
+        for i in range(kills)
+    ]
+
+
+def _self_kills(tick: int, players: int, *, round_num: int = 1, round_start_tick: int = 500) -> list[dict]:
+    """World self-kills (weapon type 407) of `players` players at one tick."""
+    return [
+        _kill(round_num, tick, round_start_tick=round_start_tick, killer=p, victim=p, weapon_type=407)
+        for p in range(1, players + 1)
+    ]
+
+
+def _round_row(round_num: int, start_tick: int, end_tick: int) -> dict:
+    return {"round_num": round_num, "start_tick": start_tick, "end_tick": end_tick}
+
+
+def _validate_kills(merged_dir: Path, kills: list[dict], round_rows: list[dict] | None = None) -> dict:
+    merged_dir.mkdir(parents=True, exist_ok=True)
+    _write_rows(merged_dir / "kill_events.parquet", kills)
+    _write_rows(merged_dir / "round_events.parquet", round_rows or [_round_row(1, 500, 3000)])
+    return _import_split_module().validate_merged_control_parquet(
+        {"success": True, "control_parquet_path": str(merged_dir)}
+    )
+
+
+@pytest.mark.parametrize(
+    ("kills", "expected_errors"),
+    [
+        (_attempt(600, 10), []),
+        (_attempt(600, 11), ["Round 1: kill count 11 > 10"]),
+        # A restore: the voided attempt, the burst of ten self-kills and the replay.
+        (_attempt(600, 8) + _self_kills(700, 10) + _attempt(800, 9), []),
+        # The fewest self-kills that are a burst.
+        (_attempt(600, 8) + _self_kills(700, 5) + _attempt(800, 9), []),
+        # Four self-kills are not a burst: they are kills of the one attempt.
+        (_attempt(600, 7) + _self_kills(700, 4), ["Round 1: kill count 11 > 10"]),
+        # The attempt after a restore is held to the same limit.
+        (_attempt(600, 3) + _self_kills(700, 10) + _attempt(800, 11), ["Round 1: kill count 11 > 10"]),
+    ],
+    ids=["ten", "eleven", "restore_burst", "five_self_kills", "four_self_kills", "eleven_after_restore"],
+)
+def test_validate_merged_control_parquet_counts_kills_per_attempt(
+    tmp_path: Path, kills: list[dict], expected_errors: list[str]
+):
+    result = _validate_kills(tmp_path / "control_parquet_merged", kills)
+
+    assert result["errors"] == expected_errors
+    assert result["passed"] is (not expected_errors)
+
+
+def test_validate_merged_control_parquet_leaves_out_pre_live_round_one_attempts(tmp_path: Path):
+    # Round 1 went live at tick 500; the twelve kills of the start at tick 35 are before it.
+    kills = _attempt(100, 12, round_start_tick=35) + _attempt(600, 7)
+
+    result = _validate_kills(tmp_path / "control_parquet_merged", kills)
+
+    assert result["errors"] == []
+
+
+def test_validate_merged_control_parquet_counts_restarts_of_a_later_round_apart(tmp_path: Path):
+    kills = (
+        _attempt(600, 7)
+        + _attempt(3200, 8, round_num=2, round_start_tick=3100)
+        + _attempt(4200, 8, round_num=2, round_start_tick=4100)
+    )
+    round_rows = [_round_row(1, 500, 3000), _round_row(2, 4100, 6000)]
+
+    result = _validate_kills(tmp_path / "control_parquet_merged", kills, round_rows)
+
+    assert result["errors"] == []
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda row: {k: v for k, v in row.items() if k != "round_start_tick"},
+        lambda row: {**row, "round_start_tick": None},
+        lambda row: {**row, "tick": None},
+        lambda row: {k: v for k, v in row.items() if k != "weapon_type"},
+    ],
+    ids=["no_round_start_tick", "empty_round_start_tick", "empty_tick", "no_weapon_type"],
+)
+def test_validate_merged_control_parquet_refuses_kills_it_cannot_count(tmp_path: Path, damage):
+    kills = [damage(row) for row in _attempt(600, 2)]
+
+    result = _validate_kills(tmp_path / "control_parquet_merged", kills)
+
+    assert result["passed"] is False
+    assert [err.split(":")[0] for err in result["errors"]] == ["Kill count input missing"]
+
+
+def test_validate_merged_control_parquet_refuses_a_missing_kill_table(tmp_path: Path):
+    merged_dir = tmp_path / "control_parquet_merged"
+    _write_clean_merged_dir(merged_dir)
+    (merged_dir / "kill_events.parquet").unlink()
+
+    result = _import_split_module().validate_merged_control_parquet(
+        {"success": True, "control_parquet_path": str(merged_dir)}
+    )
+
+    assert result["passed"] is False
+    assert [err.split(":")[0] for err in result["errors"]] == ["Kill count input missing"]

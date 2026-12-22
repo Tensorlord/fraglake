@@ -659,6 +659,7 @@ def _merge_split_table_with_duckdb(
             "dedupe_rows_removed": 0,
             "missing_columns_filled": missing_columns_filled,
             "dedupe_enabled": dedupe_enabled,
+            "round_parts": [],
         }
 
     effective_event_id_remap = event_id_remap and "event_id" in column_names
@@ -719,26 +720,35 @@ def _merge_split_table_with_duckdb(
         if round_map is not None:
             partition_key_fields = ["__segment_idx"] + partition_key_fields
         dedupe_partition_sql = ", ".join(partition_key_fields)
-        final_query = (
-            f"SELECT {projected_columns_sql} FROM ("
+        surviving_query = (
+            "SELECT * FROM ("
             f"SELECT {projected_columns_sql}, __segment_idx, __segment_row_idx, "
             f"ROW_NUMBER() OVER (PARTITION BY {dedupe_partition_sql} ORDER BY __segment_idx, __segment_row_idx) "
             "AS __dedupe_rank "
             f"FROM ({union_query}) AS merged"
             ") AS ranked "
-            "WHERE __dedupe_rank = 1 "
-            "ORDER BY __segment_idx, __segment_row_idx"
+            "WHERE __dedupe_rank = 1"
         )
     else:
-        final_query = (
-            f"SELECT {projected_columns_sql} FROM ({union_query}) AS merged "
-            "ORDER BY __segment_idx, __segment_row_idx"
-        )
+        surviving_query = union_query
+    final_query = (
+        f"SELECT {projected_columns_sql} FROM ({surviving_query}) AS surviving "
+        "ORDER BY __segment_idx, __segment_row_idx"
+    )
 
     output_literal = _quote_literal(str(output_path.as_posix()))
     with duckdb.connect(database=":memory:") as connection:
         connection.execute(
             f"COPY ({final_query}) TO {output_literal} (FORMAT PARQUET, COMPRESSION SNAPPY)"
+        )
+        # (round_num, part) pairs of the rows written, for `_assert_each_round_from_one_part`.
+        round_parts = (
+            connection.execute(
+                f"SELECT DISTINCT round_num, __segment_idx FROM ({surviving_query}) AS surviving "
+                "WHERE round_num > 0"
+            ).fetchall()
+            if "round_num" in column_names
+            else []
         )
 
     rows_after_dedupe = int(pq.ParquetFile(output_path).metadata.num_rows)
@@ -750,7 +760,33 @@ def _merge_split_table_with_duckdb(
         "dedupe_rows_removed": dedupe_rows_removed,
         "missing_columns_filled": missing_columns_filled,
         "dedupe_enabled": dedupe_enabled,
+        "round_parts": round_parts,
     }
+
+
+def _assert_each_round_from_one_part(
+    round_parts: Sequence[tuple[int, int]],
+    part_names: Sequence[str],
+) -> None:
+    """Hard invariant: all rows of a merged round, in every table, come from one part.
+
+    Rows of two parts in one round are two recordings of it on top of each other. `round_parts`
+    are the (round_num, part index) pairs of the written rows of all tables.
+    """
+    parts_by_round: dict[int, set[int]] = {}
+    for round_num, part_idx in round_parts:
+        parts_by_round.setdefault(round_num, set()).add(part_idx)
+    mixed = [
+        f"round {round_num}: {[part_names[part_idx] for part_idx in sorted(part_indices)]}"
+        for round_num, part_indices in sorted(parts_by_round.items())
+        if len(part_indices) > 1
+    ]
+    if mixed:
+        raise ValueError(
+            "Split merge invariant violation (mixed_parts): merged round(s) hold rows of more "
+            f"than one part ({'; '.join(mixed[:5])}; {len(mixed)} round(s) in all). The merge "
+            "must not be loaded."
+        )
 
 
 def _max_surviving_tick_for_part(
@@ -886,10 +922,14 @@ def _event_id_column_is_unique(parquet_path: Path) -> bool:
     return distinct_event_ids == total_rows
 
 
+# winner_team of a round a side won. 0 is a round without a recorded end; 1 is a draw, after
+# which the score has not moved and the round is played again.
+_WINNING_TEAM_CODES: tuple[int, int] = (2, 3)
+_NO_WINNER_LABELS: tuple[str, ...] = ("", "0", "1")
+
+
 def _is_complete_round_row(row: Mapping[str, Any]) -> bool:
-    """A round_events row is COMPLETE iff winner_team is not the incomplete/pre-crash
-    sentinel 0 (probe on real parsed maps: winner_team NOT IN (0), confirmed
-    to co-move with end_tick>0 and round_end_reason<>0 across all probed parts/maps).
+    """A round_events row is COMPLETE iff a side won the round (winner_team 2 or 3).
 
     Kept, not simplified: the real parser schema types `winner_team` as
     `int32` (verified: `dags/scripts/convert_json_to_parquet.py` declares
@@ -906,11 +946,10 @@ def _is_complete_round_row(row: Mapping[str, Any]) -> bool:
     if winner_team is None:
         return False
     if isinstance(winner_team, (int, float)):
-        return int(winner_team) != 0
-    # Defensive: some fixtures/callers may carry string team labels; treat empty/"0" as
+        return int(winner_team) in _WINNING_TEAM_CODES
+    # Defensive: some fixtures/callers may carry string team labels; treat empty/"0"/"1" as
     # incomplete, anything else (e.g. "CT"/"T") as complete.
-    text = str(winner_team).strip()
-    return text not in ("", "0")
+    return str(winner_team).strip() not in _NO_WINNER_LABELS
 
 
 def _round_signature(row: Mapping[str, Any]) -> tuple[Any, Any, Any]:
@@ -953,7 +992,8 @@ def _score_sum(row: Mapping[str, Any]) -> int:
 class RoundMapResult:
     """Output of build_split_round_map: a crash-invariant canonical round map.
 
-    canonical_round_by_part_round: (part_idx, source_round_num) -> canonical_round (dense 1..R)
+    canonical_round_by_part_round: (part_idx, source_round_num) -> canonical_round (the round's
+        number in the map: 1..R without gaps, except the numbers in `missing_round_nums`)
     winning_part_by_canonical_round: canonical_round -> part_idx whose row is the surviving
         (latest-complete-wins) copy for that round. Consumed by
         `_merge_split_table_with_duckdb` to restrict `round_events` to only the winning part's
@@ -963,12 +1003,15 @@ class RoundMapResult:
         NOT used to renumber round_num in the merge (that is the join in
         `_build_part_select_query`). Exposed only so callers that read the returned
         `segment_offsets` key for observability keep working.
+    missing_round_nums: round numbers below the highest one that no part recorded (see
+        `_number_rounds_by_score`).
     """
 
     canonical_round_by_part_round: Dict[tuple[int, int], int] = field(default_factory=dict)
     winning_part_by_canonical_round: Dict[int, int] = field(default_factory=dict)
     total_canonical_rounds: int = 0
     segment_offsets: list[int] = field(default_factory=list)
+    missing_round_nums: list[int] = field(default_factory=list)
 
 
 def _filter_positive_rounds_ordered(rows: Sequence[Mapping[str, Any]]) -> list[dict]:
@@ -1133,7 +1176,7 @@ def _build_round_map_from_parts(
          in part i+1 that comes immediately after the last signature-matched round -- it is
          the crash-truncated attempt at that exact round.
       4. Connected components become canonical rounds. Within a component, the surviving copy
-         is the one whose row actually ended (COMPLETE: winner_team != 0); if more than one
+         is the one whose row actually ended (COMPLETE: a side won); if more than one
          copy in the component is complete (or none are), the highest part_idx wins.
       5. Canonical rounds are dense-renumbered 1..R in the order each round FIRST becomes
          known (ordered by the earliest member's (part_idx, row position within that part)).
@@ -1329,7 +1372,17 @@ def _build_round_map_from_parts(
         while cursor < len(next_part) and next_part[cursor]["round_num"] in claimed_next_round_nums:
             cursor += 1
         if cursor < len(next_part):
-            target_round_num = next_part[cursor]["round_num"]
+            target_row = next_part[cursor]
+            # The attempt was at its own round number, or at the round after the last one this
+            # part finished. A next part that only continues at a later round did not replay it:
+            # the attempt then stays a round of its own instead of being dropped as that round's
+            # losing copy.
+            attempted_round = last_incomplete_row["round_num"]
+            if complete_rows_in_order:
+                attempted_round = max(attempted_round, _score_sum(complete_rows_in_order[-1]) + 1)
+            if _is_complete_round_row(target_row) and _score_sum(target_row) > attempted_round:
+                continue
+            target_round_num = target_row["round_num"]
             _union((part_idx, last_incomplete_row["round_num"]), (part_idx + 1, target_round_num))
             claimed_next_round_nums.add(target_round_num)
 
@@ -1363,7 +1416,7 @@ def _build_round_map_from_parts(
     # Census sweep (<scratch>/split_census/census_analysis.tsv) found 11 map-groups
     # with this exact "DROP_LOSSY" shape.
     #
-    # This canonical round is intentionally allowed to keep winner_team==0 in the merged
+    # This canonical round is intentionally allowed to have no winner in the merged
     # output: CHANGE B downgrades the old hard-raise on that condition to a `round_incomplete`
     # flag (see _assert_round_events_output_invariants), and CHANGE C's team_states
     # reconciliation is the new authoritative gate that distinguishes this legitimate
@@ -1383,7 +1436,7 @@ def _build_round_map_from_parts(
         trailing-run absorption in the loop above, and that absorption always unions an
         incomplete row at part_idx i onto a row at part_idx i+1 (a LOWER part_idx than the
         target). Separately, any signature-based union requires both sides to be complete
-        (winner_team != 0 is required to reach _find_matched_round_num at all), so a component
+        (a completed row is required to reach _find_matched_round_num at all), so a component
         can never contain an incomplete member at a HIGHER part_idx than a complete member.
         Given that, within any component that HAS a complete member, that member is always at
         part_idx >= every incomplete member's part_idx, so max(part_idx) over the complete
@@ -1527,6 +1580,134 @@ def _synthesize_segment_offsets_from_round_map(
     return offsets
 
 
+def _number_unfinished_rounds(
+    recorded_round_nums: Sequence[int],
+    *,
+    after: int,
+    before: int | None,
+) -> list[int]:
+    """Numbers for consecutive unfinished rounds lying between the completed rounds numbered
+    `after` and `before` (None: nothing completed follows them).
+
+    An unfinished round has no score of its own. When the rounds fill the space between the two
+    completed ones exactly, their numbers follow from it; when the space is larger (a round is
+    also missing there), each keeps the round number the server recorded for it.
+    """
+    if before is None:
+        numbers: list[int] = []
+        for recorded in recorded_round_nums:
+            after = max(after + 1, recorded)
+            numbers.append(after)
+        return numbers
+    if len(recorded_round_nums) == before - after - 1:
+        return list(range(after + 1, before))
+    bounds = [after, *recorded_round_nums, before]
+    if all(lower < upper for lower, upper in zip(bounds, bounds[1:])):
+        return list(recorded_round_nums)
+    raise ValueError(
+        "Split merge invariant violation (map_misaligned): the unfinished round(s) recorded as "
+        f"{list(recorded_round_nums)} have no free round number between the completed rounds "
+        f"{after} and {before}. The merge must not be loaded."
+    )
+
+
+def _number_rounds_by_score(
+    round_map: RoundMapResult,
+    parts_rounds: Sequence[Sequence[Mapping[str, Any]]],
+) -> RoundMapResult:
+    """Give every canonical round the number its score says it has.
+
+    `_build_round_map_from_parts` numbers rounds without gaps in the order they were played, so a
+    round that no part recorded would move every later round down by one. Here a completed round
+    is numbered with its score sum (ct_score+t_score) and the missing round keeps its gap, listed
+    in `missing_round_nums`. An unfinished round is numbered by `_number_unfinished_rounds`.
+
+    Raises when the scores contradict a numbering: a completed round whose score sum is not above
+    the previous round's, or one whose score skips ahead although the server's own round number
+    (in every completed copy of the round) does not.
+
+    A map without any score (no ct_score/t_score columns) is returned unchanged.
+    """
+    rows_by_node = {
+        (part_idx, row["round_num"]): row
+        for part_idx, rows in enumerate(parts_rounds)
+        for row in _filter_positive_rounds_ordered(rows)
+    }
+    members_by_round: dict[int, list[tuple[int, int]]] = {}
+    for node, canonical_round in round_map.canonical_round_by_part_round.items():
+        members_by_round.setdefault(canonical_round, []).append(node)
+
+    score_by_round: dict[int, int] = {}
+    recorded_by_round: dict[int, int] = {}
+    for canonical_round, members in members_by_round.items():
+        winning_part = round_map.winning_part_by_canonical_round[canonical_round]
+        winning_row = next(rows_by_node[node] for node in members if node[0] == winning_part)
+        score_by_round[canonical_round] = (
+            _score_sum(winning_row) if _is_complete_round_row(winning_row) else 0
+        )
+        recorded_by_round[canonical_round] = winning_row["round_num"]
+    if not any(score_by_round.values()):
+        return round_map
+
+    number_by_round: dict[int, int] = {}
+    unfinished: list[int] = []
+    previous = 0
+
+    def _place_unfinished(before: int | None) -> int:
+        recorded = [recorded_by_round[canonical_round] for canonical_round in unfinished]
+        numbers = _number_unfinished_rounds(recorded, after=previous, before=before)
+        number_by_round.update(zip(unfinished, numbers))
+        unfinished.clear()
+        return numbers[-1] if numbers else previous
+
+    for canonical_round in sorted(members_by_round):
+        score = score_by_round[canonical_round]
+        if score <= 0:
+            unfinished.append(canonical_round)
+            continue
+        if score <= previous:
+            raise ValueError(
+                "Split merge invariant violation (map_misaligned): a completed round with score "
+                f"sum {score} follows the round numbered {previous}, so the score does not "
+                "advance in the order the rounds were played. The merge must not be loaded."
+            )
+        last_number = _place_unfinished(score)
+        recorded_round_nums = {
+            node[1]
+            for node in members_by_round[canonical_round]
+            if _is_complete_round_row(rows_by_node[node])
+        }
+        if score > last_number + 1 and score not in recorded_round_nums:
+            raise ValueError(
+                "Split merge invariant violation (map_misaligned): a completed round with score "
+                f"sum {score} follows the round numbered {last_number}, but the server recorded "
+                f"it as round {sorted(recorded_round_nums)}: its score is shifted, no round is "
+                "shown to be missing. The merge must not be loaded."
+            )
+        number_by_round[canonical_round] = score
+        previous = score
+    _place_unfinished(None)
+
+    canonical_round_by_part_round = {
+        node: number_by_round[canonical_round]
+        for node, canonical_round in round_map.canonical_round_by_part_round.items()
+    }
+    used_numbers = set(number_by_round.values())
+    return RoundMapResult(
+        canonical_round_by_part_round=canonical_round_by_part_round,
+        winning_part_by_canonical_round={
+            number_by_round[canonical_round]: part_idx
+            for canonical_round, part_idx in round_map.winning_part_by_canonical_round.items()
+        },
+        total_canonical_rounds=round_map.total_canonical_rounds,
+        segment_offsets=_synthesize_segment_offsets_from_round_map(
+            parts_rounds=[_filter_positive_rounds_ordered(rows) for rows in parts_rounds],
+            canonical_round_by_part_round=canonical_round_by_part_round,
+        ),
+        missing_round_nums=[n for n in range(1, max(used_numbers) + 1) if n not in used_numbers],
+    )
+
+
 def _dedupe_exact_duplicate_rows_ordered(rows: Sequence[dict]) -> list[dict]:
     """Collapse EXACT full-row duplicates (same event_id and every other field), keeping the
     first occurrence and preserving on-disk order.
@@ -1625,7 +1806,7 @@ def _drop_phantom_incomplete_rounds(
     (e.g. 2393083 p1 round 2, 2391936 p1 round 7, 2392808 p1 round 2 / p2 round 4) has hundreds
     to over a thousand player_states rows -- a real, substantial, merely-truncated round. This
     filter is intentionally narrow: it only ever drops INCOMPLETE rows (a complete row, by
-    definition, has winner_team != 0 and is never dropped here), and only when
+    definition, has a winning side and is never dropped here), and only when
     rounds_with_player_states is available (None -- player_states.parquet missing entirely --
     disables the filter for that part rather than wrongly treating every round as phantom).
     """
@@ -1644,7 +1825,8 @@ def build_split_round_map(part_dirs: Sequence[Path | str]) -> RoundMapResult:
 
     Reads each part's round_events.parquet (on-disk row order preserved), drops any phantom
     incomplete round (see _drop_phantom_incomplete_rounds), and delegates to the pure
-    _build_round_map_from_parts algorithm. See RoundMapResult for the returned mapping shape
+    _build_round_map_from_parts algorithm, then numbers the rounds by their score
+    (_number_rounds_by_score). See RoundMapResult for the returned mapping shape
     and _build_round_map_from_parts' docstring for the algorithm.
 
     Domain assumption (full containment): the golden cases this algorithm was validated
@@ -1668,7 +1850,7 @@ def build_split_round_map(part_dirs: Sequence[Path | str]) -> RoundMapResult:
     backstop for this outcome -- a round surviving as its own extra single-member component is
     self-consistent with `total_canonical_rounds` (the map and the merged output agree with each
     other), so that invariant's rowcount check passes cleanly. If the orphaned surviving row
-    happens to be INCOMPLETE (winner_team==0), `_assert_round_events_output_invariants` now only
+    happens to be INCOMPLETE (no side won), `_assert_round_events_output_invariants` now only
     FLAGS it (CHANGE B) rather than raising; if the orphaned row is
     COMPLETE (e.g. a genuinely dropped/never-repeated round from the earlier part), neither that
     function nor CHANGE C's team_states reconciliation is guaranteed to catch it EITHER, UNLESS
@@ -1684,7 +1866,7 @@ def build_split_round_map(part_dirs: Sequence[Path | str]) -> RoundMapResult:
         rows = _read_round_events_rows(part_dir)
         rounds_with_player_states = _read_rounds_with_player_state_rows(part_dir)
         parts_rounds.append(_drop_phantom_incomplete_rounds(rows, rounds_with_player_states))
-    return _build_round_map_from_parts(parts_rounds)
+    return _number_rounds_by_score(_build_round_map_from_parts(parts_rounds), parts_rounds)
 
 
 def _assert_merged_event_id_tables_join_1to1(
@@ -1743,9 +1925,9 @@ def _assert_round_events_output_invariants(
     subsumes another. Returns the sorted list of `round_incomplete` round_nums (CHANGE B, see
     below) -- empty if none.
 
-    1. round_num density/uniqueness (max(round_num) == count(distinct round_num) ==
-       actual rowcount, no round_num<=0, no duplicate round_num): catches a MIS-ALIGNMENT
-       between the merged output and the map's own dense-1..R contract for round_num itself.
+    1. round_num numbering/uniqueness (the round_num values are exactly 1..max without the
+       map's `missing_round_nums`, no round_num<=0, no duplicate round_num): catches a
+       MIS-ALIGNMENT between the merged output and the map's own numbering.
        This does NOT, on its own, detect a self-consistent inflated or mis-aligned map -- see
        point 2.
 
@@ -1764,9 +1946,9 @@ def _assert_round_events_output_invariants(
 
     3. winner_team completeness -- DOWNGRADED from a hard raise to a FLAG (CHANGE B,
        approved Fable-5 policy; supersedes the prior FIX 2 hard-raise
-       this docstring used to document). A canonical round whose round_events row has
-       winner_team==0 (the incomplete/pre-crash sentinel -- same predicate as
-       `_is_complete_round_row`) is no longer treated as an error on its own: CHANGE A stopped
+       this docstring used to document). A canonical round whose round_events row no side won
+       (same predicate as `_is_complete_round_row`) is no longer treated as an error on its own:
+       CHANGE A stopped
        dropping all-incomplete components, so an EARLIER trailing-incomplete row (one with real
        player_states, so `_drop_phantom_incomplete_rounds` keeps it) that is NOT the last row of
        its trailing run (only the LAST trailing-incomplete row absorbs -- see
@@ -1798,6 +1980,11 @@ def _assert_round_events_output_invariants(
     winner_teams = table.column("winner_team").to_pylist() if has_winner_team else None
     distinct_round_nums = set(round_nums)
     max_round_num = max(distinct_round_nums) if distinct_round_nums else 0
+    missing_round_nums = set(round_map.missing_round_nums)
+    expected_round_nums = (
+        set(range(1, round_map.total_canonical_rounds + len(missing_round_nums) + 1))
+        - missing_round_nums
+    )
 
     if any(r <= 0 for r in distinct_round_nums):
         raise ValueError(
@@ -1809,12 +1996,13 @@ def _assert_round_events_output_invariants(
             "Split merge invariant violation: merged round_events contains duplicate "
             f"round_num values ({len(round_nums)} rows, {len(distinct_round_nums)} distinct)."
         )
-    if max_round_num != len(distinct_round_nums) or actual_row_count != round_map.total_canonical_rounds:
+    if distinct_round_nums != expected_round_nums or actual_row_count != round_map.total_canonical_rounds:
         raise ValueError(
             "Split merge invariant violation: merged round_events rowcount/round_num are not "
             f"dense and gap-free (rows={actual_row_count}, distinct_round_num="
             f"{len(distinct_round_nums)}, max_round_num={max_round_num}, "
-            f"expected_canonical_rounds={round_map.total_canonical_rounds})."
+            f"expected_canonical_rounds={round_map.total_canonical_rounds}, "
+            f"missing_rounds={sorted(missing_round_nums)})."
         )
 
     if winner_teams is None:
@@ -1849,13 +2037,11 @@ class TeamStatesReconciliationResult:
     `_reconcile_round_map_against_team_states_truth` for the full algorithm.
 
     status: one of "pass" (merged == truth, every COMPLETE row's score-sum equals its own
-        round_num, no duplicate among complete rows -- see
-        `_reconcile_round_map_against_team_states_truth`'s COMPLETE-ROWS-ONLY note for why
-        incomplete rows' sums are excluded from this check), "truth_unavailable" (team_states
-        missing/empty/short -- gate safe-disabled, does NOT block), "lossy_missing" (merged <
-        truth with a genuine gap -- flagged, does NOT block), or raises ValueError with a
-        `map_misaligned` message for the corruption case (merged > truth, or any duplicated
-        score-sum among complete rows) rather than returning a status for it.
+        round_num), "truth_unavailable" (team_states missing/empty/short -- gate safe-disabled,
+        does NOT block) or "lossy_missing" (merged < truth: rounds no part recorded -- flagged,
+        does NOT block). Corruption (more rounds than truth, a duplicated score-sum, or a
+        COMPLETE row whose score-sum is not its round_num) raises ValueError with a
+        `map_misaligned` message rather than returning a status.
     truth: the team_states-derived physical round count, or None if unavailable.
     merged: round_map.total_canonical_rounds (what the merge actually produced).
     missing_count: truth - merged when status == "lossy_missing", else 0.
@@ -1933,7 +2119,7 @@ def _reconcile_round_map_against_team_states_truth(
     `merged` = round_map.total_canonical_rounds (what the merge actually produced).
 
     COMPLETE-ROWS-ONLY score-sum check (corrected against REAL golden data -- see
-    below): only COMPLETE rows' (winner_team != 0) score-sums are checked, and they
+    below): only COMPLETE rows' (a side won) score-sums are checked, and they
     are checked PER-ROW against their own round_num, not as a global `1..merged` sequence.
     `round_incomplete`-flagged rows (CHANGE B) are EXCLUDED entirely from both the gap-free and
     duplicate checks. Verified directly against the real 2393082 gentle-mates mirage golden
@@ -1952,7 +2138,7 @@ def _reconcile_round_map_against_team_states_truth(
     every complete row, independent of whatever the incomplete rows' own (necessarily "wrong-
     looking") sums are.
 
-    Three-way branch:
+    Branches:
 
     1. SAFE-DISABLE (truth is None -- team_states missing/empty/short, see
        `_team_states_truth_round_count`): the gate cannot be meaningfully evaluated for this
@@ -1960,39 +2146,17 @@ def _reconcile_round_map_against_team_states_truth(
        a (separate, pre-existing) data-completeness concern, not evidence of misalignment; a
        merge must never be blocked by a gate that had no real evidence to evaluate.
 
-    2. merged == truth AND every COMPLETE row's score-sum equals its own round_num (no gap, no
-       duplicate among COMPLETE rows -- see above): PASS. An interior `round_incomplete`-flagged
-       round (CHANGE B) is allowed here regardless of its own sum -- it occupies its canonical
-       slot by round_num, not by score-sum, and its incompleteness is already recorded
-       separately. Returns status="pass".
+    2. RAISE `map_misaligned`: any score-sum DUPLICATED among surviving COMPLETE rows (checked
+       first), more canonical rounds or a higher round_num than truth, or a COMPLETE row whose
+       score-sum is not its round_num. The last one covers a shifted numbering: a round number
+       is the score sum, so such a row must not load, whatever the round counts say.
 
-    3. merged < truth (fewer canonical rounds than team_states says were played) AND the missing
-       count corresponds to a genuine gap (some COMPLETE round_num/score-sum pair(s) that should
-       exist per team_states truth are simply absent from the merged output) -- i.e. real
-       rounds were genuinely never captured by ANY part of this split-demo group, not silently
-       swallowed by a mis-merge: LOSSY, not corruption. Returns status="lossy_missing" with
-       missing_count=truth-merged and does NOT block -- the map/DAG can act on this flag (e.g.
-       route to manual review), but load proceeds; this is the "mostly-good, some rounds
-       unrecoverable from a lossy source" case (e.g. PURE_LOSS / DROP_LOSSY groups in census).
+    3. merged == truth: PASS. An interior unfinished round is allowed regardless of its own sum
+       -- it occupies its slot by round_num, and its incompleteness is recorded separately.
 
-    4. merged > truth, OR any score-sum value is DUPLICATED among surviving COMPLETE rows (two
-       different canonical rounds both carry the identical ct_score+t_score -- e.g. two rounds
-       erroneously unioned into one lost a round, or two SEPARATE canonical rounds wrongly ended
-       up sharing one score signature because a later part re-plays an EARLIER round's exact
-       scoreline without actually being a replay of it): RAISE `map_misaligned`. This is
-       corruption, not loss -- the merge produced MORE rounds than were physically played, or
-       produced rounds that don't form a clean progression -- and must block the load
-       (caller/DAG catches this ValueError, marks success=False). This is the class the OLD
-       winner_team==0 hard-raise (CHANGE B) did NOT catch (a mis-alignment can produce an
-       all-COMPLETE, dense, gap-free-by-round_num output that is still wrong -- e.g. 2394158
-       pain-vs-fut nuke m1, where a genuine duplicate-score-sum collision at round 16 is
-       invisible to every check except this one).
-
-    A genuine gap (branch 3) and a duplicate (branch 4) are mutually exclusive symptoms of
-    DIFFERENT root causes -- a gap alone is never treated as corruption, and a duplicate is
-    always corruption regardless of the merged/truth count relationship (checked first, before
-    the merged>truth comparison, so a duplicate is never mis-classified as a milder gap just
-    because the counts happen to still satisfy merged<=truth).
+    4. merged < truth: rounds no part of this split-demo group recorded. Their numbers are gaps
+       (see `_number_rounds_by_score`) or follow the last recorded round: LOSSY, not corruption.
+       Returns status="lossy_missing" with missing_count=truth-merged and does NOT block.
     """
     truth = _team_states_truth_round_count(team_states_path)
     merged = round_map.total_canonical_rounds
@@ -2013,6 +2177,7 @@ def _reconcile_round_map_against_team_states_truth(
     # incomplete row's own score-sum reflects the score BEFORE it was attempted, not a slot in a
     # sequence, so it is excluded here entirely (see docstring's COMPLETE-ROWS-ONLY note).
     complete_sum_by_round_num: dict[int, int] = {}
+    highest_round_num = 0
     if round_events_path.exists():
         available_columns = set(pq.ParquetFile(round_events_path).schema_arrow.names)
         required_columns = {"round_num", "ct_score", "t_score", "winner_team"}
@@ -2021,9 +2186,10 @@ def _reconcile_round_map_against_team_states_truth(
                 round_events_path, columns=["round_num", "ct_score", "t_score", "winner_team"]
             )
             for row in table.to_pylist():
+                round_num = _to_int(row.get("round_num"), 0)
+                highest_round_num = max(highest_round_num, round_num)
                 if not _is_complete_round_row(row):
                     continue
-                round_num = _to_int(row.get("round_num"), 0)
                 complete_sum_by_round_num[round_num] = _score_sum(row)
 
     complete_sums = list(complete_sum_by_round_num.values())
@@ -2042,45 +2208,40 @@ def _reconcile_round_map_against_team_states_truth(
             "loss; the merge must not be loaded."
         )
 
-    if merged > truth:
+    if merged > truth or highest_round_num > truth:
         raise ValueError(
             "Split merge invariant violation (map_misaligned): merged round_events produced "
-            f"{merged} canonical rounds, more than team_states' physical truth of {truth} rounds "
-            "played for this split-demo group. A merge cannot legitimately invent rounds that "
-            "were never played; this indicates a mis-alignment (e.g. a false union splitting one "
-            "real round into two canonical rounds), not data loss. The merge must not be loaded."
+            f"{merged} canonical rounds numbered up to {highest_round_num}, more than team_states' "
+            f"physical truth of {truth} rounds played for this split-demo group. A merge cannot "
+            "legitimately invent rounds that were never played; this indicates a mis-alignment "
+            "(e.g. a false union splitting one real round into two canonical rounds), not data "
+            "loss. The merge must not be loaded."
         )
 
-    # Per-COMPLETE-row invariant (see docstring for why this replaced a global 1..merged
-    # sequence check): every complete row's own score-sum must equal its own round_num --
-    # verified exactly against the real 2393082 golden group's 20 complete rows (canonical
-    # rounds 2..21), each satisfying ct_score+t_score == round_num precisely.
-    scoresum_gapfree = all(
-        round_num == score_sum for round_num, score_sum in complete_sum_by_round_num.items()
+    shifted = sorted(
+        (round_num, score_sum)
+        for round_num, score_sum in complete_sum_by_round_num.items()
+        if round_num != score_sum
     )
+    if shifted:
+        raise ValueError(
+            "Split merge invariant violation (map_misaligned): merged round_events numbers "
+            f"{len(shifted)} COMPLETE round(s) differently from their score sum (first "
+            f"(round_num, score sum): {shifted[:5]}; truth={truth}, merged={merged}). The merge "
+            "must not be loaded."
+        )
 
-    if merged == truth and scoresum_gapfree:
+    if merged == truth:
         return TeamStatesReconciliationResult(status="pass", truth=truth, merged=merged)
 
-    # merged <= truth here (merged > truth already raised above) and either merged < truth or
-    # the per-complete-row check has a mismatch despite merged == truth (a genuine missing round
-    # whose slot fell inside the sequence rather than at the very end) -- both are the same
-    # underlying "some real round(s) were never captured by any part" shape. missing_count is
-    # always truth - merged (the actual quantity the DAG/DQ layer needs to act on), even in the
-    # merged==truth-but-gapfree-fails edge (which would imply an internal inconsistency between
-    # round_map.total_canonical_rounds and round_events' own round_num set -- already caught as
-    # a hard raise by `_assert_round_events_output_invariants` before this function ever runs in
-    # the real pipeline, so this branch is defense-in-depth, not an expected production path).
-    missing_count = max(0, truth - merged)
+    missing_count = truth - merged
     logger.warning(
         "split_parquet_candidate_normalizer: team_states reconciliation FLAGGED lossy_missing "
-        "-- truth=%d merged=%d missing_count=%d (complete-rows score-sum gapfree=%s); real "
-        "round(s) were never captured by any part of this split-demo group. Load proceeds; "
-        "downstream DQ/DAG should act on normalization_stats['lossy_missing_rounds'].",
+        "-- truth=%d merged=%d missing_count=%d; these round(s) were never recorded by any part "
+        "of this split-demo group. Load proceeds; see normalization_stats['missing_rounds'].",
         truth,
         merged,
         missing_count,
-        scoresum_gapfree,
     )
     return TeamStatesReconciliationResult(
         status="lossy_missing",
@@ -2090,168 +2251,74 @@ def _reconcile_round_map_against_team_states_truth(
     )
 
 
-SKIP_REASON_ABORTED_EARLIER_RECORDING = "aborted_earlier_recording"
-
-# A scoreboard that has not yet moved past one won round belongs to the start of a map. A part
-# whose lowest cumulative score total is at most this value was recorded from the map start.
-_MAP_START_MAX_SCORE_SUM = 1
-
-
 @dataclass(frozen=True)
 class SplitPartProgression:
-    """What one part's round_events say about where in the map, and when on the server, the part
-    was recorded. Built from content only, never from the part's file name.
-
-    min_score_sum / max_score_sum: lowest and highest cumulative score total (ct_score+t_score)
-        over the part's rounds.
-    min_round_start_count / max_round_start_count: range of the server's round counter
-        (`round_start_count`) over the part's rounds; None when the column is absent or empty.
-        The counter only grows while the server runs, so a part whose range lies entirely below
-        another part's range was recorded earlier.
+    """Where in the map one part was recorded, from its completed rounds only: the lowest and
+    highest cumulative score total (ct_score+t_score). Built from content, never from the part's
+    file name. The server's round counter (`round_start_count`) is not used: it restarts with the
+    server, so it does not say which recording came first.
     """
 
     min_score_sum: int
     max_score_sum: int
-    min_round_start_count: int | None
-    max_round_start_count: int | None
-
-    @property
-    def starts_at_map_start(self) -> bool:
-        return self.min_score_sum <= _MAP_START_MAX_SCORE_SUM
 
 
 @dataclass
 class SplitPartSelection:
-    """Which parts a split merge uses and in which order.
+    """In which order a split merge takes its parts.
 
     used_indices: indices into the input part list, in merge order.
-    skipped: one entry per skipped part: `part_index`, `reason`, `covered_by` (index of the part
-        that covers the whole map).
-    reordered: True when `used_indices` is not the input order of the used parts.
+    reordered: True when `used_indices` is not the input order.
     """
 
     used_indices: list[int]
-    skipped: list[dict[str, Any]] = field(default_factory=list)
     reordered: bool = False
 
 
 def _summarize_part_progression(rows: Sequence[Mapping[str, Any]]) -> SplitPartProgression | None:
-    """Progression summary of one part's positive-round round_events rows; None when the part has
-    no usable rows."""
-    positive_rows = _filter_positive_rounds_ordered(rows)
-    if not positive_rows:
-        return None
-    score_sums = [_score_sum(row) for row in positive_rows]
-    round_start_counts = [
-        count for count in (_to_int(row.get("round_start_count"), 0) for row in positive_rows) if count > 0
+    """Progression of one part's positive-round round_events rows; None when the part has no
+    completed round."""
+    score_sums = [
+        _score_sum(row) for row in _filter_positive_rounds_ordered(rows) if _is_complete_round_row(row)
     ]
-    return SplitPartProgression(
-        min_score_sum=min(score_sums),
-        max_score_sum=max(score_sums),
-        min_round_start_count=min(round_start_counts) if round_start_counts else None,
-        max_round_start_count=max(round_start_counts) if round_start_counts else None,
-    )
+    if not score_sums:
+        return None
+    return SplitPartProgression(min_score_sum=min(score_sums), max_score_sum=max(score_sums))
 
 
 def select_split_parts(
     progressions: Sequence[SplitPartProgression | None],
 ) -> SplitPartSelection:
-    """Decide from content which parts to merge and in which order.
+    """Order the parts by the score sums of their completed rounds (lowest, then highest; ties
+    keep the listed order). Every part is used.
 
-    Needs the server round counter in every part: when any part has no rounds or no
-    `round_start_count`, nothing can be said about recording order and the input order is used
-    unchanged (the behaviour for parsers or fixtures that do not carry the counter).
+    A part without a completed round says nothing about its place and keeps its listed position;
+    the other parts are ordered around it. Where parts repeat a round, the merge takes the later
+    part's finished copy.
 
-    1. A part is an ABORTED EARLIER RECORDING and is skipped when another part covers the whole
-       map: both parts start at the map start (cumulative score total at most one round), the
-       skipped part was recorded earlier (its whole round-counter range lies below the covering
-       part's range) and it never got as far (its highest score total is lower). The covering
-       part is the one with the highest score total among the candidates.
-    2. The remaining parts are put in recording order when at least one pair is out of order
-       (one part's round-counter range lies entirely below another's although it is listed
-       after it). Raises `parts_not_chronological` when the ranges of the parts overlap, so no
-       order can be derived.
-    3. In recording order, a later part that restarts at the map start and ends below an earlier
-       part's score is a scoreboard restart that no rule above resolves: raises
-       `scoreboard_restart` instead of letting the final-score gate report a misleading
-       misalignment.
+    Raises ValueError when the part ordered last stops below the highest score of another part:
+    it may be a voided recording that was replayed by the part ordered before it, and the scores
+    do not say which one holds the rounds that counted.
     """
-    part_count = len(progressions)
-    identity = SplitPartSelection(used_indices=list(range(part_count)))
-    if part_count < 2 or any(
-        progression is None or progression.min_round_start_count is None
-        for progression in progressions
-    ):
-        return identity
-    parts: list[SplitPartProgression] = [p for p in progressions if p is not None]
-
-    skipped: list[dict[str, Any]] = []
-    skipped_indices: set[int] = set()
-    for index, candidate in enumerate(parts):
-        if not candidate.starts_at_map_start:
-            continue
-        covering = [
-            other_index
-            for other_index, other in enumerate(parts)
-            if other_index != index
-            and other.starts_at_map_start
-            and candidate.max_round_start_count < other.min_round_start_count
-            and candidate.max_score_sum < other.max_score_sum
-        ]
-        if not covering:
-            continue
-        covered_by = max(covering, key=lambda other_index: parts[other_index].max_score_sum)
-        skipped_indices.add(index)
-        skipped.append(
-            {
-                "part_index": index,
-                "reason": SKIP_REASON_ABORTED_EARLIER_RECORDING,
-                "covered_by": covered_by,
-            }
+    ranked = {
+        index: (progression.min_score_sum, progression.max_score_sum)
+        for index, progression in enumerate(progressions)
+        if progression is not None
+    }
+    ordered = sorted(ranked, key=ranked.__getitem__)
+    if ordered and ranked[ordered[-1]][1] < max(highest for _, highest in ranked.values()):
+        raise ValueError(
+            "Split merge part order violation (last_part_ends_lower): the part that starts "
+            f"last stops at score sum {ranked[ordered[-1]][1]}, below another part's "
+            f"{max(highest for _, highest in ranked.values())}"
         )
-
-    remaining = [index for index in range(part_count) if index not in skipped_indices]
-
-    def _entirely_before(first: int, second: int) -> bool:
-        return parts[first].max_round_start_count < parts[second].min_round_start_count
-
-    out_of_order = any(
-        _entirely_before(later, earlier)
-        for position, earlier in enumerate(remaining)
-        for later in remaining[position + 1 :]
-    )
-    ordered = remaining
-    if out_of_order:
-        ordered = sorted(remaining, key=lambda index: parts[index].min_round_start_count)
-        for first, second in zip(ordered, ordered[1:]):
-            if not _entirely_before(first, second):
-                raise ValueError(
-                    "Split merge part order violation (parts_not_chronological): the parts are "
-                    "not listed in recording order and their server round-counter ranges "
-                    f"overlap (part {first}: {parts[first].min_round_start_count}-"
-                    f"{parts[first].max_round_start_count}, part {second}: "
-                    f"{parts[second].min_round_start_count}-{parts[second].max_round_start_count}), "
-                    "so no order can be derived. The merge must not be loaded."
-                )
-
-    for earlier, later in zip(ordered, ordered[1:]):
-        if (
-            _entirely_before(earlier, later)
-            and parts[later].starts_at_map_start
-            and parts[later].max_score_sum < parts[earlier].max_score_sum
-        ):
-            raise ValueError(
-                "Split merge part order violation (scoreboard_restart): a part recorded later "
-                f"(part {later}) restarts the scoreboard at the map start and ends at a score "
-                f"total of {parts[later].max_score_sum}, below the {parts[earlier].max_score_sum} "
-                f"reached by an earlier recording (part {earlier}); no part covers the whole map. "
-                "The merge must not be loaded."
-            )
-
+    by_score = iter(ordered)
+    used_indices = [
+        next(by_score) if index in ranked else index for index in range(len(progressions))
+    ]
     return SplitPartSelection(
-        used_indices=ordered,
-        skipped=sorted(skipped, key=lambda entry: entry["part_index"]),
-        reordered=ordered != remaining,
+        used_indices=used_indices,
+        reordered=used_indices != list(range(len(progressions))),
     )
 
 
@@ -2278,14 +2345,17 @@ def normalize_split_candidate_parquet_directory(
     guarded `part_idx-<event_id>` fallback remap (applied consistently to all 3 event-id
     tables) if passthrough would leave the merged `event_index` non-unique.
 
-    Part selection: before anything is merged, `select_split_parts` decides from the parts'
-    content (cumulative scoreboard and the server round counter `round_start_count`, never the
-    file names) which parts are used and in which order. An aborted earlier recording of the
-    map is skipped when another part covers the whole map, parts listed out of recording order
-    are put in order, and a part order that cannot be derived or a later scoreboard restart
-    raises `parts_not_chronological` / `scoreboard_restart`. The outcome is recorded in
+    Part order: before anything is merged, `select_split_parts` orders the parts by the score
+    sums of their completed rounds (never by file name). The outcome is recorded in
     `normalization_stats['part_selection']`. The physical round count that the final-score gate
-    compares with is the highest cumulative score of the used parts.
+    compares with is the highest cumulative score of the parts.
+
+    One part per round: with `round_events` in the merge, the rows of a merged round come from one
+    part in every table, else the merge raises `mixed_parts`.
+
+    Round numbers: a completed round is numbered with its score sum, so a round no part recorded
+    leaves a gap; the skipped numbers are in `normalization_stats['missing_rounds']`. Scores that
+    contradict a numbering raise `map_misaligned` (see `_number_rounds_by_score`).
 
     If no part contributes any usable `round_events.parquet` data at all (round map has zero
     canonical rounds), the merge falls back to legacy passthrough behavior (no round-map
@@ -2305,33 +2375,25 @@ def normalize_split_candidate_parquet_directory(
     Incomplete-but-real rounds and the team_states gate (approved
     Fable-5 hybrid policy -- CHANGES A/B/C): an all-incomplete canonical round (no part ever
     recorded its ending -- a genuinely lossy source, not a merge bug) is now PRESERVED with its
-    real gameplay data (CHANGE A) rather than silently dropped, and a resulting winner_team==0
+    real gameplay data (CHANGE A) rather than silently dropped, and a resulting unfinished
     survivor is FLAGGED (`normalization_stats['round_incomplete']`, CHANGE B) instead of raising.
     The authoritative hard gate against actual corruption is now CHANGE C: after the merge, the
     merged round_events + team_states are reconciled against team_states' own independent
     final-score truth (`_reconcile_round_map_against_team_states_truth`) --
     `normalization_stats['team_states_reconciliation']` records "pass", "truth_unavailable"
     (team_states missing/short -- gate safe-disabled, never blocks), or "lossy_missing" (fewer
-    rounds than team_states truth, with a genuine score-sum gap -- flagged via `missing_count`,
-    never blocks); a `merged > truth` inflation or a duplicated score-sum among surviving rounds
+    rounds than team_states truth -- flagged via `missing_count`, never blocks); more rounds than
+    truth, a duplicated score-sum or a completed round numbered differently from its score sum
     raises `map_misaligned` and blocks the load (the caller/DAG catches the ValueError).
     """
     input_parts = [Path(part_dir) for part_dir in part_dirs]
     if not input_parts:
         raise ValueError("part_dirs cannot be empty")
 
-    # Part order and the end of the map come from content, not from file names: an aborted
-    # earlier recording of the map is left out when another part covers the whole map, and parts
-    # listed out of recording order are put in order (see `select_split_parts`).
+    # Part order and the end of the map come from content, not from file names (see
+    # `select_split_parts`).
     part_selection = select_split_parts_from_directories(input_parts)
     resolved_parts = [input_parts[index] for index in part_selection.used_indices]
-    for skipped_part in part_selection.skipped:
-        logger.warning(
-            "split_parquet_candidate_normalizer: skipping %s (%s); %s covers the whole map.",
-            input_parts[skipped_part["part_index"]].name,
-            skipped_part["reason"],
-            input_parts[skipped_part["covered_by"]].name,
-        )
 
     resolved_output_dir = Path(output_dir)
     resolved_output_dir.mkdir(parents=True, exist_ok=True)
@@ -2396,6 +2458,7 @@ def normalize_split_candidate_parquet_directory(
 
     row_counts: dict[str, int] = {}
     table_stats: dict[str, dict[str, Any]] = {}
+    round_parts: list[tuple[int, int]] = []
     for table_name in normalized_tables:
         table_output_path = resolved_output_dir / table_name
         table_paths = table_paths_by_table[table_name]
@@ -2416,6 +2479,7 @@ def normalize_split_candidate_parquet_directory(
                 tick_offsets=tick_offsets,
                 tick_strategy=resolved_tick_strategy,
             )
+        round_parts.extend(merge_stats["round_parts"])
         row_counts[table_name] = int(merge_stats["rows_after_dedupe"])
         table_stats[table_name] = {
             "rows_before_dedupe": int(merge_stats["rows_before_dedupe"]),
@@ -2425,9 +2489,13 @@ def normalize_split_candidate_parquet_directory(
             "dedupe_enabled": bool(merge_stats["dedupe_enabled"]),
         }
 
+    # Only a merge with round_events has rounds; this holds with and without an active round map.
+    if _normalize_table_filename("round_events") in normalized_tables:
+        _assert_each_round_from_one_part(round_parts, [part.name for part in resolved_parts])
+
     # Hard invariants (RAISE, not warn) -- re-derived from the ACTUAL merged parquet output,
     # not from in-memory structures, so a bug in how the map is APPLIED to the merge (not just
-    # in how it was built) cannot slip through silently. The winner_team==0
+    # in how it was built) cannot slip through silently. The winner_team
     # check inside this function no longer raises -- it now returns the flagged round_nums.
     round_incomplete_round_nums: list[int] = []
     if active_round_map is not None:
@@ -2498,7 +2566,7 @@ def normalize_split_candidate_parquet_directory(
         "normalization_stats": {
             "tables": table_stats,
             "totals": normalization_totals,
-            # CHANGE B: round_nums whose merged round_events row is INCOMPLETE (winner_team==0)
+            # CHANGE B: round_nums whose merged round_events row is INCOMPLETE (no side won)
             # -- preserved, not dropped or raised on; see _assert_round_events_output_invariants.
             "round_incomplete": round_incomplete_round_nums,
             # CHANGE C: team_states reconciliation outcome -- see
@@ -2507,18 +2575,12 @@ def normalize_split_candidate_parquet_directory(
             # blocked); a "map_misaligned" outcome raises ValueError before this return is ever
             # reached, so that status value never actually appears here.
             "team_states_reconciliation": team_states_reconciliation,
-            # Which parts were merged and in which order; a skipped part is an aborted earlier
-            # recording of the map that another part covers in full.
+            # Round numbers below the highest one that no part recorded; the merged rounds keep
+            # their score-sum numbers around them.
+            "missing_rounds": list(round_map.missing_round_nums),
+            # Which parts were merged and in which order.
             "part_selection": {
                 "used_parts": [input_parts[index].name for index in part_selection.used_indices],
-                "skipped_parts": [
-                    {
-                        "part": input_parts[entry["part_index"]].name,
-                        "reason": entry["reason"],
-                        "covered_by": input_parts[entry["covered_by"]].name,
-                    }
-                    for entry in part_selection.skipped
-                ],
                 "reordered": part_selection.reordered,
             },
         },

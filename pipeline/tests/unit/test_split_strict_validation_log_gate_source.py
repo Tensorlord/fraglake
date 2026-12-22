@@ -211,11 +211,33 @@ def _write_rows(path: Path, rows: list[dict]):
     pq.write_table(table, path)
 
 
+def _kill(
+    round_num: int,
+    tick: int,
+    *,
+    round_start_tick: int | None = None,
+    killer: int = 1,
+    victim: int = 2,
+    weapon_type: int = 303,
+) -> dict:
+    """One kill row. Without `round_start_tick` the round started at tick `round_num`."""
+    return {
+        "round_num": round_num,
+        "tick": tick,
+        "round_start_tick": round_num if round_start_tick is None else round_start_tick,
+        "weapon_type": weapon_type,
+        "killer_steam_id": killer,
+        "victim_steam_id": victim,
+        "killer_name": f"player{killer}",
+        "victim_name": f"player{victim}",
+    }
+
+
 def _write_clean_merged_dir(merged_dir: Path, *, rounds: int = 2) -> None:
     merged_dir.mkdir(parents=True, exist_ok=True)
     _write_rows(
         merged_dir / "kill_events.parquet",
-        [{"round_num": r, "tick": r * 100, "killer_steam_id": 1} for r in range(1, rounds + 1)],
+        [_kill(r, r * 100) for r in range(1, rounds + 1)],
     )
     _write_rows(
         merged_dir / "damage_events.parquet",
