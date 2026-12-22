@@ -98,7 +98,8 @@ def _date_text(value: Any) -> str:
     return str(value)[:10]
 
 
-def _without_file_statistics() -> Any:
+def without_file_statistics() -> Any:
+    """Writer properties of a commit whose files carry no column statistics (``RunOutputs.table``)."""
     from deltalake import ColumnProperties, WriterProperties
 
     return WriterProperties(default_column_properties=ColumnProperties(statistics_enabled="NONE"))
@@ -131,7 +132,7 @@ class OutputTable:
         # True: the commit replaces the whole table and its schema, whatever the run's window.
         self.replace_schema = replace_schema
         # None: delta-rs writes its default statistics (see ``RunOutputs.table``).
-        self.writer_properties = None if file_statistics else _without_file_statistics()
+        self.writer_properties = None if file_statistics else without_file_statistics()
         self.rows = 0
         # The dates the run produced rows for, whether or not a filter leaves those rows out of the commit.
         self.dates: Set[str] = set()

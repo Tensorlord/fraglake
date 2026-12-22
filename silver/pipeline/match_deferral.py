@@ -1,4 +1,7 @@
-"""Hold a match back until its players have an identity.
+"""Hold a match until its players have an identity.
+
+A held match is published and marked, not removed: every map of it gets an ``unresolved_player`` row in
+``dq_rejected_maps``, and its rows stay in silver.
 
 A silver run resolves every observed Steam ID of a map to an HLTV player. An ID it cannot resolve *blocks*
 when the map shows that it is a player, and one blocking ID on one map defers every map of the match.
@@ -248,6 +251,25 @@ def _map_row(observation: MapObservation, verdict: MapVerdict, day: date, writte
     }
 
 
+def event_state_flags_sql(source: str, partition_sql: str) -> str:
+    """The ``states_relation`` of ``defer_matches`` from the ``player_event_states`` rows of ``source``.
+
+    ``partition_sql`` projects ``map_partition``.
+    """
+    return (
+        f"SELECT match_id, {partition_sql}, match_date, CAST(steam_id_64 AS BIGINT) AS steam_id_64, "
+        f"bool_or(is_non_player) AS is_non_player FROM {source} GROUP BY ALL"
+    )
+
+
+def kill_participants_sql(source: str, partition_sql: str) -> str:
+    """The ``kills_relation`` of ``defer_matches``: killers and victims of the ``kill_events`` rows of ``source``."""
+    return " UNION ".join(
+        f"SELECT match_id, {partition_sql}, match_date, CAST({column} AS BIGINT) AS steam_id_64 FROM {source}"
+        for column in ("killer_steam_id", "victim_steam_id")
+    )
+
+
 def defer_matches(
     con: Any,
     repository: Any,
@@ -443,18 +465,28 @@ def held_matches(
     }
 
 
+def _already_says(record: Mapping[str, Any], values: Mapping[str, Any]) -> bool:
+    """Whether a history record has every rejection reason and map of ``values``."""
+    return all(set(values[name]) <= set(record[name]) for name in ("rejection_reasons", "map_partitions"))
+
+
 def apply_history(
     records: Sequence[Mapping[str, Any]],
     held: Mapping[Any, Mapping[str, Any]],
     window_start: Optional[date],
     window_end: Optional[date],
     now: datetime,
+    *,
+    add_only: bool = False,
 ) -> List[Dict[str, Any]]:
     """The history after a run over the window that holds ``held`` (see ``held_matches``).
 
     A waiting record of a match that is still held keeps its ``held_since`` and takes the current date, reasons,
     maps and blocking players; a waiting record dated inside the window whose match is not held is released
     now; a held match without a waiting record gets a new one. Released records never change.
+
+    ``add_only``: ``held`` comes from something that judged no whole window (held match marking), so no record is
+    released, and a waiting record that already has every reason and map of its match stays as it is.
     """
     updated: List[Dict[str, Any]] = []
     waiting: Set[Any] = set()
@@ -463,10 +495,13 @@ def apply_history(
         if current["released_at"] is None:
             match_id = current["match_id"]
             if match_id in held:
-                current.update(held[match_id])
+                if not (add_only and _already_says(current, held[match_id])):
+                    current.update(held[match_id])
                 waiting.add(match_id)
-            elif (window_start is None or current["match_date"] >= window_start) and (
-                window_end is None or current["match_date"] <= window_end
+            elif (
+                not add_only
+                and (window_start is None or current["match_date"] >= window_start)
+                and (window_end is None or current["match_date"] <= window_end)
             ):
                 current["released_at"] = now
         updated.append(current)
@@ -482,8 +517,10 @@ def record_history(
     window_end: Optional[date],
     now: datetime,
     storage_options: Optional[Dict[str, str]] = None,
+    *,
+    add_only: bool = False,
 ) -> None:
-    """Apply one run to the history table at ``table_path``.
+    """Apply one run, or with ``add_only`` one marking (``apply_history``), to the history table at ``table_path``.
 
     Nothing is written when nothing changes, so the table appears with the first held match. The write is based
     on the version that was read: a commit made in between fails it, and the retry reads again. Runs of other
@@ -499,7 +536,7 @@ def record_history(
         if DeltaTable.is_deltatable(table_path, storage_options=storage_options):
             table = DeltaTable(table_path, storage_options=storage_options)
             records = table.to_pyarrow_table().to_pylist()
-        updated = apply_history(records, held, window_start, window_end, now)
+        updated = apply_history(records, held, window_start, window_end, now, add_only=add_only)
         if updated == records:
             return
         # match_id keeps the type of the silver tables, as in dq_rejected_maps.

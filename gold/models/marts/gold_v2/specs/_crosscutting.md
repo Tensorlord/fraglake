@@ -22,6 +22,13 @@ need card-specific parameters.
   tests that read silver (`dq_kills_before_live_start`, `dq_map_partition_within_best_of`) read the
   same `silver_window` relations with `gold_scope_predicate` (the window is required); a test
   tagged gold_v2 never reads the `silver` source.
+- **`held_maps` is the one deliberate exception** to the two rules above. It lists every held map of the
+  lake (a map of a match with a player who has no HLTV identity), not a window: the python terminal
+  has no `ref()` and reads the `unresolved_player` rows of silver `dq_rejected_maps` itself, from the
+  lake, when it writes (`gold_pipeline/held_maps.py`, a `delta_scan` of the `silver_delta_path`). It
+  takes no window predicate and replaces the whole table (`delta_writer.replace_gold_table`). Its
+  tests (`schema_held_maps.yml`) are `schema_contract` and unscoped `not_null` on the table itself:
+  no window scope and no leakage test, since a listed map may also be rejected for another reason.
 - DuckDB dialect: `arg_max`/`arg_min` (NOT `max_by`/`min_by`), `sha256` returns lowercase hex,
   `CAST(... AS DOUBLE)` before any division. With `DBT_THREADS` above 1 models run concurrently:
   each terminal writes its own table (its own `model_name`, so its own write lock) and no two
@@ -99,8 +106,8 @@ contract, not the code, was wrong).
 - Every target: `schema_contract` (every column, exact type — DESCRIBEs the on-disk Delta,
   duckdb target only), `no_rejected_map_leakage_windowed` (both sides windowed via
   `gold_scope_predicate`; the rejected-keys relation `int_rejected_map_keys`
-  (silver rejection reasons `blank_clan_identity`, `partition_out_of_range`, `no_usable_round`, `foreign_demo`, `overlapping_recordings`, `no_state_tables`, `duplicate_recording`, `mislabelled_map_name`, `mislabelled_player_side` and `unresolved_player`, plus maps with
-  `round_events.map_incomplete`) holds the rejected maps of the window only: every map has
+  (silver rejection reasons `blank_clan_identity`, `partition_out_of_range`, `no_usable_round`, `foreign_demo`, `overlapping_recordings`, `no_state_tables`, `duplicate_recording`, `mislabelled_map_name` and `mislabelled_player_side`, plus maps with
+  `round_events.map_incomplete`; `unresolved_player` is not one of them: a held match is published) holds the rejected maps of the window only: every map has
   one `match_date`, so it equals the legacy unwindowed `gold_rejected_maps_keys` restricted
   to the window), column-level
   `not_null` / `accepted_values`, and `identity_canonical_coverage` (rates-only thresholds,

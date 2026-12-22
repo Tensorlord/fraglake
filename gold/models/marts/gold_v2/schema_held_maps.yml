@@ -1,0 +1,30 @@
+version: 2
+
+# ============================================================================
+# held_maps — the list of held maps.
+#
+# It holds every date, not the run's window, so the column tests are dbt's
+# unscoped not_null: they read the small local relation, never silver.
+# ============================================================================
+
+models:
+  - name: held_maps
+    description: >
+      gold_v2: one row per map of a held match (a match with a player who has no
+      HLTV identity), rewritten as a whole by every run. Held matches are in the
+      facts and dimensions; a consumer that leaves them out anti-joins this table
+      on (match_id, map_partition).
+    tests:
+      - schema_contract:
+          config:
+            tags: ['gold_v2', 'dq', 'schema_contract']
+          arguments:
+            delta_path: "{{ gold_v2_delta_path('held_maps') }}"
+            columns:
+              - {name: match_id, data_type: BIGINT}
+              - {name: map_partition, data_type: BIGINT}
+              - {name: match_date, data_type: DATE}
+    columns:
+      - {name: match_id, tests: [not_null]}
+      - {name: map_partition, tests: [not_null]}
+      - {name: match_date, tests: [not_null]}

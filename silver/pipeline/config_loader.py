@@ -64,7 +64,7 @@ class IdentityResolutionConfig:
     postgres_dsn_env: str = "IDENTITY_RESOLUTION_POSTGRES_DSN"
     shared_package_path_env: str = "CS_IDENTITY_PACKAGE_PATH"
     apply_to_entities: Optional[List[str]] = None
-    # Hold back the matches that have a player without an HLTV identity (match_deferral).
+    # Mark as held the matches that have a player without an HLTV identity (match_deferral).
     # None = not configured; required in a config file when identity resolution is enabled.
     defer_unresolved_matches: Optional[bool] = None
 

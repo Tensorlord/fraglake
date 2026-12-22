@@ -22,6 +22,8 @@
   - silver_window.dq_rejected_maps: maps rejected for any configured reason. The
     reason list is the one of gold_rejected_maps_keys; a test keeps both lists equal.
   - silver_window.round_events: maps flagged map_incomplete.
+  The reason unresolved_player is not in the list: a held match is published, and
+  held_maps lists its maps.
   Both legs carry the window predicate (no full-history read).
 
   The window is required (gold_scope_predicate, not the optional form): the model
@@ -45,8 +47,7 @@ WITH rejected_by_reason AS (
             'no_state_tables',
             'duplicate_recording',
             'mislabelled_map_name',
-            'mislabelled_player_side',
-            'unresolved_player'
+            'mislabelled_player_side'
         )
 ),
 incomplete_maps AS (

@@ -58,6 +58,9 @@ Differences vs the legacy driver (deliberate, documented):
   (``gold_pipeline.silver_window_prefetch``; ``DBT_DUCKDB_PATH`` names the file). The int
   models read those local tables through the dbt source ``silver_window``. The source of
   the silver tables is the lake, or the local directory of ``--silver-source-dir``.
+* **``held_maps`` is rewritten as a whole by every window.** It lists every held map of the
+  lake: the model reads ``silver.dq_rejected_maps`` when it writes, from the lake also when
+  ``--silver-source-dir`` holds the window, and reads again when another run committed first.
 * **No legacy telemetry/observability reads.** The legacy driver's
   ``delta_scan_count_summary`` reads ``warehouse/gold/...`` — a frozen legacy
   path this driver must never touch — so it is not reused.

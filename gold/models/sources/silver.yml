@@ -109,8 +109,9 @@ sources:
           SSOT quarantine artifact — map keys with a rejection reason detected
           at silver write time.
           Grain: one row per (match_id, map_partition, rejection_reason).
-          The reason unresolved_player marks every map of a match that silver holds back because
-          one of its players has no HLTV identity.
+          The reason unresolved_player marks every map of a held match, one with a player who has no
+          HLTV identity. It removes nothing: silver keeps the rows, gold publishes the match and lists
+          its maps in held_maps.
           Produced once by the silver writer (databricks_cs_transformations
           data_quality_framework) using gold_pipeline/rejected_maps.py
           CLAN_IDENTITY_SOURCE_COLUMNS as the single definition.

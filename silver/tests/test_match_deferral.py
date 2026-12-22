@@ -1,14 +1,16 @@
-"""A match with a player who has no identity is held back until he is mapped.
+"""A match with a player who has no identity is held until he is mapped: marked, with its rows kept.
 
 Expected outcomes are written down from the rules: an observed ID without an HLTV player id blocks when the map
 shows that it played; a non-player and a do-not-map id never do; an id without any event state on a map that
 has them blocks too, unless it is a sixth or later member of a team. One blocking id defers every map of its
-match. The lake tests drive the real ``DuckDBRejectedMapsPipeline`` on tiny local Delta tables; the identity
-results are registered as the identity step registers them.
+match. A deferred map gets an ``unresolved_player`` row and keeps its rows in the silver tables; only a reason
+that makes its rows unusable removes them. The lake tests drive the real ``DuckDBRejectedMapsPipeline`` on tiny
+local Delta tables; the identity results are registered as the identity step registers them.
 """
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -25,8 +27,10 @@ from deltalake import DeltaTable, write_deltalake
 from duckdb_golden_helpers import make_local_config
 from silver.pipeline import delta_snapshots
 from silver.pipeline.config_loader import load_config
+from silver.pipeline.held_match_marking import mark_held_matches
 from silver.pipeline.duckdb_entity_pipelines import DuckDBRejectedMapsPipeline
 from silver.pipeline.identity_resolution import (
+    build_identity_repository,
     import_shared_identity_api,
     initialize_duckdb_identity_resolution,
     register_identity_map_tables,
@@ -487,7 +491,7 @@ MATCH_10 = {(10, 1), (10, 2), (10, 3)}
 DEFERRED_VERDICTS = {(10, partition, "unresolved_player") for partition in (1, 2, 3)}
 
 
-def test_one_blocking_id_purges_every_map_of_the_match_and_keeps_the_clean_match(lake):
+def test_one_blocking_id_marks_every_map_of_the_match_and_keeps_its_rows(lake):
     maps = _three_map_match_and_a_clean_match()
     lake.build(maps)
 
@@ -495,8 +499,9 @@ def test_one_blocking_id_purges_every_map_of_the_match_and_keeps_the_clean_match
 
     assert lake.verdicts() == DEFERRED_VERDICTS
     for table in SILVER_SCHEMAS:
-        assert lake.maps_in(table) == {(20, 1)}, table
-    assert len(lake.rows("player_event_states")) == 10
+        assert lake.maps_in(table) == MATCH_10 | {(20, 1)}, table
+    assert len(lake.rows("player_event_states")) == 41  # ten per map and the blocking id
+    assert pipeline.stats["purged_maps"] == 0
     (row,) = lake.rows("deferred_match_maps")
     assert (row["match_id"], row["map_partition"], row["match_date"], row["map_name"]) == (10, 2, D1, "de_dust2")
     assert row["blocking_players"] == [{"steam_id_64": UNKNOWN_ID, "names": ["nick999"], "reason": "unresolved"}]
@@ -522,14 +527,14 @@ def test_the_deferral_tables_are_created_with_the_silver_table_properties(lake):
         assert configuration == manifest["properties"], table
 
 
-def test_a_date_with_only_deferred_matches_ends_empty(lake):
+def test_a_date_with_only_deferred_matches_keeps_its_rows(lake):
     maps = {key: value for key, value in _three_map_match_and_a_clean_match().items() if key[0] == 10}
     lake.build(maps)
 
     lake.run(maps)
 
     for table in SILVER_SCHEMAS:
-        assert lake.rows(table) == [], table
+        assert lake.maps_in(table) == MATCH_10, table
     assert lake.verdicts() == DEFERRED_VERDICTS
 
 
@@ -599,7 +604,40 @@ def test_a_map_rejected_with_its_rows_kept_is_judged_and_carries_both_reasons(la
     lake.run(maps)
 
     assert lake.verdicts() == {(10, 1, "blank_clan_identity"), (10, 1, "unresolved_player")}
-    assert lake.rows("round_events") == []
+    assert lake.maps_in("round_events") == {(10, 1)}
+
+
+@pytest.mark.parametrize("window_run", [False, True], ids=["purged-after-the-commits", "left-out-of-the-commit"])
+def test_a_held_map_with_a_reason_that_purges_is_still_purged(lake, window_run):
+    maps = {(10, 1): (D1, _seats(BLOCKER)), (10, 80): (D1, _seats())}
+
+    if window_run:
+        lake.run_holding(maps)
+    else:
+        lake.build(maps)
+        lake.run(maps)
+
+    assert lake.verdicts() == {
+        (10, 1, "unresolved_player"),
+        (10, 80, "unresolved_player"),
+        (10, 80, "partition_out_of_range"),
+    }
+    for table in SILVER_SCHEMAS:
+        assert lake.maps_in(table) == {(10, 1)}, table
+
+
+def test_a_second_judgement_of_the_kept_rows_gives_the_same_verdicts(lake):
+    maps = _three_map_match_and_a_clean_match()
+    lake.build(maps)
+    lake.run(maps)
+
+    lake.run(maps)  # nothing is rebuilt: the run reads the rows the first one kept
+
+    assert lake.verdicts() == DEFERRED_VERDICTS
+    for table in SILVER_SCHEMAS:
+        assert lake.maps_in(table) == MATCH_10 | {(20, 1)}, table
+    assert len(lake.rows("deferred_match_maps")) == 1
+    assert len(lake.rows("deferred_match_history")) == 1
 
 
 def test_switch_on_without_an_identity_map_fails_before_any_write(lake):
@@ -638,7 +676,7 @@ def test_a_run_that_dies_after_the_deferral_rows_is_completed_by_the_rerun(lake,
     lake.run(maps)
 
     assert lake.verdicts() == DEFERRED_VERDICTS
-    assert lake.maps_in("round_events") == {(20, 1)}
+    assert lake.maps_in("round_events") == MATCH_10 | {(20, 1)}
     assert len(lake.rows("deferred_match_maps")) == 1
     assert len(lake.rows("deferred_match_history")) == 1
 
@@ -892,7 +930,7 @@ def test_the_switch_is_required_while_identity_resolution_is_enabled(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# A window run: rejected and deferred maps are never written
+# A window run: purged maps are never written, held maps are
 # ---------------------------------------------------------------------------
 
 
@@ -905,7 +943,7 @@ def _with_a_rejected_map() -> Maps:
     return {**_three_map_match_and_a_clean_match(), (30, 80): (D1, _seats())}
 
 
-def test_a_window_run_leaves_rejected_and_deferred_maps_out_of_its_one_commit(lake, tmp_path):
+def test_a_window_run_writes_held_maps_and_leaves_purged_maps_out_of_its_one_commit(lake, tmp_path):
     maps = _with_a_rejected_map()
     (tmp_path / "purged").mkdir()
     purged = _Lake(tmp_path / "purged")
@@ -917,8 +955,9 @@ def test_a_window_run_leaves_rejected_and_deferred_maps_out_of_its_one_commit(la
 
     assert lake.verdicts() == DEFERRED_VERDICTS | {(30, 80, "partition_out_of_range")}
     assert lake.verdicts() == purged.verdicts()
+    assert lake.maps_in("deferred_match_maps") == {(10, 2)}
     for table in SILVER_SCHEMAS:
-        assert lake.maps_in(table) == {(20, 1)}, table
+        assert lake.maps_in(table) == MATCH_10 | {(20, 1)}, table
         assert DeltaTable(str(lake.silver_root / table)).version() == 0, table
         assert _sorted_rows(lake, table) == _sorted_rows(purged, table), table
     # The local copy of the window, which gold reads, holds what the lake holds (every row here is of the window).
@@ -941,3 +980,369 @@ def test_the_run_that_releases_a_match_writes_its_rows(lake):
         assert DeltaTable(str(lake.silver_root / table)).version() == 1, table
     (record,) = lake.rows("deferred_match_history")
     assert record["released_at"] is not None
+
+
+# ---------------------------------------------------------------------------
+# Marking already built silver: held matches are marked without a rebuild
+# ---------------------------------------------------------------------------
+
+SECOND_UNKNOWN_ID = 888
+# Noon, so that the day of the build is 06-02 in the time zone of any DuckDB session.
+BUILT = datetime(2026, 6, 2, 12, 0, tzinfo=timezone.utc)
+# Rounds in which every id appears in the economy rows: more rows than a dominant clan needs.
+EVIDENCE_ROUNDS = range(2, 27)
+
+
+class OverrideRepository:
+    """Identity data without any HLTV roster: an id has a player only through an override."""
+
+    def __init__(self, *mapped: int):
+        self.overrides = {}
+        self.do_not_map = set()
+        for steam_id in mapped:
+            self.map_player(steam_id)
+
+    def map_player(self, steam_id: int) -> None:
+        api = import_shared_identity_api()
+        self.overrides[str(steam_id)] = api.ManualPlayerOverride(str(steam_id), hltv_player_id=steam_id)
+
+    def load_match_contexts(self, keys, map_names=None):
+        api = import_shared_identity_api()
+        return {key: api.MatchIdentityContext(key[0], key[1], (), ()) for key in keys}
+
+    def resolve_many(self, requests):
+        api = import_shared_identity_api()
+        return {
+            key: api.IdentityResolver().resolve(replace(context, player_overrides=self.overrides), players, teams)
+            for key, (context, players, teams) in requests.items()
+        }
+
+    def declare_not_a_player(self, steam_id: int) -> None:
+        self.do_not_map.add(str(steam_id))
+
+    def load_do_not_map_entries(self, steam_ids):
+        return {steam_id: object() for steam_id in steam_ids if steam_id in self.do_not_map}
+
+
+def _with_columns(name: str, *columns) -> pa.Schema:
+    return pa.schema(list(SILVER_SCHEMAS[name]) + list(columns))
+
+
+BUILT_SCHEMAS = {
+    "match_metadata": _with_columns(
+        "match_metadata", ("map_name", pa.string()), ("transformation_timestamp", pa.timestamp("us", tz="UTC"))
+    ),
+    "player_event_states": _with_columns("player_event_states", ("player_hltv_id", pa.int32())),
+    "kill_events": _with_columns(
+        "kill_events",
+        ("round_num", pa.int64()),
+        ("killer_name", pa.string()),
+        ("victim_name", pa.string()),
+        ("killer_hltv_id", pa.int32()),
+        ("victim_hltv_id", pa.int32()),
+    ),
+    "economy_events": pa.schema(
+        KEY_FIELDS
+        + [
+            ("round_num", pa.int64()),
+            ("player_steam_id", pa.int64()),
+            ("player_name", pa.string()),
+            ("player_clan_name", pa.string()),
+            ("player_hltv_id", pa.int32()),
+        ]
+    ),
+    "team_states": SILVER_SCHEMAS["team_states"],
+}
+
+
+def build_silver_history(lake: _Lake, maps: Maps, built: Optional[datetime] = BUILT) -> None:
+    """Silver as a build that held nothing left it: every map, with the names identity evidence is read from and
+    the player id of every seat that was mapped then."""
+    rows = _silver_rows(maps, ())
+    hltv = {
+        (key, seat.steam_id): seat.steam_id if seat.mapped else None
+        for key, (_day, seats) in maps.items()
+        for seat in seats
+    }
+
+    def key_of(row):
+        return row["match_id"], row["map_partition"]
+
+    rows["match_metadata"] = [
+        {**row, "map_name": "de_dust2", "transformation_timestamp": built} for row in rows["match_metadata"]
+    ]
+    rows["player_event_states"] = [
+        {**row, "player_hltv_id": hltv[(key_of(row), row["steam_id_64"])]} for row in rows["player_event_states"]
+    ]
+    rows["kill_events"] = [
+        {
+            **row,
+            "round_num": 2,
+            "killer_name": f"nick{row['killer_steam_id']}",
+            "victim_name": f"nick{row['victim_steam_id']}",
+            "killer_hltv_id": hltv[(key_of(row), row["killer_steam_id"])],
+            "victim_hltv_id": hltv[(key_of(row), row["victim_steam_id"])],
+        }
+        for row in rows["kill_events"]
+    ]
+    rows["economy_events"] = [
+        {
+            "match_id": match_id,
+            "map_partition": partition,
+            "match_date": day,
+            "round_num": round_num,
+            "player_steam_id": seat.steam_id,
+            "player_name": f"nick{seat.steam_id}",
+            "player_clan_name": seat.clan,
+            "player_hltv_id": hltv[((match_id, partition), seat.steam_id)],
+        }
+        for (match_id, partition), (day, seats) in maps.items()
+        for seat in seats
+        for round_num in EVIDENCE_ROUNDS
+    ]
+    for name, schema in BUILT_SCHEMAS.items():
+        write_deltalake(
+            str(lake.silver_root / name),
+            pa.Table.from_pylist(rows[name], schema=schema),
+            mode="overwrite",
+            partition_by=["match_date"],
+        )
+
+
+def _history_maps() -> Maps:
+    """Matches 10 (three maps) and 30 wait for one id, match 40 for another. Match 20 is clean; it has an id
+    without a player in silver that the repository of ``_history_repository`` resolves. Match 50 lies after the
+    marked range."""
+    maps = _three_map_match_and_a_clean_match()
+    maps[(20, 1)] = (D1, _seats(Seat(EXTRA_ID, mapped=False)))
+    maps[(30, 1)] = (D2, _seats(BLOCKER))
+    maps[(40, 1)] = (D2, _seats(Seat(SECOND_UNKNOWN_ID, mapped=False)))
+    maps[(50, 1)] = (D_OTHER, _seats(BLOCKER))
+    return maps
+
+
+def _history_repository() -> OverrideRepository:
+    return OverrideRepository(*TEAM_A, *TEAM_B, EXTRA_ID)
+
+
+def _mark(lake: _Lake, repository, apply: bool = False) -> dict:
+    con = duckdb.connect(":memory:")
+    return mark_held_matches(con, repository, lake.config, str(lake.silver_root), D1, D2, apply=apply)
+
+
+MARKED_TABLES = ("dq_rejected_maps", "deferred_match_maps", "deferred_match_history")
+
+
+def _versions(lake: _Lake) -> Dict[str, Optional[int]]:
+    """The Delta version of every silver table; None for one that does not exist."""
+    return {
+        name: DeltaTable(str(lake.silver_root / name)).version()
+        if DeltaTable.is_deltatable(str(lake.silver_root / name))
+        else None
+        for name in (*BUILT_SCHEMAS, *MARKED_TABLES)
+    }
+
+
+def _write_rejected(lake: _Lake, *rows: Tuple[int, int, date, str]) -> None:
+    schema = pa.schema(KEY_FIELDS + [("rejection_reason", pa.string())])
+    names = schema.names
+    write_deltalake(
+        str(lake.silver_root / "dq_rejected_maps"),
+        pa.Table.from_pylist([dict(zip(names, row)) for row in rows], schema=schema),
+        partition_by=["match_date"],
+    )
+
+
+def _unresolved_verdicts(lake: _Lake) -> set:
+    return {(match_id, partition) for match_id, partition, reason in lake.verdicts() if reason == "unresolved_player"}
+
+
+HELD_HISTORY_MAPS = {(10, 1), (10, 2), (10, 3), (30, 1), (40, 1)}
+
+
+def test_a_dry_run_reports_the_held_matches_and_writes_nothing(lake):
+    build_silver_history(lake, _history_maps())
+    before = _versions(lake)
+
+    report = _mark(lake, _history_repository())
+
+    assert _versions(lake) == before
+    assert report["applied"] is False
+    assert report["held_matches"] == [
+        {"match_id": 10, "match_date": "2026-06-01", "map_partitions": [1, 2, 3], "blocking_steam_ids": [999]},
+        {"match_id": 30, "match_date": "2026-06-02", "map_partitions": [1], "blocking_steam_ids": [999]},
+        {"match_id": 40, "match_date": "2026-06-02", "map_partitions": [1], "blocking_steam_ids": [888]},
+    ]
+    assert (report["held_match_count"], report["held_map_count"]) == (3, 5)
+    assert report["held_dates"] == ["2026-06-01", "2026-06-02"]
+    assert report["blocking_ids"] == [
+        {"steam_id_64": 999, "names": ["nick999"], "reasons": ["unresolved"], "waiting_matches": 2},
+        {"steam_id_64": 888, "names": ["nick888"], "reasons": ["unresolved"], "waiting_matches": 1},
+    ]
+    assert report["unfilled_maps"] == [
+        {"match_id": 20, "map_partition": 1, "match_date": "2026-06-01", "steam_ids": [EXTRA_ID]}
+    ]
+    assert report["new_rows"] == {"deferred_match_maps": 3, "dq_rejected_maps": 5}
+
+
+def test_apply_adds_to_the_three_tables_only_and_keeps_the_rows_of_other_reasons(lake):
+    build_silver_history(lake, _history_maps())
+    # Map (10, 4) was rejected with its rows removed: silver holds it only in this table.
+    others = (
+        (10, 3, D1, "blank_clan_identity"),
+        (10, 4, D1, "foreign_demo"),
+        (20, 1, D1, "mislabelled_map_name"),
+    )
+    _write_rejected(lake, *others)
+    history = str(lake.silver_root / "deferred_match_history")
+    earlier = {
+        "match_date": D1,
+        "rejection_reasons": ["foreign_demo"],
+        "map_partitions": [4],
+        "blocking_players": [],
+    }
+    # Match 60 waits for a map this marking does not know: it must stay waiting.
+    record_history(history, {10: earlier, 60: earlier}, D1, D2, BUILT)
+    opened = {record["match_id"]: record for record in lake.rows("deferred_match_history")}
+    before = _versions(lake)
+
+    report = _mark(lake, _history_repository(), apply=True)
+
+    assert report["applied"] is True
+    assert lake.verdicts() == {(match_id, partition, reason) for match_id, partition, _day, reason in others} | {
+        (match_id, partition, "unresolved_player") for match_id, partition in HELD_HISTORY_MAPS | {(10, 4)}
+    }
+    deferred = {(row["match_id"], row["map_partition"]): row for row in lake.rows("deferred_match_maps")}
+    assert set(deferred) == {(10, 2), (30, 1), (40, 1)}
+    # Dated to the last build of the date, not to the day of marking.
+    assert {row["written_at"] for row in deferred.values()} == {BUILT}
+    assert [player["steam_id_64"] for player in deferred[(10, 2)]["blocking_players"]] == [UNKNOWN_ID]
+    records = {record["match_id"]: record for record in lake.rows("deferred_match_history")}
+    assert set(records) == {10, 30, 40, 60}
+    assert records[60] == opened[60]
+    assert _record_state(records[10]) == (
+        10,
+        ["blank_clan_identity", "foreign_demo", "unresolved_player"],
+        [1, 2, 3, 4],
+        [UNKNOWN_ID],
+    )
+    assert records[10]["held_since"] == opened[10]["held_since"]
+    assert _record_state(records[30]) == (30, ["unresolved_player"], [1], [UNKNOWN_ID])
+    assert records[30]["released_at"] is None
+    after = _versions(lake)
+    assert {name for name in after if after[name] != before[name]} == set(MARKED_TABLES)
+
+
+def test_a_second_apply_adds_nothing(lake):
+    build_silver_history(lake, _history_maps())
+    repository = _history_repository()
+    _mark(lake, repository, apply=True)
+    before = _versions(lake)
+
+    report = _mark(lake, repository, apply=True)
+
+    assert _versions(lake) == before
+    assert report["new_rows"] == {"deferred_match_maps": 0, "dq_rejected_maps": 0}
+    assert report["held_match_count"] == 3
+
+
+def test_apply_judges_again_and_leaves_a_match_released_since_the_dry_run(lake):
+    build_silver_history(lake, _history_maps())
+    repository = _history_repository()
+    assert _mark(lake, repository)["held_match_count"] == 3
+
+    repository.map_player(UNKNOWN_ID)
+    report = _mark(lake, repository, apply=True)
+
+    assert report["held_match_count"] == 1
+    assert _unresolved_verdicts(lake) == {(40, 1)}
+
+
+@pytest.mark.parametrize("table", ["dq_rejected_maps", "deferred_match_history"])
+def test_a_marking_that_dies_between_its_writes_is_completed_by_the_next_apply(lake, monkeypatch, table):
+    build_silver_history(lake, _history_maps())
+    repository = _history_repository()
+    real_write = deltalake.write_deltalake
+
+    def die(target, data, **kwargs):
+        if str(target).rstrip("/").endswith(table):
+            raise ValueError("died")
+        return real_write(target, data, **kwargs)
+
+    monkeypatch.setattr(deltalake, "write_deltalake", die)
+    with pytest.raises(ValueError, match="died"):
+        _mark(lake, repository, apply=True)
+    assert len(lake.rows("deferred_match_maps")) == 3
+    assert lake.rows("deferred_match_history") is None
+
+    monkeypatch.setattr(deltalake, "write_deltalake", real_write)
+    _mark(lake, repository, apply=True)
+
+    assert _unresolved_verdicts(lake) == HELD_HISTORY_MAPS
+    assert len(lake.rows("dq_rejected_maps")) == len(HELD_HISTORY_MAPS)
+    assert len(lake.rows("deferred_match_maps")) == 3
+    assert {record["match_id"] for record in lake.rows("deferred_match_history")} == {10, 30, 40}
+
+
+@pytest.mark.parametrize("failing", ["load_match_contexts", "resolve_many", "load_do_not_map_entries"])
+def test_an_unreachable_identity_database_writes_nothing(lake, failing):
+    build_silver_history(lake, _history_maps())
+    before = _versions(lake)
+    repository = _history_repository()
+
+    def unreachable(*_args, **_kwargs):
+        raise ConnectionError("identity database unreachable")
+
+    setattr(repository, failing, unreachable)
+
+    with pytest.raises(ConnectionError):
+        _mark(lake, repository, apply=True)
+
+    assert _versions(lake) == before
+
+
+def test_marking_needs_the_silver_maps_and_their_build_time(lake):
+    with pytest.raises(RuntimeError, match="no silver match_metadata"):
+        _mark(lake, _history_repository(), apply=True)
+
+    build_silver_history(lake, _history_maps(), built=None)
+    before = _versions(lake)
+
+    with pytest.raises(RuntimeError, match="transformation_timestamp"):
+        _mark(lake, _history_repository(), apply=True)
+
+    assert _versions(lake) == before
+
+
+def test_a_read_only_identity_repository_applies_no_schema_and_opens_read_only_sessions(monkeypatch):
+    statements, sessions = [], []
+
+    class Cursor:
+        description = []
+
+        def execute(self, sql, params=None):
+            statements.append(sql)
+
+        def fetchall(self):
+            return []
+
+    class Connection:
+        def set_session(self, **options):
+            sessions.append(options)
+
+        def cursor(self):
+            return Cursor()
+
+        def close(self):
+            pass
+
+    monkeypatch.setitem(sys.modules, "psycopg2", SimpleNamespace(connect=lambda _dsn: Connection()))
+    monkeypatch.setenv("IDENTITY_RESOLUTION_POSTGRES_DSN", "postgresql://identity.invalid/identity")
+    config = load_config(str(PIPELINE_DIR / "config_local.yaml"))
+
+    repository, _stats = build_identity_repository(config, read_only=True)
+    repository.load_do_not_map_entries(["1"])
+
+    assert sessions == [{"readonly": True}]
+    (statement,) = statements
+    assert statement.lstrip().upper().startswith("SELECT")

@@ -110,7 +110,7 @@ class SilverDateState:
 
 @dataclass(frozen=True)
 class DeferredMap:
-    """One map of ``deferred_match_maps``: when it was held back and whether it still has a blocking ID."""
+    """One map of ``deferred_match_maps``: when it was deferred and whether it still has a blocking ID."""
 
     match_id: int
     map_partition: int
@@ -146,10 +146,10 @@ def released_matches(
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
 ) -> List[Tuple[int, date]]:
-    """The sorted ``(match_id, match_date)`` of the deferred matches that can be published now (pure function).
+    """The sorted ``(match_id, match_date)`` of the deferred matches that can be released now (pure function).
 
     A match is released when none of its deferred maps within the date limits that bronze still has under
-    their date is blocked. A match bronze no longer has at all is not released: there is nothing to publish.
+    their date is blocked. A match bronze no longer has at all is not released: there is nothing to rebuild.
     """
     blocked: Dict[Tuple[int, date], bool] = {}
     for held in deferred:

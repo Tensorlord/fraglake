@@ -14,8 +14,10 @@ game whose map name is wrong, kept for the relabel or partition swap that may fo
 ``mislabelled_player_side`` keeps its rows as well: the demo is the right game and most of its rows are sound; only
 the rows that depend on one player's side are wrong, and gold excludes the whole map.
 
-A map rejected as ``unresolved_player`` belongs to a match held back until its players are mapped
-(``match_deferral``): the rows of the whole match are removed, whichever of its maps a table holds.
+A map with an ``unresolved_player`` row belongs to a match held until its players are mapped
+(``match_deferral``). That reason marks the map and purges nothing: a held match is published, and a consumer
+filters it through the rejected-maps table. A held map that also carries one of the reasons that purge is purged
+for that reason.
 
 The verdicts are detected by the rejected-maps run, the last entity of a silver run. A window run judges the rows
 it still holds and leaves the rows of rejected maps out of the one commit of each table it writes
@@ -46,7 +48,6 @@ from .rejected_maps_dq import (
     NO_USABLE_ROUND_REASON,
     OVERLAPPING_RECORDINGS_REASON,
     PARTITION_OUT_OF_RANGE_REASON,
-    UNRESOLVED_PLAYER_REASON,
 )
 from .retry_utils import retry_with_backoff
 
@@ -59,7 +60,6 @@ PURGED_REASONS: Tuple[str, ...] = (
     OVERLAPPING_RECORDINGS_REASON,
     NO_STATE_TABLES_REASON,
     DUPLICATE_RECORDING_REASON,
-    UNRESOLVED_PLAYER_REASON,
 )
 
 # Every silver table the window run writes, except the rejected-maps table itself (the entity list of
@@ -87,26 +87,18 @@ PURGED_SILVER_TABLES: Tuple[str, ...] = (
 
 ROWS_PER_BATCH = 200_000
 
-# map_partition None = every map of the match on that date.
-MapKey = Tuple[object, Optional[int], date]
+# (match_id, map_partition, match_date)
+MapKey = Tuple[object, int, date]
 
 
 def purged_map_keys(rejected_rows: Iterable[Mapping[str, object]]) -> List[MapKey]:
-    """(match_id, map_partition, match_date) of the rejected rows whose reason purges the rows.
-
-    A deferred match gives one key with ``map_partition`` None per date, instead of keys of its maps.
-    """
-    keys: Set[MapKey] = set()
-    matches: Set[Tuple[object, date]] = set()
-    for row in rejected_rows:
-        reason = row["rejection_reason"]
-        if reason == UNRESOLVED_PLAYER_REASON:
-            matches.add((row["match_id"], row["match_date"]))  # type: ignore[arg-type]
-        elif reason in PURGED_REASONS:
-            keys.add((row["match_id"], int(row["map_partition"]), row["match_date"]))  # type: ignore[arg-type]
-    keys = {k for k in keys if (k[0], k[2]) not in matches}
-    keys.update((match_id, None, day) for match_id, day in matches)
-    return sorted(keys, key=lambda k: (str(k[0]), k[1] is not None, k[1] or 0, k[2]))
+    """(match_id, map_partition, match_date) of the rejected rows whose reason purges the rows."""
+    keys: Set[MapKey] = {
+        (row["match_id"], int(row["map_partition"]), row["match_date"])  # type: ignore[arg-type, misc]
+        for row in rejected_rows
+        if row["rejection_reason"] in PURGED_REASONS
+    }
+    return sorted(keys, key=lambda k: (str(k[0]), k[1], k[2]))
 
 
 def _literal(value: object) -> str:
@@ -118,10 +110,7 @@ def _literal(value: object) -> str:
 def maps_predicate(keys: Sequence[MapKey]) -> str:
     """SQL condition that is true for the rows of the given maps (the keys of one match_date)."""
     return " OR ".join(
-        f"(match_id = {_literal(match_id)})"
-        if partition is None
-        else f"(match_id = {_literal(match_id)} AND map_partition = {partition})"
-        for match_id, partition, _ in keys
+        f"(match_id = {_literal(match_id)} AND map_partition = {partition})" for match_id, partition, _ in keys
     )
 
 
@@ -138,9 +127,8 @@ def rows_kept(keys: Sequence[MapKey], rows: pa.RecordBatch) -> pa.Array:
 
     doomed = None
     for match_id, partition, day in keys:
-        of_map = pc.and_kleene(equals("match_date", day), equals("match_id", match_id))
-        if partition is not None:
-            of_map = pc.and_kleene(of_map, equals("map_partition", partition))
+        of_match = pc.and_kleene(equals("match_date", day), equals("match_id", match_id))
+        of_map = pc.and_kleene(of_match, equals("map_partition", partition))
         doomed = of_map if doomed is None else pc.or_kleene(doomed, of_map)
     return pc.invert(doomed)
 

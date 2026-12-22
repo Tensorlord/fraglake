@@ -59,10 +59,11 @@ Twelve facts and a few dimensions, each described by a spec card in
 | `fact_position_sample` | player x round x sample offset (10 s, 25 s, 40 s after freeze end) |
 | `dim_player_identity`, `dim_team_identity` | player or team observed on a map, with resolution status |
 | `dim_team_rank_asof`, `dim_players`, `dim_team` | HLTV reference data, attached read-only from Postgres |
+| `held_maps` | map of a held match (a match with a player without an HLTV identity) |
 
 The build order is a plain dbt DAG. Silver is read only inside the `int_*` intermediates (round spine,
 cleaned kills, team and player round state, scoped event reads); the terminal `fact_*` and `dim_*` models
-are Python models that `ref()` only other gold_v2 models, convert the relation to Arrow and write it with
+are Python models that `ref()` only other gold_v2 models (except `held_maps`, below), convert the relation to Arrow and write it with
 `gold_pipeline/delta_writer.py`.
 
 ### Design rules worth knowing
@@ -84,6 +85,13 @@ are Python models that `ref()` only other gold_v2 models, convert the relation t
   incomplete maps of the window (the legacy `gold_rejected_maps_keys` holds all history and serves the legacy
   marts); the round spine anti-joins it so every mart inherits the exclusion, and a leakage test checks every
   mart against the same set.
+- **Held matches are published.** A match with a player who has no HLTV identity is in the facts and
+  dimensions, with NULL player ids for that player. `held_maps` (`match_id`, `map_partition`, `match_date`)
+  lists its maps; a consumer that leaves such matches out anti-joins it on `(match_id, map_partition)`. Every
+  run rewrites the table as a whole with every held map of the lake, whatever its window, and writes it with
+  its schema when there is none. A held map that also has another rejection reason stays excluded from the
+  facts. Two runs may write the same prefix at once: the model takes the table version, reads
+  `dq_rejected_maps`, and commits against that version only; after a lost commit it reads and writes again.
 - **Deterministic windows.** Window functions over shared keys carry a total `ORDER BY`, because ties would
   otherwise follow thread scheduling and make two identical builds differ.
 
@@ -105,6 +113,8 @@ intermediates, and the gold_v2 data tests that read silver, read those local tab
 `silver_window`, so no node of the chain pays a Delta snapshot load of the lake. Those tests require the window,
 like the key model they read (`int_rejected_map_keys`): without a window they fail at compile.
 `--silver-source-dir DIR` reads the silver tables from local Delta tables (`DIR/<table>`) instead of the lake.
+The one read of the lake beyond that is for `held_maps`: the `unresolved_player` rows of `dq_rejected_maps` of
+every date, read when the table is written, from the lake also when `DIR` holds the window.
 
 `dbt_project.yml` creates the DuckDB S3 secret on start from the shared `OVH_S3_*` environment contract,
 scoped to the bucket prefix so that a stray ambient secret on the host cannot win the lookup. Silver's

@@ -9,6 +9,8 @@ A map listed in the config as ``manually_rejected_maps`` gets its listed verdict
 same way; ``mislabelled_map_name`` (user decision of 2026-12-03: maps the HLTV per-map K-D matching
 found mislabelled) keeps its rows and gold excludes it, and so does ``mislabelled_player_side`` (user decision
 of 2026-12-05: 2395342/1 of 2026-06-21, where bronze labels one player with the opposing side from round 10).
+``unresolved_player`` marks a map of a held match and purges nothing (user decision of 2026-12-21: a held match
+is published and marked).
 
 A window run judges the rows it still holds, so the rows of a purged map are left out of the one commit of
 each table; a table the run does not write is purged afterwards. Both give the same rows.
@@ -532,8 +534,12 @@ def test_only_the_unusable_reasons_select_maps_for_the_purge():
         {"match_id": 4, "map_partition": 1, "match_date": D1, "rejection_reason": "foreign_demo"},
         {"match_id": 5, "map_partition": 1, "match_date": D1, "rejection_reason": "mislabelled_map_name"},
         {"match_id": 6, "map_partition": 1, "match_date": D1, "rejection_reason": "mislabelled_player_side"},
+        {"match_id": 7, "map_partition": 1, "match_date": D1, "rejection_reason": "unresolved_player"},
+        # a held match: the mark neither saves its unusable map nor takes its other map along
+        {"match_id": 2, "map_partition": 1, "match_date": D1, "rejection_reason": "unresolved_player"},
+        {"match_id": 2, "map_partition": 2, "match_date": D1, "rejection_reason": "unresolved_player"},
     ]
-    assert [k[0] for k in purged_map_keys(rows)] == [1, 2, 4]
+    assert purged_map_keys(rows) == [(1, 80, D1), (2, 1, D1), (4, 1, D1)]
 
 
 @pytest.mark.parametrize(
@@ -651,7 +657,7 @@ def test_rows_kept_are_the_rows_outside_the_maps_of_the_keys():
         names=["match_id", "map_partition", "match_date"],
     )
 
-    # one map of match 2, and every map match 1 has on D1 (a deferred match)
-    mask = rows_kept([(2, 80, D1), (1, None, D1)], batch)
+    mask = rows_kept([(2, 80, D1), (1, 1, D1)], batch)
 
-    assert [row for row, keep in zip(rows, mask.to_pylist()) if keep] == [(1, 1, D2), (2, 1, D1), (3, 1, D1)]
+    kept = [row for row, keep in zip(rows, mask.to_pylist()) if keep]
+    assert kept == [(1, 2, D1), (1, 1, D2), (2, 1, D1), (3, 1, D1)]

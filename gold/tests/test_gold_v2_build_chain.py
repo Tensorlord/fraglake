@@ -93,6 +93,11 @@ def _v2_mirror_files():
     return sorted(GOLD_V2_MODELS_DIR.glob(f"{PLATFORM_PG_MIRROR_PREFIX}*.py"))
 
 
+# Python models that hold no window: every run replaces the whole table with rows read at write
+# time, safe against a second run (held_maps lists every held map of the lake).
+WHOLE_TABLE_MODELS = {"held_maps.py"}
+
+
 def _v2_model_files():
     py_models = [
         path
@@ -803,17 +808,20 @@ class V2ModelRecipeTests(unittest.TestCase):
         for path in py_models:
             src = path.read_text(encoding="utf-8")
             with self.subTest(model=path.name):
-                self.assertIn("require_window_dates()", src)
-                self.assertIn("registered_refs(", src)
-                self.assertIn("relation_to_arrow(", src)
-                self.assertIn("write_gold_delta(", src)
-                # replaceWhere on the match_date window.
-                self.assertIn("replace_predicate", src)
-                self.assertRegex(
-                    src,
-                    r"match_date >= DATE '\{window_start\}'"
-                    r"[\s\S]*match_date <= DATE '\{window_end\}'",
-                )
+                if path.name in WHOLE_TABLE_MODELS:
+                    self.assertIn("replace_gold_table(", src)
+                else:
+                    self.assertIn("require_window_dates()", src)
+                    self.assertIn("registered_refs(", src)
+                    self.assertIn("relation_to_arrow(", src)
+                    self.assertIn("write_gold_delta(", src)
+                    # replaceWhere on the match_date window.
+                    self.assertIn("replace_predicate", src)
+                    self.assertRegex(
+                        src,
+                        r"match_date >= DATE '\{window_start\}'"
+                        r"[\s\S]*match_date <= DATE '\{window_end\}'",
+                    )
                 # The deadlock-prone Arrow output path is forbidden.
                 # AST-level check so docstrings mentioning the ban don't
                 # false-positive (only real calls are flagged).

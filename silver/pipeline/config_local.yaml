@@ -85,8 +85,9 @@ identity_resolution:
   strict: true
   source_layer: "silver_backfill"
   resolver_version: "v1"
-  # Hold a match back (silver.deferred_match_maps) while one of its players has no HLTV identity. It needs the
-  # HLTV metadata database; a deployment without one sets false and publishes such players with a NULL id.
+  # Hold a match (silver.deferred_match_maps) while one of its players has no HLTV identity: its rows stay, it is
+  # published, and dq_rejected_maps marks its maps unresolved_player so consumers can filter it. It needs the HLTV
+  # metadata database; a deployment without one sets false and publishes such players with a NULL id and no mark.
   defer_unresolved_matches: true
   # DSN comes only from the environment variable named below (no DSN in this file).
   postgres_dsn_env: "IDENTITY_RESOLUTION_POSTGRES_DSN"
