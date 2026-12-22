@@ -1,4 +1,6 @@
-"""Matches held back until their players have an identity, as the silver run records them in the lake.
+"""Matches held until their players have an identity, as the silver run records them in the lake.
+
+A held match is published and marked; these tables say what it waits for.
 
 ``deferred_match_maps`` holds what blocks now (one row per map with a blocking ID),
 ``deferred_match_history`` one record per match and holding period. The silver run writes both; this

@@ -150,7 +150,8 @@ class RejectedMapsTests(unittest.TestCase):
         self.assertIn("'duplicate_recording'", keys_sql)
         self.assertIn("'mislabelled_map_name'", keys_sql)
         self.assertIn("'mislabelled_player_side'", keys_sql)
-        self.assertIn("'unresolved_player'", keys_sql)
+        # A held match is published: its reason excludes no map.
+        self.assertNotIn("'unresolved_player'", keys_sql)
         self.assertIn("COALESCE(re.map_incomplete, FALSE)", keys_sql)
         self.assertIn("source('silver', 'round_events')", keys_sql)
         self.assertNotIn("rejection_reason =", keys_sql)
@@ -211,8 +212,11 @@ class RejectedMapsTests(unittest.TestCase):
                     (108, 1, "mislabelled_map_name"),
                     # Silver keeps the rows of a map whose bronze puts a player on the wrong side; gold drops it.
                     (109, 1, "mislabelled_player_side"),
-                    # A match held back for a player without identity.
+                    # A held match (a player without identity) is published.
                     (110, 1, "unresolved_player"),
+                    # A held map that has another reason stays excluded.
+                    (111, 1, "unresolved_player"),
+                    (111, 1, "foreign_demo"),
                 ],
             )
             con.execute(
@@ -226,7 +230,7 @@ class RejectedMapsTests(unittest.TestCase):
             con.execute("CREATE TABLE built_rounds (match_id BIGINT, map_partition BIGINT)")
             con.executemany(
                 "INSERT INTO built_rounds VALUES (?, ?)",
-                [(101, 80), (102, 1), (103, 1), (104, 1), (105, 1), (106, 1), (107, 1), (108, 1), (109, 1), (110, 1)],
+                [(101, 80), (102, 1), (103, 1), (104, 1), (105, 1), (106, 1), (107, 1), (108, 1), (109, 1), (110, 1), (111, 1)],
             )
             con.execute(f"CREATE TEMP TABLE rejected_keys AS {query}")
             kept = con.execute(
@@ -235,7 +239,7 @@ class RejectedMapsTests(unittest.TestCase):
                 "WHERE k.match_id = r.match_id AND k.map_partition = r.map_partition) "
                 "ORDER BY r.match_id"
             ).fetchall()
-            self.assertEqual(kept, [(103, 1)])
+            self.assertEqual(kept, [(103, 1), (110, 1)])
 
             count_model = (
                 REPO_ROOT / "models" / "marts" / "gold" /
@@ -327,8 +331,10 @@ DATE_ONE, DATE_TWO = "2026-03-01", "2026-03-02"
 REJECTION_ROWS = [
     # (match_id, map_partition, match_date, rejection_reason)
     (201, 1, DATE_ONE, "blank_clan_identity"),
+    # A held match: map 1 is held only (published), map 2 has another reason too (excluded).
     (202, 1, DATE_ONE, "unresolved_player"),
     (202, 2, DATE_ONE, "unresolved_player"),
+    (202, 2, DATE_ONE, "foreign_demo"),
     (203, 1, DATE_TWO, "duplicate_recording"),
     (204, 1, DATE_TWO, "no_usable_round"),
     (204, 1, DATE_TWO, "foreign_demo"),
@@ -416,13 +422,13 @@ class WindowedRejectedMapKeysTests(unittest.TestCase):
                 "UNION SELECT match_id, map_partition, match_date FROM round_events"
                 ") AS d ON d.match_id = k.match_id AND d.map_partition = k.map_partition"
             ).fetchall()
-            # The unwindowed set is all seven keys of the fixture (one per rejected or incomplete map).
+            # The unwindowed set is all six keys of the fixture (one per rejected or incomplete map).
             self.assertEqual(
                 {(match_id, partition) for match_id, partition, _ in unwindowed},
-                {(201, 1), (202, 1), (202, 2), (203, 1), (204, 1), (207, 1), (209, 1)},
+                {(201, 1), (202, 2), (203, 1), (204, 1), (207, 1), (209, 1)},
             )
             by_date = {
-                DATE_ONE: {(201, 1), (202, 1), (202, 2), (207, 1)},
+                DATE_ONE: {(201, 1), (202, 2), (207, 1)},
                 DATE_TWO: {(203, 1), (204, 1), (209, 1)},
             }
             for start, end, expected_dates in (
@@ -452,7 +458,6 @@ class WindowedRejectedMapKeysTests(unittest.TestCase):
             [(m, p, str(d)) for m, p, d in rows],
             [
                 (201, 1, DATE_ONE),
-                (202, 1, DATE_ONE),
                 (202, 2, DATE_ONE),
                 (203, 1, DATE_TWO),
                 (204, 1, DATE_TWO),
@@ -491,7 +496,7 @@ class WindowedRejectedMapKeysTests(unittest.TestCase):
         legacy = _rejection_reasons(LEGACY_KEYS_MODEL.read_text(encoding="utf-8"))
         windowed = _rejection_reasons(WINDOWED_KEYS_MODEL.read_text(encoding="utf-8"))
         self.assertEqual(windowed, legacy)
-        # And the list is the one of the spec: ten reasons.
+        # And the list is the one of the spec: nine reasons, unresolved_player is not one of them.
         self.assertEqual(
             windowed,
             {
@@ -504,7 +509,6 @@ class WindowedRejectedMapKeysTests(unittest.TestCase):
                 "duplicate_recording",
                 "mislabelled_map_name",
                 "mislabelled_player_side",
-                "unresolved_player",
             },
         )
 

@@ -18,6 +18,8 @@ Usage in a dbt Python model:
 
 Design:
 - get_storage_options() returns validated OVH credentials from the shared lake contract.
+- replace_gold_table() replaces a whole table with rows it reads itself, safe against other
+  writers of that table on any host (optimistic: a lost commit reads and writes again).
 - write_gold_delta() wraps write_deltalake() with the standard gold mart conventions:
     * mode="overwrite" + predicate (replaceWhere partitioned overwrite)
     * partition_by=["match_date"] (all gold marts share this partition key)
@@ -31,14 +33,16 @@ Design:
 """
 
 import os
+import random
 import re
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 import duckdb
 import pyarrow as pa
-from deltalake import DeltaTable, write_deltalake
+from deltalake import CommitProperties, DeltaTable, write_deltalake
+from deltalake.exceptions import CommitFailedError, DeltaError
 from cs_platform_common.lake_access import (
     LakeSettings,
     storage_options,
@@ -223,6 +227,93 @@ def release_write_lock(lock_fh) -> None:
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
     finally:
         lock_fh.close()
+
+
+# Attempts of one whole-table replacement. A lost commit means another writer finished, so only as
+# many losses in a row as there are writers can happen by chance.
+REPLACE_ATTEMPTS = 10
+# Longest pause before the next attempt, per attempt already lost.
+REPLACE_BACKOFF_S = 1.0
+
+
+def replace_gold_table(
+    read_rows: Callable[[], pa.Table],
+    delta_path: str,
+    storage_options: dict | None = None,
+    model_name: str = "gold_model",
+) -> pa.Table:
+    """Replace the whole table at ``delta_path`` with what ``read_rows`` returns.
+
+    For a table that every run rewrites as a whole, so several writers may replace it at once.
+    Each attempt takes the table's version, then calls ``read_rows``, then commits against that
+    version only: a commit by another writer in between makes this one fail, and the next attempt
+    reads again. The table left behind therefore holds what its last writer read, and that read
+    started after every earlier commit.
+
+    delta-rs's own commit retries are off: it would put a stale write on top of the other
+    writer's, and keep both writers' rows when the table it started from was empty.
+
+    The refusal comes from the log entry being written with ``If-None-Match: *``, which delta-rs
+    does on S3 also with ``AWS_S3_ALLOW_UNSAFE_RENAME``; the object store has to honour it.
+
+    Args:
+        read_rows: returns the complete content, with a ``match_date`` column; called once per
+            attempt. With no row the table stays (or is created) with its schema.
+        delta_path: Full s3:// path to the Delta table.
+        storage_options: OVH/S3 storage options dict. Defaults to get_storage_options().
+        model_name: Used in the log and for GOLD_SCHEMA_EVOLUTION.
+
+    Returns:
+        The rows that were written.
+
+    Raises:
+        CommitFailedError: every attempt lost its commit to another writer.
+    """
+    if storage_options is None:
+        storage_options = get_storage_options()
+    schema_mode = schema_mode_for(model_name, os.environ)
+
+    for attempt in range(1, REPLACE_ATTEMPTS + 1):
+        # The version first, the source after it: the order is what makes the result current.
+        table = (
+            DeltaTable(delta_path, storage_options=storage_options)
+            if DeltaTable.is_deltatable(delta_path, storage_options=storage_options)
+            else None
+        )
+        rows = _cast_ntz_timestamps_to_utc(read_rows())
+        try:
+            write_deltalake(
+                delta_path if table is None else table,
+                rows,
+                # "error": a table another writer created since the check is not overwritten.
+                mode="error" if table is None else "overwrite",
+                partition_by=["match_date"],
+                storage_options=storage_options,
+                schema_mode=schema_mode,
+                configuration=configuration_for_new_table() if table is None else None,
+                commit_properties=CommitProperties(max_commit_retries=0),
+                post_commithook_properties=writer_post_commit_properties(),
+            )
+        except DeltaError as error:
+            lost = isinstance(error, CommitFailedError) or (
+                table is None
+                and DeltaTable.is_deltatable(delta_path, storage_options=storage_options)
+            )
+            if not lost or attempt == REPLACE_ATTEMPTS:
+                raise
+            print(
+                f"[{model_name}] another writer committed first (attempt {attempt} of "
+                f"{REPLACE_ATTEMPTS}), reading again",
+                flush=True,
+            )
+            time.sleep(random.uniform(0, REPLACE_BACKOFF_S * attempt))
+            continue
+        print(
+            f"[{model_name}] replaced the whole table: {rows.num_rows} rows -> {delta_path}",
+            flush=True,
+        )
+        return rows
+    raise AssertionError("unreachable: the last attempt returns or raises")
 
 
 def write_gold_delta(

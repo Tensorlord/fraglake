@@ -8,7 +8,8 @@ and to the columns the int models use, all tables at the same time, into the run
 The int models read those tables through the dbt source ``silver_window``
 (``models/sources/silver_window.yml``), which renders as the local relation
 ``silver_window.<table>``. The gold_v2 data tests that read silver (``tests/gold``) read the same
-relations, so no gold_v2 node scans the lake on its own.
+relations, so no gold_v2 node scans the lake on its own. The one exception is the ``held_maps``
+model: it lists every date and reads at write time (``gold_pipeline.held_maps``).
 
 The source of the silver tables is either the lake (the silver path of ``duckdb_paths``) or a
 local directory that holds the tables as Delta tables (``<directory>/<table>``). A run that has

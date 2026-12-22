@@ -10,8 +10,9 @@ bronze holds round rows but no team or player state rows (``no_state_tables``), 
 also filed under another map key that keeps it (``duplicate_recording``, chosen by ``duplicate_recordings``) and
 the maps whose map name the kill layout rejects (``mislabelled_map_name``, judged by ``map_layout``; a map rejected
 as ``duplicate_recording`` carries that reason only).
-The maps of a match held back for a player without identity (``unresolved_player``, judged by ``match_deferral``)
-are added to the table by the run that writes it; the detection SQL here does not select them.
+The maps of a match held for a player without identity (``unresolved_player``, judged by ``match_deferral``)
+are added to the table by the run that writes it; the detection SQL here does not select them. That reason marks
+the match and removes none of its rows.
 
 This module is the authoritative home of the blank-clan-identity detection logic
 within the silver pipeline.  It is a byte-faithful port of

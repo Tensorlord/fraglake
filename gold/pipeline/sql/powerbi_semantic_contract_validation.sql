@@ -533,6 +533,8 @@ WITH rejected_maps AS (
     CAST(match_id AS varchar) AS match_id,
     CAST(map_partition AS INT) AS map_partition
   FROM main.logs.gold_rejected_maps
+  -- Held matches (a player without an HLTV identity) are published: not a leak.
+  WHERE rejection_reason IS DISTINCT FROM 'unresolved_player'
 ),
 analytical_view_maps AS (
   SELECT 'fact_opening_duel' AS view_name, match_id, map_partition

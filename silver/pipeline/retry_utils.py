@@ -24,7 +24,8 @@ IDEMPOTENCY NOTE (why this is safe to retry): only the match_date
 partition-OVERWRITE silver writes and the (side-effect-free) ``connect`` /
 ``is_deltatable`` metadata calls are wrapped. Re-running an overwrite write or
 re-opening a connection yields the same end state. Append-mode writes are NOT
-idempotent and are deliberately NOT wrapped anywhere.
+idempotent: one is wrapped only where every attempt first reads the stored keys
+and appends the missing rows (``held_match_marking``).
 
 READS are NOT retried here: bronze reads go through DuckDB ``delta_scan``, which
 is already retried by the httpfs knobs configured in ``duckdb_runner`` (see

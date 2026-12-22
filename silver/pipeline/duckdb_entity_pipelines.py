@@ -80,7 +80,9 @@ from .match_deferral import (
     DEFERRED_MATCH_MAPS_TABLE,
     WindowDeferral,
     defer_matches,
+    event_state_flags_sql,
     held_matches,
+    kill_participants_sql,
     record_history,
 )
 from .rejected_maps_dq import (
@@ -2374,14 +2376,14 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
     writes is read from the rows the run holds for it (``run_outputs``).
 
     It also defers matches (``match_deferral``) when ``identity_resolution.defer_unresolved_matches`` is on:
-    every map of a deferred match gets an ``unresolved_player`` row and is purged, and ``deferred_match_maps``
-    (second output table) holds what blocks it.
+    every map of a deferred match gets an ``unresolved_player`` row, which marks the match and removes none of its
+    rows, and ``deferred_match_maps`` (second output table) holds what blocks it.
 
-    The verdicts are computed before anything is committed, so in a window run the rows of rejected maps are left
-    out of the commit of every table the run holds (``rejected_maps_purge``). ``deferred_match_maps``, this table
-    and the signature table are committed with those tables; after every commit succeeded come the purge of the
-    tables the run does not write, then the history of held matches, which records every match with a rejected map,
-    with deferral on or off.
+    The verdicts are computed before anything is committed, so in a window run the rows of maps rejected for a
+    reason that purges are left out of the commit of every table the run holds (``rejected_maps_purge``).
+    ``deferred_match_maps``, this table and the signature table are committed with those tables; after every commit
+    succeeded come the purge of the tables the run does not write, then the history of held matches, which records
+    every match with a rejected map, with deferral on or off.
 
     Run ordering: MUST run AFTER all silver event tables for the window are written.
     Run order follows CONFIG INSERTION ORDER (config.get_enabled_entities()), NOT
@@ -2868,27 +2870,19 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
             return relation
 
         no_key = "CAST(NULL AS BIGINT) AS match_id, CAST(NULL AS BIGINT) AS map_partition"
+        no_id = f"{no_key}, CAST(NULL AS DATE) AS match_date, CAST(NULL AS BIGINT) AS steam_id_64"
         states = materialize(
             "states",
             silver_rows(
                 "player_event_states",
-                f"SELECT match_id, {partition}, match_date, CAST(steam_id_64 AS BIGINT) AS steam_id_64, "
-                "bool_or(is_non_player) AS is_non_player FROM {source} GROUP BY ALL",
-                f"{no_key}, CAST(NULL AS DATE) AS match_date, CAST(NULL AS BIGINT) AS steam_id_64, "
-                "CAST(NULL AS BOOLEAN) AS is_non_player",
+                event_state_flags_sql("{source}", partition),
+                f"{no_id}, CAST(NULL AS BOOLEAN) AS is_non_player",
                 optional=("is_non_player",),
             ),
         )
         kills = materialize(
             "kills",
-            " UNION ".join(
-                silver_rows(
-                    "kill_events",
-                    f"SELECT match_id, {partition}, CAST({column} AS BIGINT) AS steam_id_64 FROM {{source}}",
-                    f"{no_key}, CAST(NULL AS BIGINT) AS steam_id_64",
-                )
-                for column in ("killer_steam_id", "victim_steam_id")
-            ),
+            silver_rows("kill_events", kill_participants_sql("{source}", partition), no_id),
         )
         map_selects = [
             silver_rows(
@@ -3080,7 +3074,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
 
         self.stats["silver_record_count"] = result.num_rows
         self._verdict_rows = result.to_pylist()
-        # Committed in the same phase as the tables that leave the rows out: the run records what blocks.
+        # Committed in the same phase as the run's silver tables: the run records what blocks.
         self._refresh_deferred_match_maps(output_path)
         target_path = self._resolve_output_path(output_path=output_path)
         predicate = self._build_run_predicate()
@@ -3127,13 +3121,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
         if copies:
             purge_rejected_maps(self.con, copies, keys, None)
         deleted.update({name: table.filtered_rows for name, table in held.items()})
-        self.stats["purged_maps"] = len(
-            {
-                (row["match_id"], row["map_partition"], row["match_date"])
-                for row in self._verdict_rows
-                if row["rejection_reason"] in PURGED_REASONS
-            }
-        )
+        self.stats["purged_maps"] = len(keys)
         self.stats["purged_rows_by_table"] = deleted
         self.stats["steps_completed"].append("purge_rejected_maps")
 
@@ -3174,7 +3162,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
                 # Both need the committed tables, so they wait for the run's commits.
                 def finish_refresh() -> None:
                     self._purge_rejected_maps(held)
-                    # Last: the history says what a finished run published and held.
+                    # Last: the history says what a finished run held.
                     self._record_held_matches(output_path)
 
                 self._run_outputs.after_commit(self.entity_name, finish_refresh)

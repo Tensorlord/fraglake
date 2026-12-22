@@ -34,7 +34,10 @@
   SSOT canonical: gold_pipeline/rejected_maps.py CLAN_IDENTITY_SOURCE_COLUMNS.
   Silver rejection reasons are listed once below. Maps flagged
   round_events.map_incomplete join the same shared key set below, so every reader
-  excludes them automatically.
+  excludes them automatically. The reason unresolved_player is not in the list: a
+  held match (a player without an HLTV identity) is published like any other, and
+  the gold_v2 table held_maps lists its maps for consumers that leave them out. A
+  held map with a listed reason as well is excluded for that reason.
 
   HARD ORDERING REQUIREMENT (silver-first; no fallback):
     silver.dq_rejected_maps MUST be produced by the silver pipeline AND
@@ -69,8 +72,7 @@ WHERE rm.rejection_reason IN (
     'no_state_tables',
     'duplicate_recording',
     'mislabelled_map_name',
-    'mislabelled_player_side',
-    'unresolved_player'
+    'mislabelled_player_side'
 )
 
 UNION

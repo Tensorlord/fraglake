@@ -394,8 +394,9 @@ def test_a_variable_that_redirects_or_reshapes_a_gold_write_fails_the_run(tmp_pa
 def test_every_gold_v2_delta_write_goes_through_a_refused_override_or_the_prefix():
     """Every override name the models read ends in ``_DELTA_PATH``, which is refused."""
     models = REPO_ROOT / "gold" / "models" / "marts" / "gold_v2"
+    calls = ("write_gold_delta(", "replace_gold_table(")
     writers = [
-        p for p in models.glob("*.py") if "write_gold_delta(" in p.read_text(encoding="utf-8")
+        p for p in models.glob("*.py") if any(c in p.read_text(encoding="utf-8") for c in calls)
     ]
     assert writers
     for model in writers:

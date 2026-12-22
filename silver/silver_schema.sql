@@ -773,7 +773,7 @@ USING delta
 PARTITIONED BY (match_date)
 LOCATION 's3://example-legacy-lake-bucket/silver/dq_rejected_maps'
 
--- Matches held back for a player without an HLTV identity (pipeline/match_deferral.py): one row per map that
+-- Matches held for a player without an HLTV identity (pipeline/match_deferral.py): one row per map that
 -- holds a blocking id, replaced for the dates of every run window. observed_players is what the resolver and the
 -- blocking rule need to judge the map again.
 CREATE TABLE main.silver.deferred_match_maps (

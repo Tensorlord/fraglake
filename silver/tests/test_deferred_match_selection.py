@@ -5,12 +5,13 @@ no deferred map of it has a blocking ID; a match that is still blocked selects n
 counts as built on the day they were written, so a date whose matches are all held is not selected again unless
 bronze has newer data for it. A blocking ID stops blocking when it is mapped or has a do-not-map entry. The round
 trip writes the deferral rows with the real silver rejected-maps pipeline and judges them with the real resolver.
+Rows added by marking already built silver change nothing a selection picks: they count as built on the day
+silver last built the date.
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from deltalake import DeltaTable, write_deltalake
 
 from duckdb_golden_helpers import build_round_events_bronze_table, write_bronze_table
 from fake_lake_settings import fake_lake_environment
-from silver.pipeline import identity_resolution, window_selection
+from silver.pipeline import held_match_marking, identity_resolution, window_selection
 from silver.pipeline.window_selection import (
     MODE_BACKFILL,
     MODE_INCREMENTAL,
@@ -40,8 +41,10 @@ from test_match_deferral import (
     TEAM_A,
     TEAM_B,
     UNKNOWN_ID,
+    OverrideRepository,
     _Lake,
     _three_map_match_and_a_clean_match,
+    build_silver_history,
 )
 
 DSN_VARIABLE = "IDENTITY_RESOLUTION_POSTGRES_DSN"
@@ -138,37 +141,6 @@ def test_the_day_of_a_deferral_counts_as_the_latest_build():
 # ---------------------------------------------------------------------------
 
 
-class OverrideRepository:
-    """Identity data without any HLTV roster: an id has a player only through an override."""
-
-    def __init__(self, *mapped: int):
-        self.overrides = {}
-        self.do_not_map = set()
-        for steam_id in mapped:
-            self.map_player(steam_id)
-
-    def map_player(self, steam_id: int) -> None:
-        api = identity_resolution.import_shared_identity_api()
-        self.overrides[str(steam_id)] = api.ManualPlayerOverride(str(steam_id), hltv_player_id=steam_id)
-
-    def load_match_contexts(self, keys, map_names=None):
-        api = identity_resolution.import_shared_identity_api()
-        return {key: api.MatchIdentityContext(key[0], key[1], (), ()) for key in keys}
-
-    def resolve_many(self, requests):
-        api = identity_resolution.import_shared_identity_api()
-        return {
-            key: api.IdentityResolver().resolve(replace(context, player_overrides=self.overrides), players, teams)
-            for key, (context, players, teams) in requests.items()
-        }
-
-    def declare_not_a_player(self, steam_id: int) -> None:
-        self.do_not_map.add(str(steam_id))
-
-    def load_do_not_map_entries(self, steam_ids):
-        return {steam_id: object() for steam_id in steam_ids if steam_id in self.do_not_map}
-
-
 def _write_config(tmp_path: Path, defer: bool) -> str:
     """config_local.yaml on local bronze and silver, with identity resolution as checked in."""
     config = yaml.safe_load((PIPELINE_DIR / "config_local.yaml").read_text(encoding="utf-8"))
@@ -181,7 +153,7 @@ def _write_config(tmp_path: Path, defer: bool) -> str:
     return str(path)
 
 
-def _land_bronze(tmp_path: Path, keys, day: date) -> None:
+def _land_bronze(tmp_path: Path, keys, day: date, ingested: date | None = None) -> None:
     template = build_round_events_bronze_table()
     base = template.to_pylist()[0]
     rows = [
@@ -190,7 +162,7 @@ def _land_bronze(tmp_path: Path, keys, day: date) -> None:
             "match_id": match_id,
             "map_partition": partition,
             "match_date": day,
-            "ingest_date": day,
+            "ingest_date": ingested or day,
             "match_datetime": datetime(day.year, day.month, day.day, 10),
         }
         for match_id, partition in keys
@@ -201,7 +173,7 @@ def _land_bronze(tmp_path: Path, keys, day: date) -> None:
 
 
 def _stamp_build_time(silver_root: Path, built: datetime) -> None:
-    """Give silver match_metadata the build time the selector reads; the purge keeps the column."""
+    """Give silver match_metadata the build time the selector reads."""
     path = str(silver_root / "match_metadata")
     table = DeltaTable(path).to_pyarrow_table()
     stamps = pa.array([built] * table.num_rows, pa.timestamp("us"))
@@ -326,3 +298,97 @@ def test_with_deferral_off_the_selection_needs_no_identity_database(tmp_path, mo
     payload = _select(config, tmp_path, capsys, "backfill")
 
     assert (payload["dates"], payload["released_matches"]) == ([D1.isoformat()], [])
+
+
+# ---------------------------------------------------------------------------
+# Marking already built silver (command line), then selecting
+# ---------------------------------------------------------------------------
+
+
+def _marking_arguments(config: str, tmp_path: Path, *extra: str):
+    window = ["--match-date-from", D1.isoformat(), "--match-date-to", D1.isoformat()]
+    return [*window, "--config", config, "--output", (tmp_path / "silver").as_posix(), *extra]
+
+
+def _run_marking(config: str, tmp_path: Path, capsys, *extra: str):
+    arguments = _marking_arguments(config, tmp_path, *extra)
+    assert held_match_marking.main(arguments, environ=fake_lake_environment()) == 0
+    printed = capsys.readouterr().out.splitlines()
+    prefix = held_match_marking.MARKING_OUTPUT_PREFIX
+    (line,) = [text for text in printed if text.startswith(prefix)]
+    return json.loads(line[len(prefix):])
+
+
+@pytest.mark.parametrize("mode", BOTH_MODES)
+@pytest.mark.parametrize(
+    "ingested, selected",
+    [
+        # Silver was built on 06-02; the marking runs long after both days.
+        pytest.param(date(2026, 6, 1), [], id="nothing-new-since-the-build"),
+        pytest.param(date(2026, 6, 5), ["2026-06-01"], id="ingested-after-the-build"),
+    ],
+)
+def test_marking_does_not_change_what_a_selection_picks(tmp_path, monkeypatch, capsys, mode, ingested, selected):
+    maps = _three_map_match_and_a_clean_match()
+    build_silver_history(_Lake(tmp_path), maps)
+    _land_bronze(tmp_path, maps, D1, ingested=ingested)
+    config = _write_config(tmp_path, defer=True)
+    repository = OverrideRepository(*TEAM_A, *TEAM_B)
+    monkeypatch.setattr(
+        identity_resolution, "build_identity_repository", lambda _config, **_options: (repository, {})
+    )
+    before = _select(config, tmp_path, capsys, mode)
+
+    report = _run_marking(config, tmp_path, capsys, "--apply")
+    after = _select(config, tmp_path, capsys, mode)
+    repository.map_player(UNKNOWN_ID)
+    released = _select(config, tmp_path, capsys, mode)
+
+    assert report["new_rows"] == {"deferred_match_maps": 1, "dq_rejected_maps": 3}
+    assert (before["dates"], after["dates"], after["released_matches"]) == (selected, selected, [])
+    assert (released["dates"], released["released_matches"]) == ([D1.isoformat()], [10])
+
+
+def test_the_marking_command_is_a_dry_run_unless_apply_is_given(tmp_path, monkeypatch, capsys):
+    build_silver_history(_Lake(tmp_path), _three_map_match_and_a_clean_match())
+    config = _write_config(tmp_path, defer=True)
+    repository = OverrideRepository(*TEAM_A, *TEAM_B)
+    options = []
+
+    def build(_config, **given):
+        options.append(given)
+        return repository, {}
+
+    monkeypatch.setattr(identity_resolution, "build_identity_repository", build)
+
+    report = _run_marking(config, tmp_path, capsys)
+
+    assert (report["applied"], report["held_match_count"]) == (False, 1)
+    assert options == [{"read_only": True}]
+    for table in ("dq_rejected_maps", "deferred_match_maps", "deferred_match_history"):
+        assert not DeltaTable.is_deltatable(str(tmp_path / "silver" / table)), table
+
+
+@pytest.mark.parametrize(
+    "defer, message",
+    [
+        pytest.param(True, DSN_VARIABLE, id="no-identity-database"),
+        pytest.param(False, "defer_unresolved_matches", id="deferral-off"),
+    ],
+)
+def test_the_marking_command_refuses_to_run_without_deferral_and_the_identity_database(
+    tmp_path, monkeypatch, capsys, defer, message
+):
+    monkeypatch.delenv(DSN_VARIABLE, raising=False)
+    build_silver_history(_Lake(tmp_path), _three_map_match_and_a_clean_match())
+    config = _write_config(tmp_path, defer=defer)
+
+    exit_code = held_match_marking.main(
+        _marking_arguments(config, tmp_path, "--apply"), environ=fake_lake_environment()
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert message in captured.err
+    assert held_match_marking.MARKING_OUTPUT_PREFIX not in captured.out
+    assert not DeltaTable.is_deltatable(str(tmp_path / "silver" / "dq_rejected_maps"))

@@ -42,8 +42,9 @@ After saving an override, rebuild or reprocess affected silver/gold data to mate
 
 ## Deferred matches
 
-A silver run holds back a match while one of its players has no HLTV identity. The "Deferred
-matches" tab shows:
+A silver run holds a match while one of its players has no HLTV identity. A held match stays
+published in silver and gold, marked so that a consumer can filter it
+([deferred matches](../../../silver/README.md#deferred-matches)). The "Deferred matches" tab shows:
 
 - one row per blocking Steam ID with its names, reason and waiting matches, most matches first. For
   the selected ID, assign an HLTV player (the override form, prefilled; for one match or global) or

@@ -184,8 +184,16 @@ def identity_clan_evidence_normalize_sql(column_sql: str) -> str:
     )
 
 
-def build_identity_repository(config: PipelineConfig) -> Tuple[Optional[Any], Dict[str, Any]]:
-    """Build the shared PostgresIdentityRepository from a DSN env var."""
+def build_identity_repository(
+    config: PipelineConfig,
+    *,
+    read_only: bool = False,
+) -> Tuple[Optional[Any], Dict[str, Any]]:
+    """Build the shared PostgresIdentityRepository from a DSN env var.
+
+    ``read_only``: for a caller that must write nothing to the identity database. The schema is not applied and
+    every connection is a read-only session, so the server refuses a write.
+    """
 
     cfg = config.identity_resolution
     stats: Dict[str, Any] = {"enabled": bool(cfg.enabled)}
@@ -216,10 +224,14 @@ def build_identity_repository(config: PipelineConfig) -> Tuple[Optional[Any], Di
     # connection), so retrying is idempotent; happy path is an identical pass-through.
     @retry_with_backoff()
     def _connect() -> Any:
-        return psycopg2.connect(dsn)
+        connection = psycopg2.connect(dsn)
+        if read_only:
+            connection.set_session(readonly=True)
+        return connection
 
     repository = api.PostgresIdentityRepository(_connect)
-    repository.ensure_schema()
+    if not read_only:
+        repository.ensure_schema()
     stats.update({"skipped": False, "repository": "postgres", "dsn_source": dsn_source})
     return repository, stats
 
@@ -1043,25 +1055,19 @@ def collect_map_names(
 def identity_must_succeed(cfg: Any) -> bool:
     """Whether a run fails rather than continue with partial or no identity results.
 
-    Strict mode asks for it, and so does deferral: a match nobody judged must not be published.
+    Strict mode asks for it, and so does deferral: a match nobody judged must not be published unmarked.
     """
 
     return bool(cfg.strict) or getattr(cfg, "defer_unresolved_matches", None) is True
 
 
-def resolve_and_register_identity_maps(
+def _collect_map_observations(
     con: duckdb.DuckDBPyConnection,
-    config: PipelineConfig,
-    repository: Any,
     event_relations: Mapping[str, str],
-) -> Dict[str, Any]:
-    """Resolve observed DuckDB identities and register temp map tables."""
+    api: SharedIdentityApi,
+) -> Tuple[Dict[Tuple[int, int], List[Any]], Dict[Tuple[int, int], List[Any]], int]:
+    """Observed players and teams of every map, and the number of maps without clan evidence."""
 
-    api = import_shared_identity_api(config)
-    source_stats = _event_relation_stats(con, event_relations, api)
-    strict = identity_must_succeed(config.identity_resolution)
-    if strict:
-        _require_readable_event_sources(source_stats)
     observed_players = collect_observed_players(con, event_relations, api=api)
     observed_teams = collect_observed_teams_from_players(observed_players, api=api)
     clanless_players = collect_clanless_players(
@@ -1071,19 +1077,18 @@ def resolve_and_register_identity_maps(
         api=api,
     )
     observed_players.update(clanless_players)
-    keys = sorted(set(observed_players).union(observed_teams))
-    if not keys:
-        logger.warning(
-            "Identity resolution found no observed event-role identities. sources=%s missing=%s",
-            source_stats.get("event_role_sources"),
-            source_stats.get("event_role_missing_sources"),
-        )
+    return observed_players, observed_teams, len(clanless_players)
 
-    player_rows: List[Dict[str, Any]] = []
-    team_rows: List[Dict[str, Any]] = []
-    summary_counts: Dict[str, Any] = {}
 
-    map_names = collect_map_names(con, event_relations, keys)
+def _resolution_requests(
+    repository: Any,
+    keys: Sequence[Tuple[int, int]],
+    observed_players: Mapping[Tuple[int, int], Sequence[Any]],
+    observed_teams: Mapping[Tuple[int, int], Sequence[Any]],
+    map_names: Mapping[Tuple[int, int], str],
+) -> Dict[Tuple[int, int], Tuple[Any, Tuple[Any, ...], Tuple[Any, ...]]]:
+    """What the resolver is asked for each map: its HLTV context, observed players and observed teams."""
+
     if hasattr(repository, "load_match_contexts"):
         contexts = (
             repository.load_match_contexts(keys, map_names=map_names)
@@ -1104,7 +1109,7 @@ def resolve_and_register_identity_maps(
             for match_id, map_partition in keys
         }
 
-    requests = {
+    return {
         key: (
             contexts[key],
             tuple(observed_players.get(key, ())),
@@ -1112,6 +1117,82 @@ def resolve_and_register_identity_maps(
         )
         for key in keys
     }
+
+
+def _register_resolutions(
+    con: duckdb.DuckDBPyConnection,
+    keys: Sequence[Tuple[int, int]],
+    results: Mapping[Tuple[int, int], Any],
+    observed_players: Mapping[Tuple[int, int], Sequence[Any]],
+    map_names: Mapping[Tuple[int, int], str],
+    api: SharedIdentityApi,
+) -> Tuple[int, int]:
+    """Register the identity maps and observations as temp tables; return the player and team row counts."""
+
+    player_rows: List[Dict[str, Any]] = []
+    team_rows: List[Dict[str, Any]] = []
+    for match_id, map_partition in keys:
+        current_player_rows, current_team_rows = _result_to_map_rows(
+            match_id,
+            map_partition,
+            results[(match_id, map_partition)],
+            api.normalize_team_alias,
+        )
+        player_rows.extend(current_player_rows)
+        team_rows.extend(current_team_rows)
+    register_identity_map_tables(con, player_rows, team_rows)
+    register_identity_observations(con, observed_players, map_names)
+    return len(player_rows), len(team_rows)
+
+
+def register_unstored_identity_maps(
+    con: duckdb.DuckDBPyConnection,
+    repository: Any,
+    event_relations: Mapping[str, str],
+    map_name_relations: Mapping[str, str],
+    api: SharedIdentityApi,
+) -> None:
+    """Resolve the identities of ``event_relations`` as a silver run does, storing nothing.
+
+    Registers the same temp tables as ``resolve_and_register_identity_maps``. ``map_name_relations`` are the
+    relations that give each map its name (``collect_map_names``).
+    """
+
+    observed_players, observed_teams, _clanless = _collect_map_observations(con, event_relations, api)
+    keys = sorted(set(observed_players).union(observed_teams))
+    map_names = collect_map_names(con, map_name_relations, keys)
+    results = repository.resolve_many(
+        _resolution_requests(repository, keys, observed_players, observed_teams, map_names)
+    )
+    _register_resolutions(con, keys, results, observed_players, map_names, api)
+
+
+def resolve_and_register_identity_maps(
+    con: duckdb.DuckDBPyConnection,
+    config: PipelineConfig,
+    repository: Any,
+    event_relations: Mapping[str, str],
+) -> Dict[str, Any]:
+    """Resolve observed DuckDB identities and register temp map tables."""
+
+    api = import_shared_identity_api(config)
+    source_stats = _event_relation_stats(con, event_relations, api)
+    strict = identity_must_succeed(config.identity_resolution)
+    if strict:
+        _require_readable_event_sources(source_stats)
+    observed_players, observed_teams, clanless_maps = _collect_map_observations(con, event_relations, api)
+    keys = sorted(set(observed_players).union(observed_teams))
+    if not keys:
+        logger.warning(
+            "Identity resolution found no observed event-role identities. sources=%s missing=%s",
+            source_stats.get("event_role_sources"),
+            source_stats.get("event_role_missing_sources"),
+        )
+
+    summary_counts: Dict[str, Any] = {}
+
+    map_names = collect_map_names(con, event_relations, keys)
+    requests = _resolution_requests(repository, keys, observed_players, observed_teams, map_names)
     if hasattr(repository, "run_and_persist_many"):
         results = repository.run_and_persist_many(
             requests,
@@ -1141,21 +1222,13 @@ def resolve_and_register_identity_maps(
                 f"identity_audit_missing_maps:{len(unaudited)} first={unaudited[:5]}"
             )
 
-    for match_id, map_partition in keys:
-        result = results[(match_id, map_partition)]
-        current_player_rows, current_team_rows = _result_to_map_rows(
-            match_id,
-            map_partition,
-            result,
-            api.normalize_team_alias,
-        )
-        player_rows.extend(current_player_rows)
-        team_rows.extend(current_team_rows)
-        for key, value in dict(result.summary_counts).items():
-            _merge_summary_value(summary_counts, key, value)
+    for key in keys:
+        for name, value in dict(results[key].summary_counts).items():
+            _merge_summary_value(summary_counts, name, value)
 
-    register_identity_map_tables(con, player_rows, team_rows)
-    register_identity_observations(con, observed_players, map_names)
+    player_row_count, team_row_count = _register_resolutions(
+        con, keys, results, observed_players, map_names, api
+    )
     return {
         "enabled": True,
         "skipped": False,
@@ -1165,11 +1238,11 @@ def resolve_and_register_identity_maps(
         "maps_resolved": len(keys),
         "maps_discovered": len(keys),
         "maps_audited": len(results),
-        "maps_without_clan_evidence": len(clanless_players),
+        "maps_without_clan_evidence": clanless_maps,
         "observed_players": sum(len(players) for players in observed_players.values()),
         "observed_teams": sum(len(teams) for teams in observed_teams.values()),
-        "player_map_rows": len(player_rows),
-        "team_alias_map_rows": len(team_rows),
+        "player_map_rows": player_row_count,
+        "team_alias_map_rows": team_row_count,
         "summary_counts": summary_counts,
     }
 

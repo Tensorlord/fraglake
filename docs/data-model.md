@@ -148,6 +148,7 @@ Atom-level facts at fixed grains (details and keys in the [gold README](../gold/
 | `fact_weapon_usage` | `match_id, map_partition, round_num, player_steam_id, weapon, weapon_class_name` |
 | `fact_position_sample` | `match_id, map_partition, round_num, player_steam_id, sample_offset_seconds` |
 | `dim_player_identity`, `dim_team_identity` | player or team observed on a map |
+| `held_maps` | `match_id, map_partition` (maps of matches with a player without an HLTV identity; published like the rest, listed so a consumer can leave them out) |
 
 `kill_event_key` is a sha256 of tick, match, map, killer and victim, derived once in the cleaned-kills
 intermediate. Display names come from identity resolution (canonical names), never from raw per-round names.

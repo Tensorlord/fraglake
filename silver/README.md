@@ -39,7 +39,7 @@ and keys of the tables are in [the data model](../docs/data-model.md).
 | Identity | Players and teams are resolved to HLTV ids against the identity tables of the platform Postgres database. Steam ids that bronze corrupted by float rounding are repaired per map before resolution. |
 | Clan hygiene | One majority clan per player and map is voted over all tables; minority labels are relabelled, never deleted. Team rows are stamped with the clan of their starting-side slot. |
 | Non-players | Coaches and observers are detected and excluded from team money, equipment and alive-player aggregates; player tables keep the rows and carry `is_non_player`. |
-| Map verdicts | `dq_rejected_maps` lists maps that cannot be trusted (see below) and the rejected maps are purged from every other silver table. |
+| Map verdicts | `dq_rejected_maps` lists maps that cannot be trusted (see below), and maps whose rows are unusable are purged from every other silver table. It also marks [held matches](#deferred-matches), which keep their rows. |
 | Data-quality gates | Per-entity filters from config, plus gates that fail the run instead of silently thinning data. |
 
 ## How it is built
@@ -146,14 +146,16 @@ held in the identity tables of the platform Postgres database. The rules worth k
 ### Deferred matches
 
 With `identity_resolution.defer_unresolved_matches: true` (both checked-in configs; a deployment without an HLTV
-metadata database sets `false`) a match is not published while one of its players has no HLTV identity, unresolved
-or the loser of a conflict. Such an id blocks its match when the map shows that it played: the non-player flag is
-false, or it has a kill or a death while unflagged. A non-player and an id on the do-not-map list never block. An
+metadata database sets `false`) a match is held while one of its players has no HLTV identity, unresolved
+or the loser of a conflict. A held match is published and marked, so a consumer can filter it. Such an id blocks
+its match when the map shows that it played: the non-player flag is false, or it has a kill or a death while unflagged. A non-player and an id on the do-not-map list never block. An
 id without any event state on a map that has them blocks too, unless it is a sixth or later member of a team (a
 coach or an observer). The exact rule is in [`match_deferral.py`](pipeline/match_deferral.py).
 
-- Every map of the match gets an `unresolved_player` row in `dq_rejected_maps` and loses its rows in the other
-  silver tables, so gold drops it too.
+- Every map of the match gets an `unresolved_player` row in `dq_rejected_maps`. The row is a mark: the match keeps
+  its rows in every silver table, gold publishes it, and the gold table `held_maps` lists its maps. A consumer leaves
+  held matches out with an anti-join on `(match_id, map_partition)`. A map that also has another reason is treated
+  as that reason says, so a map with unusable rows is still purged and stays out of gold.
 - `deferred_match_maps` holds, per map with a blocking id, who blocks and what is needed to judge the map again.
 - `deferred_match_history` keeps one record per match and holding period, for every match with a map in
   `dq_rejected_maps`, whatever the reason: held since, rejection reasons, affected maps, blocking ids (empty when no
@@ -161,16 +163,35 @@ coach or an observer). The exact rule is in [`match_deferral.py`](pipeline/match
   recorded with deferral on or off. `released_at` is set by the first run of the match's window that finds no
   rejected or deferred map of it, or no match. The history holds what runs saw; earlier rejections are not
   backfilled.
-- A run with deferral on fails when it has no identity results, instead of publishing matches nobody judged.
+- A run with deferral on fails when it has no identity results, instead of publishing unmarked matches nobody
+  judged.
   Both tables are written under the run's output prefix.
 
-A held match comes back by itself. Every date selection, `incremental` or `backfill`, judges the deferred maps of
+A held match is released by itself. Every date selection, `incremental` or `backfill`, judges the deferred maps of
 the silver prefix it compares against: the resolver runs on the stored observations with the current HLTV rosters,
 identity dictionary, overrides and do-not-map list, and stores nothing. A match with no blocking id left on any of
 its maps is released: its date is selected and listed in `released_matches` of the selection line, and the build of
-that date publishes it. A match that still has a blocking id does not select its date. A date with deferred matches
-counts as built on the day its deferral rows were written, so a date whose matches are all held is not selected
+that date fills the identity and removes the mark. A match that still has a blocking id does not select its date.
+A date with deferred matches counts as built on the day its deferral rows were written, so a date whose matches are all held is not selected
 again and again. With deferral on the selection needs `IDENTITY_RESOLUTION_POSTGRES_DSN` and fails without it.
+
+### Marking already built silver
+
+[`held_match_marking.py`](pipeline/held_match_marking.py) applies the same rule to the maps silver already holds in
+a date range, without rebuilding them: the identities are resolved from the silver rows with the current rosters,
+dictionary, overrides and do-not-map list, and the identity database is opened read-only. It reports the held
+matches, the blocking ids by waiting matches and, apart from those, the maps that are not held but hold a NULL player
+id which resolves today. With `--apply` it adds the missing `deferred_match_maps` rows, `unresolved_player` rows and
+history records and changes nothing else; a deferral row it adds is dated to the last silver build of its date, so
+the date selection picks what it would have picked. Do not apply while a silver run builds a date of the range.
+
+In the silver image it runs from `/opt/silver` with `--entrypoint python`, with the `OVH_S3_*` variables,
+`CS_IDENTITY_PACKAGE_PATH` and `IDENTITY_RESOLUTION_POSTGRES_DSN` in the environment of the container.
+
+```bash
+# from silver/ ; a dry run without --apply ; --output takes another silver root
+python -m pipeline.held_match_marking --match-date-from 2026-01-01 --match-date-to 2026-06-30
+```
 
 ## Data quality
 
@@ -217,6 +238,7 @@ silver/
     duckdb_entity_pipelines.py    # per-entity pipelines and result batching
     local_runner.py               # CLI entry point
     window_selection.py           # which dates to build (incremental / backfill)
+    held_match_marking.py         # marks held matches in already built silver
     round_instances.py, round_numbering.py, team_stamping.py, clan_majority.py
     steam_id_map_repair.py, identity_resolution.py, non_player_detection.py
     rejected_maps_dq.py, rejected_maps_purge.py, boundary_row_guard.py
