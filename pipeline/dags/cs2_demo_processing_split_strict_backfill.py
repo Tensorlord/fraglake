@@ -34,7 +34,7 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Collection, Dict, List, Tuple
 
 from airflow.decorators import task
 from airflow.exceptions import AirflowFailException, AirflowSkipException
@@ -69,6 +69,7 @@ from tasks.parser_payload_contract import (
 from tasks.split_parquet_candidate_normalizer import (
     normalize_split_candidate_parquet_directory,
 )
+from tasks.round_attempt_kills import KillCountInputError, most_kills_in_one_attempt
 from tasks.shared.postgres_helper import get_postgres_hook
 from tasks.shared.slack_alerts import notify_dag_failure, notify_task_failure
 from cs_data_pipeline.config.required_env import require_env
@@ -107,7 +108,8 @@ DEFAULT_SPLIT_STRICT_LOCAL_BASE = (
 )
 LOCAL_BASE = Path(os.getenv("SPLIT_STRICT_LOCAL_BASE", DEFAULT_SPLIT_STRICT_LOCAL_BASE))
 
-MAX_KILLS_PER_ROUND = int(os.getenv("SPLIT_STRICT_MAX_KILLS_PER_ROUND", "20"))
+# Most kills one attempt of a round may hold (see `tasks.round_attempt_kills`).
+MAX_KILLS_PER_ROUND = int(os.getenv("SPLIT_STRICT_MAX_KILLS_PER_ROUND", "10"))
 SPLIT_STRICT_LOG_ERROR_LIMIT = int(os.getenv("SPLIT_STRICT_LOG_ERROR_LIMIT", "25"))
 SPLIT_STRICT_MAX_SEQUENCE_DROP_SAMPLES = int(os.getenv("SPLIT_STRICT_MAX_SEQUENCE_DROP_SAMPLES", "5"))
 # Kept CONSERVATIVELY false. This flag fires on any raw
@@ -130,7 +132,7 @@ SPLIT_STRICT_FAIL_ON_SEQUENCE_DROP = (
 # strict checks run on `control_parquet_merged/`, i.e. the parquet that is actually loaded) --
 # see the `gate_validated_control_parquet_task` wiring below. Previously this defaulted false and
 # gated only the JSON-side report-only merge, so even detected dirtiness (round continuity gaps,
-# missing kill/plant, missing damage, kills>20/round) was logged as a warning and the load
+# missing kill/plant, missing damage, too many kills in a round) was logged as a warning and the load
 # proceeded anyway. Detected dirtiness must now block the load by default; set this to "false"
 # only for an explicit best-effort/observability-only run.
 SPLIT_STRICT_BLOCK_ON_VALIDATION_ERRORS = (
@@ -535,6 +537,7 @@ def _check_merged_round_content(
     rows_by_table: Dict[str, List[Dict[str, Any]]],
     *,
     max_kills_per_round: int,
+    missing_rounds: Collection[int] = (),
 ) -> Tuple[List[str], List[str], Dict[str, List[int]], set[int]]:
     """Shared per-round strict content checker (review fix A + C5).
 
@@ -549,22 +552,28 @@ def _check_merged_round_content(
     simultaneously. That is intentional -- keep them in sync. Do not re-fork this logic back into
     either call site.
 
-    `rows_by_table` keys are the four short table names below (not full JSON/parquet filenames)
+    `rows_by_table` keys are the short table names read below (not full JSON/parquet filenames)
     mapping to a normalized list of `{"round_num": int, ...}` dicts already carrying at least
-    `round_num` and, for `bomb_events`, `event_type`. An empty/absent `rounds_seen` (no positive
+    `round_num`, for `bomb_events` `event_type`, for `kill_events` the columns the per-attempt
+    count reads (see `tasks.round_attempt_kills`; a missing one is an error) and for
+    `round_events` `start_tick`/`end_tick`. An empty/absent `rounds_seen` (no positive
     round_num rows in ANY of the four tables) is intentionally NOT treated as an error here --
     callers that need fail-closed-on-empty behavior (see `validate_merged_control_parquet`) must
     check the returned `rounds_seen` themselves, since "no rows at all" and "no rows for the
     report-only JSON merge on some upstream partial state" warrant different handling per caller.
 
-    Rule classification (review fix A): round-number continuity gaps and kills exceeding
-    `max_kills_per_round` are true DIRTINESS signals (round misnumbering/duplication from the
-    overlap-merge bug, or a corrupted/inflated round) -- these stay BLOCKING errors. A round with
+    Rule classification (review fix A): round-number continuity gaps and more than
+    `max_kills_per_round` kills in one attempt of a round are true DIRTINESS signals (round
+    misnumbering/duplication from the overlap-merge bug, or a corrupted/inflated round) -- these
+    stay BLOCKING errors. A round with
     no damage event, or a round with neither a kill nor a bomb plant, are data-COMPLETENESS
     heuristics: a legitimate round can end in a knife round, a save round, or a bomb-timeout with
     no recorded kill/plant/damage row. Hard-blocking the whole map on those two heuristics
     false-rejects clean maps, so they are returned as WARNINGS (collected/logged, non-blocking)
     instead of errors.
+
+    `missing_rounds` are the round numbers the merge reports as recorded by no part; only those
+    gaps pass the continuity check.
 
     Returns `(errors, warnings, round_counts, rounds_seen)`.
     """
@@ -599,10 +608,20 @@ def _check_merged_round_content(
     errors: List[str] = []
     warnings: List[str] = []
 
+    try:
+        attempt_kills = most_kills_in_one_attempt(
+            rows_by_table.get("kill_events", []), rows_by_table.get("round_events", [])
+        )
+    except KillCountInputError as exc:
+        errors.append(str(exc))
+        attempt_kills = {}
+
     if rounds_seen:
         min_r = min(rounds_seen)
         max_r = max(rounds_seen)
-        missing = [r for r in range(min_r, max_r + 1) if r not in rounds_seen]
+        missing = [
+            r for r in range(min_r, max_r + 1) if r not in rounds_seen and r not in missing_rounds
+        ]
         if missing:
             errors.append(f"Round continuity gaps in merged parquet: {missing}")
 
@@ -617,8 +636,9 @@ def _check_merged_round_content(
             kill_count = kills.get(rn, 0)
             plant_count = plants.get(rn, 0)
             damage_count = damages.get(rn, 0)
-            if kill_count > max_kills_per_round:
-                errors.append(f"Round {rn}: kill count {kill_count} > {max_kills_per_round}")
+            most_kills = attempt_kills.get(rn, 0)
+            if most_kills > max_kills_per_round:
+                errors.append(f"Round {rn}: kill count {most_kills} > {max_kills_per_round}")
             if kill_count == 0 and plant_count == 0:
                 warnings.append(f"Round {rn}: missing kill OR plant")
             if damage_count < 1:
@@ -655,7 +675,8 @@ def validate_merged_control_parquet(
     normalizer's invariants were never violated. It also re-checks the CONTENT-level strict rules
     that the normalizer does not enforce -- via the shared `_check_merged_round_content` (review
     fix A / C5; also used by `reconcile_and_validate_split_task`, keep them in sync): true
-    dirtiness signals (round continuity gaps, kills>max_kills_per_round) BLOCK as errors, while
+    dirtiness signals (round continuity gaps, more than max_kills_per_round kills in one attempt
+    of a round, or kill rows that do not allow that count) BLOCK as errors, while
     data-completeness heuristics (a round missing a damage event, or missing both a kill and a
     bomb plant -- which a legitimate knife/save/bomb-timeout round can do) are demoted to
     non-blocking warnings so a clean map with an unusual-but-valid round is not falsely rejected.
@@ -701,15 +722,26 @@ def validate_merged_control_parquet(
     )
     merged_dir = Path(str(merged_dir_raw or ""))
 
+    # A missing kill table would read as "no kills" and pass the kill count.
+    if not (merged_dir / "kill_events.parquet").is_file():
+        errors.append("Kill count input missing: kill_events.parquet is not in the merged parquet")
+
     rows_by_table = {
+        "round_events": _read_parquet_rows(merged_dir / "round_events.parquet"),
         "kill_events": _read_parquet_rows(merged_dir / "kill_events.parquet"),
         "damage_events": _read_parquet_rows(merged_dir / "damage_events.parquet"),
         "grenade_events": _read_parquet_rows(merged_dir / "grenade_events.parquet"),
         "bomb_events": _read_parquet_rows(merged_dir / "bomb_events.parquet"),
     }
+    missing_rounds = list(
+        (control_result.get("split_normalization_stats") or {}).get("missing_rounds") or []
+    )
+    if missing_rounds:
+        warnings.append(f"Rounds recorded by no split part, left as gaps: {missing_rounds}")
     content_errors, content_warnings, round_counts, rounds_seen = _check_merged_round_content(
         rows_by_table,
         max_kills_per_round=max_kills_per_round,
+        missing_rounds=missing_rounds,
     )
     errors.extend(content_errors)
     warnings.extend(content_warnings)
@@ -895,12 +927,6 @@ def build_split_control_parquet_payload(
                 "error_message": None,
             }
         )
-        part_selection = (normalized.get("normalization_stats") or {}).get("part_selection") or {}
-        for skipped_part in part_selection.get("skipped_parts") or []:
-            payload["warnings"].append(
-                f"split part {skipped_part.get('part')} skipped ({skipped_part.get('reason')}): "
-                f"{skipped_part.get('covered_by')} covers the whole map"
-            )
     except Exception as exc:
         local_parquet_path = str(parse_meta.get("local_parquet_path") or parse_meta.get("run_dir") or "")
         error_message = (
@@ -1256,6 +1282,7 @@ def cs2_demo_processing_split_strict_backfill_pipeline():
         # classification (dirtiness => error, completeness => warning) must match the gating path
         # exactly.
         content_rows_by_table = {
+            "round_events": merged["round_events.json"],
             "kill_events": merged["kill_events.json"],
             "damage_events": merged["damage_events.json"],
             "grenade_events": merged["grenade_events.json"],
@@ -1348,7 +1375,7 @@ def cs2_demo_processing_split_strict_backfill_pipeline():
         """Strict checks on the MERGED parquet.
 
         Runs the same strict content-level checks previously performed by
-        `reconcile_and_validate_split_task` (round continuity, kills<=20/round, missing
+        `reconcile_and_validate_split_task` (round continuity, kills per round attempt, missing
         kill/plant, missing damage) but points them at `control_parquet_merged/` -- the parquet
         `enrich_and_clean_parquet_with_postgres` / `upload_parquet_to_minio` actually consume --
         instead of the separate report-only JSON merge. Structural invariants (dense round

@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import duckdb
+from cs_platform_common.restore_burst import restore_burst_ticks_sql
 
 from .duckdb_partition_normalization import normalized_map_partition_projection_sql
 from .round_numbering import corrected_round_num_sql
@@ -45,10 +46,6 @@ INSTANCES_TABLE = "_round_instances"
 MAPS_TABLE = "_round_instance_maps"
 EVENT_INDEX_TABLE = "_round_instance_event_index"
 _SIGNATURE_TABLE = "_round_instance_signature"
-
-# Algorithmic invariants of the model (not tunable per environment).
-RESTORE_BURST_MIN_SELF_KILLS = 5
-WORLD_SELF_KILL_WEAPON_TYPE = 407
 
 PLACEMENT_BY_ENTITY: Dict[str, str] = {
     "kill_events": "key",
@@ -398,22 +395,14 @@ GROUP BY l.match_id, l.map_partition
         else None
     )
     if kill_select is not None:
-        # Same predicate as the restore-burst rule: World self-kills (id equality or
-        # name equality, as bronze self-kill rows often have unstable steam ids) of five or
-        # more distinct (killer, victim) pairs at one tick.
+        bursts = restore_burst_ticks_sql(
+            f"({kill_select}) AS k", ("match_id", "map_partition", "round_start_tick")
+        )
         con.execute(
             f"""
 CREATE TEMP TABLE _ri_cuts AS
 SELECT match_id, map_partition, round_start_tick, MAX(tick) AS restore_cut_tick
-FROM (
-    SELECT match_id, map_partition, round_start_tick, tick
-    FROM ({kill_select}) AS k
-    WHERE weapon_type = {WORLD_SELF_KILL_WEAPON_TYPE}
-      AND (killer_steam_id = victim_steam_id OR killer_name = victim_name)
-      AND round_start_tick IS NOT NULL AND tick IS NOT NULL
-    GROUP BY match_id, map_partition, round_start_tick, tick
-    HAVING COUNT(DISTINCT (killer_steam_id, victim_steam_id)) >= {RESTORE_BURST_MIN_SELF_KILLS}
-) AS bursts
+FROM ({bursts}) AS bursts
 GROUP BY match_id, map_partition, round_start_tick
 """
         )
