@@ -12,6 +12,9 @@ removes and replaces no row of the first two, so a second apply adds nothing, an
 writes is completed by the next one. An added deferral row is dated to the last build of its date
 (``match_metadata.transformation_timestamp``), so the next date selection picks what it would have picked.
 
+The lake is slow to read, so each silver table is read once per run, with only the columns the judgement needs,
+into a temp table (``_SilverRange.load``). Everything is judged from those.
+
 Do not apply while a silver run builds a date of the range. The report is one JSON line prefixed
 ``HELD_MATCH_MARKING_JSON=``:
 
@@ -28,6 +31,7 @@ import sys
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 import pyarrow as pa
@@ -65,7 +69,9 @@ METADATA_TABLE = "match_metadata"
 STATES_TABLE = "player_event_states"
 KILLS_TABLE = "kill_events"
 REJECTED_MAPS_TABLE = "dq_rejected_maps"
-# The identity evidence names one bomb table; silver splits it into these, with the clan in ``clan_name``.
+# The columns that name the map of a row; every silver table read here has them.
+KEY_COLUMNS = ("match_id", "map_partition", "match_date")
+# The identity evidence names one bomb table; silver splits it into these.
 BOMB_EVIDENCE_SOURCE = "bomb_events"
 BOMB_TABLES = ("bomb_pickup_drop_events", "bomb_plant_events", "bomb_defuses")
 # A map rejected for one of these has no silver rows: it is not judged, but belongs to its match.
@@ -99,8 +105,19 @@ def _rows(con: Any, sql: str) -> List[Dict[str, Any]]:
     return [dict(zip(columns, values)) for values in result.fetchall()]
 
 
+@dataclass(frozen=True)
+class _Merge:
+    """A column that ``_SilverRange.load`` merges over the rows of a group instead of splitting them by it.
+
+    ``sql`` is the aggregate that gives its value; ``split_by``, when set, still splits the groups.
+    """
+
+    sql: str
+    split_by: Optional[str] = None
+
+
 class _SilverRange:
-    """The rows of one date range of the silver tables under one root, as DuckDB views."""
+    """The rows of one date range of the silver tables under one root."""
 
     def __init__(
         self,
@@ -114,7 +131,7 @@ class _SilverRange:
         self.root = root.replace("s3a://", "s3://").rstrip("/")
         self.storage_options = storage_options
         self.where = f"match_date >= DATE '{date_from.isoformat()}' AND match_date <= DATE '{date_to.isoformat()}'"
-        self._views: Dict[str, Optional[str]] = {}
+        self._loaded: Dict[str, Optional[str]] = {}
 
     def path(self, table: str) -> str:
         return f"{self.root}/{table}"
@@ -128,48 +145,110 @@ class _SilverRange:
     def scan(self, table: str) -> str:
         return f"delta_scan('{_quote(self.path(table))}')"
 
-    def view(self, table: str) -> Optional[str]:
-        """The range's rows of ``table`` with the map partition normalised; None when there is no such table."""
-        if table not in self._views:
-            name = None
-            if self.has(table):
-                name = f"_held_marking_{table}"
-                projection = normalize_map_partition_projection_exprs(self.columns(self.scan(table))) or ["*"]
-                self.con.execute(
-                    f"CREATE OR REPLACE TEMP VIEW {name} AS SELECT {', '.join(projection)} "
-                    f"FROM {self.scan(table)} WHERE {self.where}"
-                )
-            self._views[table] = name
-        return self._views[table]
+    def load(
+        self,
+        table: str,
+        columns: Sequence[str],
+        merged: Mapping[str, _Merge] = MappingProxyType({}),
+        row_count: Optional[str] = None,
+    ) -> Optional[str]:
+        """Read the range's rows of ``table`` into a temp table; None when there is no such table.
+
+        It has the key columns, with the map partition normalised, and those of ``columns`` that the table has:
+        one row per distinct combination of their values, so that the events of a long range are not held one by
+        one. A column of ``merged`` is merged over the rows instead. ``row_count`` names a column that gets the
+        number of rows each row stands for.
+        """
+        relation = None
+        if self.has(table):
+            present = set(self.columns(self.scan(table)))
+            projection = normalize_map_partition_projection_exprs(sorted(present)) or ["*"]
+            select = [f"src.{column}" for column in KEY_COLUMNS]
+            group = list(select)
+            for column in dict.fromkeys(columns):
+                if column not in present:
+                    continue
+                merge = merged.get(column)
+                if merge is None:
+                    select.append(f"src.{column}")
+                    group.append(f"src.{column}")
+                    continue
+                select.append(f"{merge.sql} AS {column}")
+                if merge.split_by:
+                    group.append(merge.split_by)
+            if row_count:
+                select.append(f"COUNT(*) AS {row_count}")
+            relation = f"_held_marking_{table}"
+            self.con.execute(
+                f"CREATE OR REPLACE TEMP TABLE {relation} AS SELECT {', '.join(select)} "
+                f"FROM (SELECT {', '.join(projection)} FROM {self.scan(table)} WHERE {self.where}) AS src "
+                f"GROUP BY {', '.join(group)}"
+            )
+        self._loaded[table] = relation
+        return relation
+
+    def loaded(self, table: str) -> Optional[str]:
+        """What ``load`` read of ``table``."""
+        return self._loaded.get(table)
 
 
-def _evidence_relations(silver: _SilverRange, api: Any) -> Dict[str, str]:
-    """The relations identity evidence is collected from, by the name the shared resolver knows them under."""
+def _identity_applies(config: PipelineConfig, table: str) -> bool:
+    """Whether a silver run fills player ids in ``table``."""
+    applies_to = config.identity_resolution.apply_to_entities
+    return not applies_to or table in applies_to
+
+
+def _identity_columns(config: PipelineConfig, table: str) -> List[str]:
+    """The Steam ID and player id columns of ``table`` that ``_unfilled_maps`` reads."""
+    if not _identity_applies(config, table):
+        return []
+    return [column for role in identity_resolution.PLAYER_IDENTITY_ROLE_MAPPINGS[table] for column in role]
+
+
+def _load_evidence(silver: _SilverRange, config: PipelineConfig, api: Any) -> Dict[str, str]:
+    """Read the tables identity evidence is collected from.
+
+    Returns their relations by the name the shared resolver knows them under.
+    """
+    round_number = "TRY_CAST(src.round_num AS BIGINT)"
+    # The evidence only asks whether a row's round is past the gate: rows on one side of it can be one group.
+    past_gate = f"coalesce({round_number} > {int(api.DOMINANT_CLAN_MIN_ROUND_NUM)}, false)"
+    merged = {"round_num": _Merge(f"max({round_number})", split_by=past_gate)}
+
     relations: Dict[str, str] = {}
     for source in api.event_role_source_table_names():
-        if source != BOMB_EVIDENCE_SOURCE:
-            view = silver.view(source)
-            if view:
-                relations[source] = view
-            continue
+        evidence_columns = ["round_num"]
+        for role in api.EVENT_ROLE_IDENTITY_SOURCES:
+            if role.table_name == source:
+                evidence_columns += [role.steam_id_column, role.player_name_column, role.clan_name_column]
         parts = [
-            f"SELECT match_id, map_partition, match_date, round_num, player_steam_id, player_name, "
-            f"clan_name AS player_clan_name FROM {view}"
-            for view in (silver.view(table) for table in BOMB_TABLES)
-            if view
-        ]
-        if parts:
-            relations[source] = f"_held_marking_{BOMB_EVIDENCE_SOURCE}"
-            silver.con.execute(
-                f"CREATE OR REPLACE TEMP VIEW {relations[source]} AS {' UNION ALL '.join(parts)}"
+            silver.load(
+                table,
+                [*evidence_columns, *_identity_columns(config, table)],
+                merged,
+                row_count=identity_resolution.EVIDENCE_ROW_COUNT_COLUMN,
             )
+            for table in (BOMB_TABLES if source == BOMB_EVIDENCE_SOURCE else (source,))
+        ]
+        parts = [part for part in parts if part]
+        if not parts:
+            continue
+        if source != BOMB_EVIDENCE_SOURCE:
+            relations[source] = parts[0]
+            continue
+        relations[source] = f"_held_marking_{source}"
+        union = " UNION ALL BY NAME ".join(f"SELECT * FROM {part}" for part in parts)
+        silver.con.execute(f"CREATE OR REPLACE TEMP VIEW {relations[source]} AS {union}")
     return relations
 
 
-def _materialize_inputs(silver: _SilverRange) -> Dict[str, str]:
-    """Temp tables of what is read more than once: map metadata, state flags, kills and the rejected maps."""
+def _load_inputs(silver: _SilverRange, config: PipelineConfig, api: Any) -> Tuple[Dict[str, str], Dict[str, str]]:
+    """Read silver for the judgement.
+
+    Returns the relations of map metadata, state flags, kills and rejected maps, and the evidence relations.
+    """
     con = silver.con
-    metadata = silver.view(METADATA_TABLE)
+    metadata = silver.load(METADATA_TABLE, ("map_name", "transformation_timestamp"))
     if metadata is None:
         raise RuntimeError(f"no silver {METADATA_TABLE} under {silver.root}")
 
@@ -190,12 +269,17 @@ def _materialize_inputs(silver: _SilverRange) -> Dict[str, str]:
             "metadata", f"SELECT match_id, map_partition, match_date, {map_name}, {built} FROM {metadata}"
         )
     }
+    evidence = _load_evidence(silver, config, api)
 
     no_id = (
         "CAST(NULL AS BIGINT) AS match_id, CAST(NULL AS BIGINT) AS map_partition, "
         "CAST(NULL AS DATE) AS match_date, CAST(NULL AS BIGINT) AS steam_id_64"
     )
-    states = silver.view(STATES_TABLE)
+    states = silver.load(
+        STATES_TABLE,
+        ["steam_id_64", "is_non_player", *_identity_columns(config, STATES_TABLE)],
+        {"is_non_player": _Merge("bool_or(src.is_non_player)")},
+    )
     if states is None:
         states_sql = f"SELECT {no_id}, CAST(NULL AS BOOLEAN) AS is_non_player WHERE false"
     else:
@@ -203,20 +287,18 @@ def _materialize_inputs(silver: _SilverRange) -> Dict[str, str]:
             states = f"(SELECT *, CAST(NULL AS BOOLEAN) AS is_non_player FROM {states})"
         states_sql = event_state_flags_sql(states, "map_partition")
     relations["states"] = materialize("states", states_sql)
-    kills = silver.view(KILLS_TABLE)
+    kills = silver.loaded(KILLS_TABLE)
     relations["kills"] = materialize(
         "kills", f"SELECT {no_id} WHERE false" if kills is None else kill_participants_sql(kills, "map_partition")
     )
 
-    relations["rejected"] = materialize(
+    rejected = silver.load(REJECTED_MAPS_TABLE, ("rejection_reason",))
+    relations["rejected"] = rejected or materialize(
         "rejected",
-        f"SELECT match_id, map_partition, match_date, rejection_reason FROM {silver.scan(REJECTED_MAPS_TABLE)} "
-        f"WHERE {silver.where}"
-        if silver.has(REJECTED_MAPS_TABLE)
-        else "SELECT CAST(NULL AS BIGINT) AS match_id, CAST(NULL AS BIGINT) AS map_partition, "
+        "SELECT CAST(NULL AS BIGINT) AS match_id, CAST(NULL AS BIGINT) AS map_partition, "
         "CAST(NULL AS DATE) AS match_date, CAST(NULL AS VARCHAR) AS rejection_reason WHERE false",
     )
-    return relations
+    return relations, evidence
 
 
 def _build_times(con: Any, metadata: str) -> Dict[date, datetime]:
@@ -237,22 +319,21 @@ def _unfilled_maps(
     held: Set[Tuple[int, int]],
 ) -> List[Dict[str, Any]]:
     """Maps outside ``held`` with a NULL player id that resolves today, over the tables the evidence comes from."""
-    applies_to = config.identity_resolution.apply_to_entities
     tables = [name for name in evidence if name != BOMB_EVIDENCE_SOURCE]
     tables += [*BOMB_TABLES, STATES_TABLE]
     selects: List[str] = []
     for table in tables:
-        view = silver.view(table)
-        if view is None or (applies_to and table not in applies_to):
+        relation = silver.loaded(table)
+        if relation is None or not _identity_applies(config, table):
             continue
-        columns = silver.columns(view)
+        columns = silver.columns(relation)
         for steam_column, player_column in identity_resolution.PLAYER_IDENTITY_ROLE_MAPPINGS[table]:
             if steam_column not in columns:
                 continue
             unfilled = f" AND {player_column} IS NULL" if player_column in columns else ""
             selects.append(
                 f"SELECT match_id, map_partition, match_date, CAST({steam_column} AS BIGINT) AS steam_id_64 "
-                f"FROM {view} WHERE {steam_column} IS NOT NULL{unfilled}"
+                f"FROM {relation} WHERE {steam_column} IS NOT NULL{unfilled}"
             )
     if not selects:
         return []
@@ -287,8 +368,7 @@ class Judgement:
 def _judge(silver: _SilverRange, repository: Any, config: PipelineConfig) -> Judgement:
     con = silver.con
     api = identity_resolution.import_shared_identity_api(config)
-    relations = _materialize_inputs(silver)
-    evidence = _evidence_relations(silver, api)
+    relations, evidence = _load_inputs(silver, config, api)
     identity_resolution.register_unstored_identity_maps(
         con, repository, evidence, {METADATA_TABLE: relations["metadata"]}, api
     )
@@ -329,16 +409,8 @@ def _judge(silver: _SilverRange, repository: Any, config: PipelineConfig) -> Jud
         if (int(match_id), partition, day) not in marked
     )
 
-    stored = set()
-    if silver.has(DEFERRED_MATCH_MAPS_TABLE):
-        stored = {
-            _row_key(row)
-            for row in _rows(
-                con,
-                f"SELECT match_id, map_partition, match_date FROM {silver.scan(DEFERRED_MATCH_MAPS_TABLE)} "
-                f"WHERE {silver.where}",
-            )
-        }
+    deferred_table = silver.load(DEFERRED_MATCH_MAPS_TABLE, ())
+    stored = {_row_key(row) for row in _rows(con, f"SELECT * FROM {deferred_table}")} if deferred_table else set()
     missing = [row for row in deferral.map_rows if _row_key(row) not in stored]
     build_times = _build_times(con, relations["metadata"])
     undated = sorted({row["match_date"] for row in missing} - set(build_times))
@@ -370,20 +442,23 @@ def _append_missing_rows(
     present_where: str,
     writer_properties: Any = None,
 ) -> None:
-    """Append the rows whose map the table does not hold yet; no stored row is touched.
+    """Append ``rows``, those of the maps this run found missing from the table; no stored row is touched.
 
-    The stored keys are read on every attempt, so a retry of an append that was committed adds nothing.
+    A retry reads the stored keys and appends what is still missing, so a retry of an append that was committed
+    adds nothing. The first attempt does not read them: the run has read the table already.
     """
     from deltalake import write_deltalake
 
     if not rows:
         return
     path = silver.path(table)
+    attempted = False
 
     def attempt() -> None:
+        nonlocal attempted
         exists = silver.has(table)
         present: Set[RowKey] = set()
-        if exists:
+        if attempted and exists:
             present = {
                 _row_key(row)
                 for row in _rows(
@@ -395,6 +470,7 @@ def _append_missing_rows(
         missing = [row for row in rows if _row_key(row) not in present]
         if not missing:
             return
+        attempted = True
         write_deltalake(
             path,
             pa.Table.from_pylist(missing, schema=schema),
@@ -584,6 +660,8 @@ def main(argv: Optional[List[str]] = None, *, environ: Optional[Mapping[str, str
         memory_limit=args.duckdb_memory_limit,
         temp_directory=args.duckdb_temp_directory,
     )
+    # Each new connection to the object store can stall, and a scan opens them per data file: reuse them.
+    con.execute("SET httpfs_connection_caching=true")
     report = mark_held_matches(
         con,
         repository,

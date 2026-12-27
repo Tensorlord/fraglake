@@ -39,6 +39,8 @@ PLAYER_IDENTITY_MAP_TABLE = "_identity_player_map"
 TEAM_IDENTITY_MAP_TABLE = "_identity_team_alias_map"
 # What the resolver was given: one row per observed Steam ID of a map.
 IDENTITY_OBSERVATIONS_TABLE = "_identity_observations"
+# In an event relation that was grouped before it was handed over: how many silver rows a row stands for.
+EVIDENCE_ROW_COUNT_COLUMN = "identity_row_count"
 
 PLAYER_IDENTITY_ROLE_MAPPINGS: Dict[str, Tuple[Tuple[str, str], ...]] = {
     "bomb_events": (("player_steam_id", "player_hltv_id"),),
@@ -309,8 +311,9 @@ def _available_event_role_sources(
     con: duckdb.DuckDBPyConnection,
     event_relations: Mapping[str, str],
     api: SharedIdentityApi,
+    columns_by_relation: Dict[str, set[str]],
 ) -> List[Any]:
-    columns_by_relation: Dict[str, set[str]] = {}
+    """The event-role sources whose columns the relations have; ``columns_by_relation`` gets what was described."""
     available_sources: List[Any] = []
     for source in api.EVENT_ROLE_IDENTITY_SOURCES:
         relation = event_relations.get(source.table_name)
@@ -364,7 +367,8 @@ def _build_event_role_evidence_cte_sql(
     )
     source_selects: List[str] = []
     sources_by_table: Dict[Tuple[str, str], List[Any]] = {}
-    for source in _available_event_role_sources(con, event_relations, api):
+    columns_by_relation: Dict[str, set[str]] = {}
+    for source in _available_event_role_sources(con, event_relations, api, columns_by_relation):
         sources_by_table.setdefault(
             (source.table_name, event_relations[source.table_name]),
             [],
@@ -379,6 +383,11 @@ def _build_event_role_evidence_cte_sql(
                 f"{source.clan_name_column})"
             )
             for source in sources
+        )
+        row_count = (
+            f"CAST(SUM(src.{EVIDENCE_ROW_COUNT_COLUMN}) AS BIGINT)"
+            if EVIDENCE_ROW_COUNT_COLUMN in columns_by_relation[relation]
+            else "COUNT(*)"
         )
         # Pre-aggregate per source scan: apply the row-local eligibility filters
         # (round_num gate, non-null/non-zero steam id, non-empty name/clan) BEFORE
@@ -397,7 +406,7 @@ def _build_event_role_evidence_cte_sql(
                 CAST(role_values.player_name_value AS VARCHAR) AS player_name,
                 CAST(role_values.clan_name_value AS VARCHAR) AS clan_name,
                 '{_sql_quote(table_name)}' AS source_table,
-                COUNT(*) AS cnt
+                {row_count} AS cnt
             FROM {relation} AS src
             CROSS JOIN LATERAL (
                 VALUES

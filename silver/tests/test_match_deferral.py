@@ -24,13 +24,25 @@ import pytest
 import yaml
 from deltalake import DeltaTable, write_deltalake
 
-from duckdb_golden_helpers import make_local_config
+from duckdb_golden_helpers import (
+    _with_metadata_columns,
+    arrow_table,
+    build_bomb_events_bronze_table,
+    build_damage_events_bronze_table,
+    build_economy_events_bronze_table,
+    build_kill_events_bronze_table,
+    build_round_events_bronze_table,
+    make_local_config,
+    write_authoritative_player_states,
+    write_bronze_table,
+)
 from silver.pipeline import delta_snapshots
 from silver.pipeline.config_loader import load_config
 from silver.pipeline.held_match_marking import mark_held_matches
-from silver.pipeline.duckdb_entity_pipelines import DuckDBRejectedMapsPipeline
+from silver.pipeline.duckdb_entity_pipelines import DUCKDB_PIPELINE_REGISTRY, DuckDBRejectedMapsPipeline
 from silver.pipeline.identity_resolution import (
     build_identity_repository,
+    collect_observed_players,
     import_shared_identity_api,
     initialize_duckdb_identity_resolution,
     register_identity_map_tables,
@@ -38,6 +50,7 @@ from silver.pipeline.identity_resolution import (
     resolve_and_register_identity_maps,
 )
 from silver.pipeline.match_deferral import (
+    DEFERRED_MATCH_MAPS_SCHEMA,
     MapObservation,
     MapPlayer,
     apply_history,
@@ -47,6 +60,7 @@ from silver.pipeline.match_deferral import (
     record_history,
 )
 from silver.pipeline.run_outputs import open_run_outputs
+from test_round_instance_filtering import player_event_states_table
 
 PIPELINE_DIR = Path(__file__).resolve().parent.parent / "pipeline"
 
@@ -1312,6 +1326,321 @@ def test_marking_needs_the_silver_maps_and_their_build_time(lake):
         _mark(lake, _history_repository(), apply=True)
 
     assert _versions(lake) == before
+
+
+@pytest.mark.parametrize("table", ["dq_rejected_maps", "deferred_match_maps"])
+def test_a_retry_of_a_committed_marking_append_adds_nothing(lake, monkeypatch, table):
+    build_silver_history(lake, _history_maps())
+    real_write = deltalake.write_deltalake
+    failed = []
+
+    def commit_then_fail(target, data, **kwargs):
+        real_write(target, data, **kwargs)
+        if str(target).rstrip("/").endswith(table) and not failed:
+            failed.append(target)
+            raise OSError("connection lost after the commit")
+
+    monkeypatch.setattr(deltalake, "write_deltalake", commit_then_fail)
+
+    _mark(lake, _history_repository(), apply=True)
+
+    assert failed
+    assert len(lake.rows("dq_rejected_maps")) == len(HELD_HISTORY_MAPS)
+    assert len(lake.rows("deferred_match_maps")) == 3
+
+
+def test_a_grouped_evidence_relation_counts_the_silver_rows_it_stands_for():
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "CREATE TABLE economy (match_id BIGINT, map_partition BIGINT, round_num BIGINT, player_steam_id BIGINT, "
+        "player_name VARCHAR, player_clan_name VARCHAR, identity_row_count BIGINT)"
+    )
+    # A dominant clan needs 20 rows: these two stand for 20.
+    con.execute("INSERT INTO economy VALUES (1, 1, 2, 101, 'a', 'Alpha', 19), (1, 1, 3, 101, 'a', 'Alpha', 1)")
+
+    (player,) = collect_observed_players(con, {"economy_events": "economy"})[(1, 1)]
+
+    assert player.clan_names == ("Alpha",)
+    assert player.evidence["dominant_clan"]["total_count"] == 20
+
+
+# ---------------------------------------------------------------------------
+# Marking silver as the silver writers write it: every table it reads, with the writers' own columns
+# ---------------------------------------------------------------------------
+
+WRITTEN_DAY = date(2026, 4, 11)
+MAPPED_ID, KILLER_ID = 111, 222
+# One id per table that nothing else holds: it is found only when that table is read.
+PLANTER_ID, CARRIER_ID, DEFUSER_ID = 301, 302, 303
+ATTACKER_ID, FLASHER_ID, THROWER_ID, SHOOTER_ID, BUYER_ID = 304, 305, 306, 307, 308
+UNMAPPED_AT_BUILD = [
+    KILLER_ID,
+    PLANTER_ID,
+    CARRIER_ID,
+    DEFUSER_ID,
+    ATTACKER_ID,
+    FLASHER_ID,
+    THROWER_ID,
+    SHOOTER_ID,
+    BUYER_ID,
+]
+# The names and clans of the two players of the kill_events fixture, then of the ids above.
+PLAYERS = {
+    MAPPED_ID: ("killerA", "ClanA"),
+    KILLER_ID: ("killerB", "ClanB"),
+    **{steam_id: (f"nick{steam_id}", "ClanA") for steam_id in UNMAPPED_AT_BUILD[1:]},
+}
+WRITTEN_TABLES = (
+    "match_metadata",
+    "player_event_states",
+    "kill_events",
+    "damage_events",
+    "economy_events",
+    "flash_events",
+    "grenade_events",
+    "weapon_fire_events",
+    "bomb_pickup_drop_events",
+    "bomb_plant_events",
+    "bomb_defuses",
+)
+
+
+def _bronze_rows(template: pa.Table, *changes: dict) -> pa.Table:
+    """One row per entry of ``changes``: the first row of ``template`` with those values, in round 2 (identity
+    evidence does not count round 1)."""
+    table = template.take(pa.array([0] * len(changes)))
+    for name in ("round_num", *changes[0]):
+        index = table.schema.get_field_index(name)
+        field = table.schema.field(index)
+        values = [2 if name == "round_num" else change[name] for change in changes]
+        table = table.set_column(index, field, pa.array(values, type=field.type))
+    return table
+
+
+def _role(role: str, steam_id: int) -> dict:
+    name, clan = PLAYERS[steam_id]
+    return {f"{role}_steam_id": steam_id, f"{role}_name": name, f"{role}_clan_name": clan}
+
+
+POSITION = pa.struct([("x", pa.float64()), ("y", pa.float64()), ("z", pa.float64())])
+ORIGIN, ELSEWHERE = {"x": 0.0, "y": 0.0, "z": 0.0}, {"x": 100.0, "y": 100.0, "z": 0.0}
+
+
+def _event_table(columns: dict) -> pa.Table:
+    """A one-row bronze event table of the columns every event has and ``columns`` (name: (type, value))."""
+    every_event = {
+        "tick": (pa.int64(), 100),
+        "match_id": (pa.int64(), 1),
+        "map_partition": (pa.int64(), 1),
+        "match_date": (pa.date32(), WRITTEN_DAY),
+        "round_num": (pa.int64(), 2),
+        "round_start_count": (pa.int64(), 1),
+        "game_time": (pa.float64(), 10.0),
+        "round_start_tick": (pa.int64(), 0),
+    }
+    columns = {**every_event, **columns}
+    rows = {name: [value] for name, (_type, value) in columns.items()}
+    types = {name: column_type for name, (column_type, _value) in columns.items()}
+    _with_metadata_columns(rows, types, 1)
+    return arrow_table(rows, types)
+
+
+def _player_columns(role: str, steam_id: int) -> dict:
+    name, clan = PLAYERS[steam_id]
+    return {
+        f"{role}_steam_id": (pa.int64(), steam_id),
+        f"{role}_name": (pa.string(), name),
+        f"{role}_clan_name": (pa.string(), clan),
+        f"{role}_team": (pa.int64(), 2),
+    }
+
+
+def _bronze_event_tables() -> Dict[str, pa.Table]:
+    """Bronze of one map, with the columns the parser writes for each identity role."""
+    bomb_events = (("plant", PLANTER_ID), ("pickup", CARRIER_ID), ("defuse", DEFUSER_ID))
+    return {
+        "kill_events": _bronze_rows(build_kill_events_bronze_table(), {}),
+        "damage_events": _bronze_rows(
+            build_damage_events_bronze_table(), {**_role("attacker", ATTACKER_ID), **_role("victim", MAPPED_ID)}
+        ),
+        "economy_events": _bronze_rows(
+            build_economy_events_bronze_table(), {**_role("player", BUYER_ID), "item_type": 303}
+        ),
+        "bomb_events": _bronze_rows(
+            build_bomb_events_bronze_table(),
+            *({**_role("player", steam_id), "event_type": event_type} for event_type, steam_id in bomb_events),
+        ),
+        "flash_events": _event_table(
+            {
+                **_player_columns("flasher", FLASHER_ID),
+                **_player_columns("flashed", MAPPED_ID),
+                "flasher_pos": (POSITION, ORIGIN),
+                "flashed_pos": (POSITION, ELSEWHERE),
+                "flash_duration_raw": (pa.float64(), 2.5),
+            }
+        ),
+        "grenade_events": _event_table(
+            {
+                **_player_columns("thrower", THROWER_ID),
+                "projectile_id": (pa.int64(), 1),
+                "grenade_type": (pa.int64(), 1),
+                "throw_position": (POSITION, ORIGIN),
+                "explode_position": (POSITION, ELSEWHERE),
+            }
+        ),
+        "weapon_fire_events": _event_table(
+            {
+                **_player_columns("shooter", SHOOTER_ID),
+                "shooter_view_x": (pa.float64(), 0.0),
+                "shooter_view_y": (pa.float64(), 0.0),
+                "weapon_type": (pa.int64(), 303),
+                "weapon_class": (pa.int64(), 4),
+                "ammo_in_clip": (pa.int64(), 30),
+                "ammo_reserve": (pa.int64(), 90),
+            }
+        ),
+        "player_event_states": player_event_states_table(),
+    }
+
+
+def build_written_silver(lake: _Lake, root: Path) -> None:
+    """Silver of one map written by the silver entity pipelines, built when only ``MAPPED_ID`` had a player."""
+
+    def write(entity: str, bronze_root: Path) -> None:
+        config = make_local_config(bronze_root)
+        config.data_quality.clan_name_cleaning["enabled"] = False
+        con = duckdb.connect(":memory:")
+        register_identity_map_tables(
+            con,
+            [
+                {
+                    "match_id": 1,
+                    "map_partition": 1,
+                    "steam_id_64": steam_id,
+                    "hltv_player_id": steam_id if steam_id == MAPPED_ID else None,
+                }
+                for steam_id in PLAYERS
+            ],
+            [],
+        )
+        DUCKDB_PIPELINE_REGISTRY[entity](con, config).run(write_output=True, output_path=str(lake.silver_root))
+
+    events = root / "event_bronze"
+    tables = _bronze_event_tables()
+    for name, table in tables.items():
+        write_bronze_table(events, name, table)
+    write_authoritative_player_states(
+        events,
+        [
+            {
+                "match_id": 1,
+                "map_partition": 1,
+                "match_date": WRITTEN_DAY,
+                "player_name": name,
+                "clan_name": clan,
+                "steam_id_64": steam_id,
+            }
+            for steam_id, (name, clan) in PLAYERS.items()
+        ],
+    )
+    for name in tables:
+        write(name, events)
+    # Apart from the events: with bronze round_events beside them the writers would renumber their rounds.
+    rounds = root / "round_bronze"
+    write_bronze_table(rounds, "round_events", build_round_events_bronze_table())
+    write("match_metadata", rounds)
+
+
+class _RecordingConnection:
+    """A DuckDB connection that keeps the statements it was given."""
+
+    def __init__(self, con):
+        self.con = con
+        self.statements: List[str] = []
+
+    def execute(self, sql, *args):
+        self.statements.append(sql)
+        return self.con.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self.con, name)
+
+
+def _mark_written(lake: _Lake, repository, apply: bool = False, con=None) -> dict:
+    return mark_held_matches(
+        con or duckdb.connect(":memory:"),
+        repository,
+        lake.config,
+        str(lake.silver_root),
+        WRITTEN_DAY,
+        WRITTEN_DAY,
+        apply=apply,
+    )
+
+
+def test_marking_finds_the_blocking_ids_of_every_table_the_silver_writers_write(lake, tmp_path):
+    build_written_silver(lake, tmp_path)
+
+    report = _mark_written(lake, OverrideRepository(MAPPED_ID))
+
+    assert report["held_matches"] == [
+        {
+            "match_id": 1,
+            "match_date": "2026-04-11",
+            "map_partitions": [1],
+            "blocking_steam_ids": UNMAPPED_AT_BUILD,
+        }
+    ]
+    assert {entry["steam_id_64"]: entry["names"] for entry in report["blocking_ids"]} == {
+        steam_id: [PLAYERS[steam_id][0]] for steam_id in UNMAPPED_AT_BUILD
+    }
+
+
+def test_marking_reports_the_null_ids_of_written_silver_that_resolve_today(lake, tmp_path):
+    build_written_silver(lake, tmp_path)
+
+    report = _mark_written(lake, OverrideRepository(*PLAYERS))
+
+    assert report["held_matches"] == []
+    assert report["unfilled_maps"] == [
+        {"match_id": 1, "map_partition": 1, "match_date": "2026-04-11", "steam_ids": UNMAPPED_AT_BUILD}
+    ]
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_marking_reads_each_silver_table_from_the_lake_once(lake, tmp_path, apply):
+    build_written_silver(lake, tmp_path)
+    # Both tables that an apply appends to are there, with a row of another map.
+    _write_rejected(lake, (2, 1, WRITTEN_DAY, "mislabelled_map_name"))
+    other_map = {
+        "match_id": 2,
+        "map_partition": 1,
+        "match_date": WRITTEN_DAY,
+        "blocking_players": [],
+        "non_player_steam_ids": [],
+        "has_event_states": False,
+        "observed_players": [],
+        "written_at": BUILT,
+    }
+    write_deltalake(
+        str(lake.silver_root / "deferred_match_maps"),
+        pa.Table.from_pylist([other_map], schema=DEFERRED_MATCH_MAPS_SCHEMA),
+        partition_by=["match_date"],
+    )
+    con = _RecordingConnection(duckdb.connect(":memory:"))
+
+    _mark_written(lake, OverrideRepository(MAPPED_ID), apply=apply, con=con)
+
+    # Schema calls aside.
+    reads = [sql for sql in con.statements if "delta_scan(" in sql and not sql.startswith("DESCRIBE")]
+    # A temp table holds the rows; a view would read the lake again at every query of it.
+    assert all(sql.startswith("CREATE OR REPLACE TEMP TABLE") for sql in reads)
+    tables = (*WRITTEN_TABLES, "dq_rejected_maps", "deferred_match_maps")
+    assert {
+        table: sum(sql.count(f"delta_scan('{lake.silver_root}/{table}')") for sql in reads) for table in tables
+    } == {table: 1 for table in tables}
+    assert len(lake.rows("dq_rejected_maps")) == (2 if apply else 1)
+    assert len(lake.rows("deferred_match_maps")) == (2 if apply else 1)
 
 
 def test_a_read_only_identity_repository_applies_no_schema_and_opens_read_only_sessions(monkeypatch):
