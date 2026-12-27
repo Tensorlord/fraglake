@@ -12,6 +12,8 @@ Needs ``POSTGRES_TEST_DSN`` (see ``identity_postgres``).
 import csv
 import importlib.util
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
 
@@ -29,6 +31,9 @@ from cs_data_pipeline.identity_resolution import (  # noqa: E402
     PlayerResolution,
     PostgresIdentityRepository,
 )
+from cs_data_pipeline.identity_resolution.postgres_repository._sql import (  # noqa: E402
+    IDENTITY_WRITE_LOCK_SQL,
+)
 from tests.integration.identity_postgres import (  # noqa: E402
     POSTGRES_DSN,
     execute,
@@ -42,6 +47,7 @@ if not POSTGRES_DSN:
     pytest.skip("POSTGRES_TEST_DSN not set for integration tests", allow_module_level=True)
 
 STEAM_ID = "76561198990000008"
+SECOND_STEAM_ID = "76561198990000009"
 PLAYER = 100
 
 # Match ids run against the dates: the older match has the higher id.
@@ -186,6 +192,27 @@ def test_failed_backup_leaves_the_table_unchanged(dsn, repository):
 def test_apply_needs_a_backup(repository):
     with pytest.raises(ValueError, match="backup"):
         repository.repair_player_dictionary(apply=True)
+
+
+def test_apply_waits_for_a_writer_that_holds_the_write_lock(dsn, repository):
+    _stale_last_seen(repository, dsn, steam_ids=(STEAM_ID, SECOND_STEAM_ID))
+    # A parser or lake run part way through its write: it takes the two rows in the reverse of the repair's order.
+    touch = f"UPDATE {TABLE} SET updated_at = updated_at WHERE steam_id_64 = %s"
+    writer = psycopg2.connect(dsn)
+    try:
+        cursor = writer.cursor()
+        cursor.execute(IDENTITY_WRITE_LOCK_SQL)
+        cursor.execute(touch, (SECOND_STEAM_ID,))
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            repair = pool.submit(repository.repair_player_dictionary, apply=True, write_backup=lambda rows: None)
+            _wait_for_a_blocked_session(dsn)
+            cursor.execute(touch, (STEAM_ID,))
+            writer.commit()
+            repaired = repair.result()
+    finally:
+        writer.close()
+
+    assert {row.steam_id_64 for row in repaired.rows} == {STEAM_ID, SECOND_STEAM_ID}
 
 
 # --- rows the repair leaves alone ---------------------------------------------------
@@ -406,11 +433,22 @@ _STATE_COLUMNS = (
 )
 
 
-def _stale_last_seen(repository, dsn):
-    """A row whose state is that of OLDER although NEWER was observed later."""
+def _wait_for_a_blocked_session(dsn):
+    blocked = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    deadline = time.monotonic() + 10
+    while not rows(dsn, blocked):
+        assert time.monotonic() < deadline, "the repair never waited for the writer"
+        time.sleep(0.05)
 
-    _observe(repository, OLDER, nickname="oldnick", status=STATUS_CONFIRMED, source="silver_backfill", score=0.9)
-    _observe(repository, NEWER, nickname="newnick", status=STATUS_AUTO_CONFIDENT, source="parser_dag", score=0.95)
+
+def _stale_last_seen(repository, dsn, steam_ids=(STEAM_ID,)):
+    """Rows whose state is that of OLDER although NEWER was observed later."""
+
+    for steam_id in steam_ids:
+        _observe(repository, OLDER, steam_id=steam_id, nickname="oldnick", status=STATUS_CONFIRMED,
+                 source="silver_backfill", score=0.9)
+        _observe(repository, NEWER, steam_id=steam_id, nickname="newnick", status=STATUS_AUTO_CONFIDENT,
+                 source="parser_dag", score=0.95)
     execute(
         dsn,
         f"UPDATE {TABLE} SET last_seen_match_id = %s, last_seen_map_partition = 1,"
@@ -427,6 +465,7 @@ def _observe(
     repository,
     match_id,
     *,
+    steam_id=STEAM_ID,
     map_partition=1,
     source="parser_dag",
     hltv_player_id=PLAYER,
@@ -435,7 +474,7 @@ def _observe(
     score=0.9,
 ):
     player = PlayerResolution(
-        steam_id_64=STEAM_ID,
+        steam_id_64=steam_id,
         hltv_player_id=hltv_player_id,
         hltv_team_id=9100003,
         canonical_nickname=nickname,

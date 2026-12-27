@@ -8,6 +8,11 @@ Needs ``POSTGRES_TEST_DSN``: a Postgres 15+ server whose role may create databas
 Every test runs in a database of its own (``identity_postgres.identity_database``).
 """
 
+import contextlib
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+
 import pytest
 
 psycopg2 = pytest.importorskip("psycopg2")
@@ -43,6 +48,7 @@ if not POSTGRES_DSN:
     pytest.skip("POSTGRES_TEST_DSN not set for integration tests", allow_module_level=True)
 
 STEAM_ID = "76561198990000008"
+SECOND_STEAM_ID = "76561198990000009"
 TEAM_ID = 9100003
 
 # Match ids deliberately run against the dates: the older match has the higher id,
@@ -453,6 +459,44 @@ def test_mapping_ui_conflict_query_hides_manual_override_conflicts_unless_asked(
     rows = _rows(dsn, sql, params)
 
     assert sorted(row["observed_hltv_player_id"] for row in rows) == expected_observed_ids
+
+
+def test_maps_with_the_same_players_written_at_once_are_both_stored(dsn, repository):
+    # The maps of one match are resolved by parallel tasks, each listing the players in its own order.
+    # Each writer pauses after its first dictionary row, long enough for the other one to store its own.
+    both_hold_a_row = threading.Barrier(2)
+
+    class PausingCursor(psycopg2.extensions.cursor):
+        paused = False
+
+        def execute(self, sql, params=None):
+            super().execute(sql, params)
+            if not self.paused and "player_steam_identities AS stored" in sql:
+                self.paused = True
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    both_hold_a_row.wait(timeout=2)
+
+    concurrent = PostgresIdentityRepository(lambda: psycopg2.connect(dsn, cursor_factory=PausingCursor))
+    first = _player()
+    second = replace(_player(hltv_player_id=200, nickname="Lumen"), steam_id_64=SECOND_STEAM_ID)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writes = [
+            pool.submit(_observe, concurrent, NEWER, map_partition=partition, players=players)
+            for partition, players in ((1, [first, second]), (2, [second, first]))
+        ]
+        for write in writes:
+            write.result()
+
+    stored = _rows(
+        dsn,
+        "SELECT steam_id_64, last_seen_map_partition FROM identity_resolution.player_steam_identities"
+        " ORDER BY steam_id_64",
+    )
+    assert stored == [
+        {"steam_id_64": STEAM_ID, "last_seen_map_partition": 2},
+        {"steam_id_64": SECOND_STEAM_ID, "last_seen_map_partition": 2},
+    ]
 
 
 def _conflicts(dsn):

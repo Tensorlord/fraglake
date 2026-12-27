@@ -36,6 +36,7 @@ from ._common import (
     _json_dumps,
     _rollback,
 )
+from ._sql import IDENTITY_WRITE_LOCK_SQL
 from .observation_order import precedes_stored_sql, replaces_stored_sql
 
 
@@ -51,6 +52,7 @@ class ResultWriter(_CollaboratorBase):
         conn, should_close = self._connect()
         try:
             with _cursor(conn) as cur:
+                cur.execute(IDENTITY_WRITE_LOCK_SQL)
                 self._write_resolution_result_cur(cur, resolution_run_id, result, source)
             conn.commit()
         except Exception:

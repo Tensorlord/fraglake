@@ -330,8 +330,9 @@ _IDENTITY_STATUSES_SQL = (
 
 _RUN_STATUSES_SQL = "'running', 'completed', 'failed'"
 
-# Held to the end of the transaction that takes it. Lake runs of several date windows may run at once:
-# their schema setups and dictionary upserts would deadlock on the players and teams they share.
+# Held to the end of the transaction that takes it; every schema setup and dictionary write takes it.
+# Lake runs of several date windows, and parser tasks of several maps, may run at once: they would
+# deadlock on the players and teams they share.
 IDENTITY_WRITE_LOCK_SQL = f"SELECT pg_advisory_xact_lock(hashtext('{IDENTITY_SCHEMA}'));"
 
 
