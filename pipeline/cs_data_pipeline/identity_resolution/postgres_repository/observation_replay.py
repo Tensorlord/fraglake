@@ -39,6 +39,7 @@ from ._common import (
     _cursor,
     _rollback,
 )
+from ._sql import IDENTITY_WRITE_LOCK_SQL
 from .observation_order import (
     earliest_first_sql,
     newest_first_sql,
@@ -197,7 +198,9 @@ class ObservationReplayer(_CollaboratorBase):
         write_backup: BackupWriter | None,
     ) -> tuple[RepairedRow, ...]:
         steam_ids = sorted(row.steam_id_64 for row in repairs)
-        # Lock before reading the backup, so the backup is the state the replay changes.
+        # Lock before reading the backup, so the backup is the state the replay changes. The write lock
+        # comes first: a parser or lake run holding it takes these rows in its own order.
+        cur.execute(IDENTITY_WRITE_LOCK_SQL)
         cur.execute(
             f"SELECT steam_id_64 FROM {_TABLE} WHERE steam_id_64 = ANY(%s) "
             "ORDER BY steam_id_64 FOR UPDATE",
