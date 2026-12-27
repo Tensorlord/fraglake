@@ -1515,3 +1515,110 @@ def test_fault_injection_multi_match_outcome_modes_mixed_and_zero_success():
     assert best_effort_zero_success["failure_reason"] == (
         "Final outcome best_effort failed: no matches uploaded successfully."
     )
+
+
+def _flatten_demos_by_match(demos_by_match_id):
+    conf = {
+        "matches": [
+            {"match_id": match_id, "demos": demos} for match_id, demos in demos_by_match_id.items()
+        ]
+    }
+    return demo_batch_context.flatten_match_batches(demo_batch_context.normalize_match_batches(conf))
+
+
+def _demo(file_name, **fields):
+    return {"s3_key": f"2389331/{file_name}", **fields}
+
+
+@pytest.mark.parametrize(
+    "first, second, map_partition",
+    [
+        ("alpha-vs-bravo-m1-cache.dem", "alpha-vs-bravo-m1-dust2.dem", 1),
+        ("alpha-vs-bravo-m1-ancient.dem", "alpha-vs-bravo-m2mirage.dem", 1),
+        ("alpha-vs-bravo-m2-dust2.dem", "alpha-vs-bravo-m2-inferno.dem", 2),
+    ],
+)
+def test_reject_shared_map_partitions_rejects_both_demos_of_one_slice(first, second, map_partition):
+    demos = _flatten_demos_by_match({2389331: [_demo(first), _demo(second)]})
+
+    marked = demo_batch_context.reject_shared_map_partitions(demos)
+
+    assert len(marked) == 2
+    for demo in marked:
+        assert f"map_partition={map_partition}" in demo["rejection_reason"]
+        assert first in demo["rejection_reason"]
+        assert second in demo["rejection_reason"]
+
+
+def test_reject_shared_map_partitions_rejects_the_whole_match_and_keeps_other_matches():
+    demos = _flatten_demos_by_match(
+        {
+            2389331: [
+                _demo("alpha-vs-bravo-m1-cache.dem"),
+                _demo("alpha-vs-bravo-m1-dust2.dem"),
+                _demo("alpha-vs-bravo-m2-nuke.dem"),
+            ],
+            2389332: [
+                _demo("charlie-vs-delta-m1-cache.dem"),
+                _demo("charlie-vs-delta-m2-nuke.dem"),
+            ],
+        }
+    )
+
+    marked = demo_batch_context.reject_shared_map_partitions(demos)
+
+    assert [(demo["match_id"], "rejection_reason" in demo) for demo in marked] == [
+        (2389331, True),
+        (2389331, True),
+        (2389331, True),
+        (2389332, False),
+        (2389332, False),
+    ]
+
+
+def test_reject_shared_map_partitions_takes_the_explicit_partition_over_the_file_name():
+    demos = _flatten_demos_by_match(
+        {
+            2389331: [
+                _demo("alpha-vs-bravo-m1-ancient.dem"),
+                _demo("alpha-vs-bravo-m2mirage.dem", map_partition=2),
+            ]
+        }
+    )
+
+    marked = demo_batch_context.reject_shared_map_partitions(demos)
+
+    assert [demo["map_partition"] for demo in marked] == [1, 2]
+    assert all("rejection_reason" not in demo for demo in marked)
+
+
+def test_reject_shared_map_partitions_checks_an_explicit_partition():
+    demos = _flatten_demos_by_match(
+        {
+            2389331: [
+                _demo("alpha-vs-bravo-m1-ancient.dem"),
+                _demo("alpha-vs-bravo-m2-mirage.dem", map_partition=1),
+            ]
+        }
+    )
+
+    marked = demo_batch_context.reject_shared_map_partitions(demos)
+
+    assert all("map_partition=1" in demo["rejection_reason"] for demo in marked)
+
+
+@pytest.mark.parametrize("given", [None, "", 0, 80, "two"])
+def test_flatten_marks_no_explicit_map_partition_without_a_valid_one_in_the_conf(given):
+    demos = _flatten_demos_by_match({2389331: [_demo("alpha-vs-bravo-m2-mirage.dem", map_partition=given)]})
+
+    assert demos[0]["map_partition"] == 2
+    assert "explicit_map_partition" not in demos[0]
+
+
+def test_a_demo_without_a_result_keeps_its_explicit_map_partition():
+    demos = _flatten_demos_by_match({2389331: [_demo("alpha-vs-bravo-m2mirage.dem", map_partition=2)]})
+
+    summaries = demo_batch_context.summarize_match_map_results(demos, [])
+
+    failed = summaries[0]["failed_results"][0]
+    assert (failed["map_partition"], failed["explicit_map_partition"]) == (2, 2)

@@ -1220,6 +1220,7 @@ def _log_player_count_anomaly(
     match_key: Optional[int],
     dem_file_key: Optional[str],
     distinct_players: List[str],
+    explicit_map_partition: Optional[int] = None,
 ) -> None:
     """Persist player count anomalies when a cleaned map contains >10 unique players."""
     distinct_count = len(distinct_players)
@@ -1243,8 +1244,16 @@ def _log_player_count_anomaly(
         map_partition = None
         map_name = None
         if dem_file_key:
-            map_partition = _extract_map_partition(dem_file_key)
-            map_name = _extract_map_info_from_filename(dem_file_key).get("map_name")
+            # HLTV's map list names the map only for a given partition; without one the file name alone does.
+            map_info = _extract_map_info_from_filename(
+                dem_file_key,
+                maps_played=(
+                    None if explicit_map_partition is None else _load_maps_played_for_match(match_id)
+                ),
+                explicit_map_partition=explicit_map_partition,
+            )
+            map_partition = map_info.get("map_partition")
+            map_name = map_info.get("map_name")
         hook.run(
             insert_query,
             parameters=(
@@ -1273,6 +1282,7 @@ def _log_player_count_anomaly(
 def _extract_map_info_from_filename(
     dem_file_s3_key: str,
     maps_played: Optional[Any] = None,
+    explicit_map_partition: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Extract map information from .dem filename.
 
@@ -1282,11 +1292,17 @@ def _extract_map_info_from_filename(
 
     Args:
         dem_file_s3_key: Filename of .dem file
+        maps_played: HLTV's map list, for a name without a readable map
+        explicit_map_partition: partition given in the run conf; replaces the file name's map number
 
     Returns:
         Dict with map_name and map_partition
     """
-    resolved = resolve_demo_map_info(dem_file_s3_key, maps_played=maps_played)
+    resolved = resolve_demo_map_info(
+        dem_file_s3_key,
+        maps_played=maps_played,
+        explicit_map_partition=explicit_map_partition,
+    )
     if resolved.source == "hltv_maps_played":
         logger.warning(
             "Resolved demo map_name via HLTV maps_played fallback: file=%s extracted_token=%s "
@@ -1701,10 +1717,12 @@ def enrich_and_clean_parquet_with_postgres(
         logical_date = datetime.utcnow()
     ingest_date = logical_date.date()
     resolved_match_date = _resolve_match_date(match_metadata, logical_date)
+    explicit_map_partition = actual_conversion_result.get("explicit_map_partition")
     map_name = (
         _extract_map_info_from_filename(
             dem_file_key,
             maps_played=_maps_played_from_match_metadata(match_metadata),
+            explicit_map_partition=explicit_map_partition,
         ).get("map_name")
         if dem_file_key
         else None
@@ -1827,6 +1845,7 @@ def enrich_and_clean_parquet_with_postgres(
                 match_key=match_key,
                 dem_file_key=dem_file_key,
                 distinct_players=distinct_players,
+                explicit_map_partition=explicit_map_partition,
             )
 
     logger.info("Coach cleanup summary: %s", removal_stats)
@@ -2266,6 +2285,7 @@ def update_processing_ops_success_s3(
     map_info = _extract_map_info_from_filename(
         dem_file_key,
         maps_played=_load_maps_played_for_match(match_id),
+        explicit_map_partition=parse_result.get("explicit_map_partition"),
     )
 
     # Prepare upsert data
@@ -2464,6 +2484,9 @@ def update_processing_ops_failure_s3(
     map_info = _extract_map_info_from_filename(
         dem_file_key,
         maps_played=_load_maps_played_for_match(match_id),
+        explicit_map_partition=(
+            failed_demo.get("explicit_map_partition") if isinstance(failed_demo, dict) else None
+        ),
     )
 
     # Prepare error message

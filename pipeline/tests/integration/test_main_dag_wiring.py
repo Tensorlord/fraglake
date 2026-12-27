@@ -253,6 +253,7 @@ def _install_main_dag_graph_stubs(*, real_batch_context: bool = False) -> None:
     batch_context_module.normalize_match_batches = lambda *args, **kwargs: []
     batch_context_module.flatten_match_batches = lambda *args, **kwargs: []
     batch_context_module.force_reprocess_requested = lambda *args, **kwargs: False
+    batch_context_module.reject_shared_map_partitions = lambda demos: list(demos)
     batch_context_module.every_demo_already_processed = lambda *args, **kwargs: False
     batch_context_module.group_demos_by_match_id = lambda *args, **kwargs: []
     batch_context_module.enforce_run_fanout_guardrails = lambda *args, **kwargs: {
@@ -469,8 +470,8 @@ def test_parser_input_bases_unset_fails_naming_the_variable(monkeypatch):
 _PAYLOAD = {
     "match_id": 2389331,
     "demos": [
-        {"demo_local_path": "/data/demos/2389331-map1.dem"},
-        {"demo_local_path": "/data/demos/2389331-map2.dem"},
+        {"demo_local_path": "/data/demos/2389331-m1.dem"},
+        {"demo_local_path": "/data/demos/2389331-m2.dem"},
     ],
 }
 
@@ -511,8 +512,8 @@ def _task_function(module, task_id):
     return module.cs2_demo_processing_dag_databricks.get_task(task_id).kwargs["function"]
 
 
-def _prepare_batch_context(module):
-    dag_run = types.SimpleNamespace(conf=_PAYLOAD)
+def _prepare_batch_context(module, conf=_PAYLOAD):
+    dag_run = types.SimpleNamespace(conf=conf)
     return _task_function(module, "prepare_batch_context")(dag_run=dag_run)
 
 
@@ -534,14 +535,14 @@ def _merge_inputs(module, grouped_results, batch_context):
 def test_main_dag_run_with_every_demo_already_processed_skips_the_work_and_passes(monkeypatch, outcome_mode):
     module = _import_main_dag_with_batch_context(
         monkeypatch,
-        processed_dem_file_keys=["2389331-map1.dem", "2389331-map2.dem"],
+        processed_dem_file_keys=["2389331-m1.dem", "2389331-m2.dem"],
     )
     monkeypatch.setattr(module, "FINAL_OUTCOME_MODE", outcome_mode)
 
     batch_context = _prepare_batch_context(module)
 
     assert batch_context["demos"] == []
-    assert batch_context["skipped_dem_file_keys"] == ["2389331-map1.dem", "2389331-map2.dem"]
+    assert batch_context["skipped_dem_file_keys"] == ["2389331-m1.dem", "2389331-m2.dem"]
     with pytest.raises(module.AirflowSkipException):
         _task_function(module, "collect_batch_demos_for_mapping")(batch_context)
     with pytest.raises(module.AirflowSkipException):
@@ -552,17 +553,97 @@ def test_main_dag_run_with_every_demo_already_processed_skips_the_work_and_passe
 @pytest.mark.integration
 @pytest.mark.parametrize("outcome_mode", ["best_effort", "strict"])
 def test_main_dag_run_with_one_new_demo_that_fails_still_fails(monkeypatch, outcome_mode):
-    module = _import_main_dag_with_batch_context(monkeypatch, processed_dem_file_keys=["2389331-map1.dem"])
+    module = _import_main_dag_with_batch_context(monkeypatch, processed_dem_file_keys=["2389331-m1.dem"])
     monkeypatch.setattr(module, "FINAL_OUTCOME_MODE", outcome_mode)
     batch_context = _prepare_batch_context(module)
     demos = _task_function(module, "collect_batch_demos_for_mapping")(batch_context)
-    assert [demo["dem_file_key"] for demo in demos] == ["2389331-map2.dem"]
+    assert [demo["dem_file_key"] for demo in demos] == ["2389331-m2.dem"]
     grouped_results = module.summarize_match_map_results(demos, [])
 
     with pytest.raises(module.AirflowFailException, match="No successful map outputs"):
         _merge_inputs(module, grouped_results, batch_context)
     with pytest.raises(module.AirflowFailException, match="Final outcome"):
         _emit_summary(module, grouped_results, batch_context)
+
+
+_SHARED_PARTITION_PAYLOAD = {
+    "matches": [
+        {
+            "match_id": 2389331,
+            "demos": [
+                {"demo_local_path": "/data/demos/alpha-vs-bravo-m1-ancient.dem"},
+                {"demo_local_path": "/data/demos/alpha-vs-bravo-m2mirage.dem"},
+            ],
+        },
+        {
+            "match_id": 2389332,
+            "demos": [{"demo_local_path": "/data/demos/charlie-vs-delta-m1-nuke.dem"}],
+        },
+    ]
+}
+
+
+@pytest.mark.integration
+def test_main_dag_fails_the_demos_of_a_match_with_a_shared_map_partition_without_parsing(monkeypatch):
+    module = _import_main_dag_with_batch_context(monkeypatch)
+
+    demos = _prepare_batch_context(module, _SHARED_PARTITION_PAYLOAD)["demos"]
+
+    assert [(demo["match_id"], "rejection_reason" in demo) for demo in demos] == [
+        (2389331, True),
+        (2389331, True),
+        (2389332, False),
+    ]
+
+    # The demo files do not exist: a rejected demo is not looked for, let alone parsed.
+    parser_context = _task_function(module, "prepare_parser_context")({**demos[0], "match_key": 7})
+    parser_result = _task_function(module, "parse_parser_output")(parser_context_value=parser_context)
+
+    assert "-input" not in parser_context["parser_bash_command"]
+    assert parser_result["success"] is False
+    assert parser_result["error_message"] == demos[0]["rejection_reason"]
+    assert (parser_result["match_id"], parser_result["match_key"], parser_result["map_partition"]) == (2389331, 7, 1)
+    assert parser_result["parquet_files"] == []
+
+
+@pytest.mark.integration
+def test_main_dag_rejects_a_new_demo_sharing_the_map_partition_of_a_processed_one(monkeypatch):
+    module = _import_main_dag_with_batch_context(
+        monkeypatch, processed_dem_file_keys=["alpha-vs-bravo-m1-ancient.dem"]
+    )
+
+    demos = _prepare_batch_context(module, _SHARED_PARTITION_PAYLOAD)["demos"]
+
+    assert [(demo["dem_file_key"], "rejection_reason" in demo) for demo in demos] == [
+        ("alpha-vs-bravo-m2mirage.dem", True),
+        ("charlie-vs-delta-m1-nuke.dem", False),
+    ]
+
+
+@pytest.mark.integration
+def test_main_dag_carries_a_given_map_partition_to_the_success_status_payload(monkeypatch, tmp_path):
+    module = _import_main_dag_with_batch_context(monkeypatch)
+    demo_path = tmp_path / "alpha-vs-bravo-m2mirage.dem"
+    demo_path.write_bytes(b"demo")
+    monkeypatch.setenv("PARSER_ALLOWED_INPUT_BASES", str(tmp_path))
+    monkeypatch.setattr(module, "PARSER_LOCAL_BASE_DIR", str(tmp_path / "staging"))
+    conf = {"match_id": 2389331, "demos": [{"demo_local_path": str(demo_path), "map_partition": 2}]}
+
+    demo = _prepare_batch_context(module, conf)["demos"][0]
+    parser_context = _task_function(module, "prepare_parser_context")({**demo, "match_key": 7})
+    staging_dir = Path(parser_context["local_parquet_path"])
+    for name in module.PARSER_REQUIRED_PARQUET_FILES:
+        (staging_dir / name).write_bytes(b"PAR1")
+    (staging_dir / "_parser_exit_code.txt").write_text("0", encoding="utf-8")
+    parser_result = _task_function(module, "parse_parser_output")(parser_context_value=parser_context)
+    grouped_results = module.summarize_match_map_results([demo], [parser_result])
+    bundle = module.build_status_update_payload_bundle(
+        grouped_results=grouped_results,
+        upload_results={"match_id": 2389331, "success": True, "uploaded_files": ["kill_events"]},
+    )
+
+    status_result = bundle["success_payloads"][0]["parse_result"]
+    assert (status_result["map_partition"], status_result["explicit_map_partition"]) == (2, 2)
 
 
 @pytest.mark.integration

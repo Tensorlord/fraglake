@@ -14,6 +14,8 @@ Write contract:
   slice instead of duplicating it.
 - Physical Delta partitioning is `match_date` only.
 - `match_id` and `map_partition` remain regular columns for downstream filtering.
+- A match in which two demos resolve to one `map_partition` is not parsed: each of
+  its demos fails with the reason, and the other matches of the run go on.
 """
 
 from __future__ import annotations
@@ -69,10 +71,12 @@ from tasks.demo_batch_context import (
     normalize_match_batches,
     filter_unprocessed_demos,
     partition_split_routed_status_updates,
+    reject_shared_map_partitions,
     summarize_multi_match_run_outcomes,
     summarize_match_map_results,
 )
 from tasks.parser_payload_contract import (
+    build_main_parser_failure_payload,
     evaluate_main_parser_output_payload as evaluate_main_parser_payload_contract,
     parse_parser_version_output,
 )
@@ -123,6 +127,8 @@ PARSER_QUEUE = os.getenv("CS2_DEMO_DEFAULT_QUEUE", "demo_parsing")
 UPLOAD_QUEUE = os.getenv("CS2_DEMO_UPLOAD_QUEUE", "demo_upload")
 PARSER_BINARY = os.getenv("PARSER_BINARY_PATH", "/opt/airflow/parsers/parser.exe")
 _PARSER_VERSION_PROBE_TIMEOUT_SECONDS = 10
+# The mapped parser task of a rejected demo still runs: a failed instance would stop the whole batch.
+_REJECTED_DEMO_PARSER_COMMAND = "echo 'Demo rejected before parsing: the parser is not run'"
 PARSER_LOCAL_BASE_DIR = os.getenv(
     "PARSER_LOCAL_BASE_DIR",
     "/opt/airflow/CS_data_pipeline/temp/demo_parsing",
@@ -556,6 +562,9 @@ def cs2_demo_processing_databricks_pipeline():
             seen_dem_keys.add(dedupe_key)
             deduped.append(demo)
 
+        # Before the processed filter: a new demo must not replace the slice of an already processed one.
+        deduped = reject_shared_map_partitions(deduped)
+
         hook = get_postgres_hook()
         unprocessed_demos: List[Dict[str, Any]] = []
         skipped_dem_file_keys: List[str] = []
@@ -596,6 +605,9 @@ def cs2_demo_processing_databricks_pipeline():
                 "demos": [],
                 "skipped_dem_file_keys": skipped_dem_file_keys,
             }
+
+        for reason in sorted({demo["rejection_reason"] for demo in unprocessed_demos if "rejection_reason" in demo}):
+            logger.error("%s", reason)
 
         guardrail_snapshot = enforce_run_fanout_guardrails(
             unprocessed_demos,
@@ -755,6 +767,25 @@ def cs2_demo_processing_databricks_pipeline():
         if not dem_file_key:
             raise ValueError("Unable to resolve dem_file_key for parser context")
         map_partition = normalize_demo_map_partition(demo.get("map_partition"), dem_file_key)
+        explicit_map_partition = (
+            {"explicit_map_partition": demo["explicit_map_partition"]} if "explicit_map_partition" in demo else {}
+        )
+
+        rejection_reason = demo.get("rejection_reason")
+        if rejection_reason:
+            logger.error("Not parsing dem_file_key=%s: %s", dem_file_key, rejection_reason)
+            return {
+                "match_id": match_id_value,
+                "match_key": match_key_value,
+                "dem_file_key": dem_file_key,
+                "map_partition": map_partition,
+                **explicit_map_partition,
+                "demo_local_path": demo_local_path,
+                "s3_key": s3_key,
+                "local_parquet_path": "",
+                "parser_bash_command": _REJECTED_DEMO_PARSER_COMMAND,
+                "rejection_reason": rejection_reason,
+            }
 
         parser_mode = "local"
         if not demo_local_path and s3_key:
@@ -861,6 +892,7 @@ def cs2_demo_processing_databricks_pipeline():
             "match_key": match_key_value,
             "dem_file_key": dem_file_key,
             "map_partition": map_partition,
+            **explicit_map_partition,
             "parser_bash_command": parser_bash_command,
             # The parse_demo BashOperator consumes parser_bash_command
             # downstream of this task (after any max_active_tis queue wait), so
@@ -909,6 +941,9 @@ def cs2_demo_processing_databricks_pipeline():
         logger.info("="*80)
         logger.info("PARSE_PARSER_OUTPUT TASK STARTED")
         logger.info("="*80)
+        rejection_reason = parser_context_value.get("rejection_reason")
+        if rejection_reason:
+            return build_main_parser_failure_payload(parser_context_value, rejection_reason)
         minimal_result = evaluate_parser_output_payload(
             parser_context_value,
             parser_outputs_include_parquet=_parser_outputs_include_parquet(),

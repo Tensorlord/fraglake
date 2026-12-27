@@ -127,12 +127,17 @@ def extract_demo_map_partition(dem_file_key: Any) -> int:
 def resolve_demo_map_info(
     dem_file_key: Any,
     maps_played: Optional[Any] = None,
+    *,
+    explicit_map_partition: Optional[int] = None,
 ) -> DemoMapInfo:
     """Resolve canonical map metadata from filename, then HLTV maps_played.
 
     Filename extraction only trusts tokens following a valid map marker
     (for example ``-m1-``). If that token is invalid, HLTV ``maps_played``
-    is used only when the map partition is known.
+    is used only when the map partition is known. ``explicit_map_partition``
+    is a partition given by the caller: it replaces the file name's marker and
+    picks the ``maps_played`` entry, also when the name has no marker. A map
+    token after the marker still names the map.
     """
     base_name = _demo_basename(dem_file_key)
     stem = re.sub(r"\.dem$", "", base_name, flags=re.IGNORECASE)
@@ -140,20 +145,26 @@ def resolve_demo_map_info(
 
     map_partition = DEFAULT_MAP_PARTITION
     extracted_token = None
+    canonical = None
     marker_found = marker is not None
     if marker_found:
         map_partition, marker_index, tokens = marker
         extracted_token = _extract_token_after_marker(tokens, marker_index)
         canonical = canonicalize_map_name(extracted_token)
-        if canonical:
-            return DemoMapInfo(
-                map_name=canonical,
-                map_partition=map_partition,
-                source="filename",
-                extracted_token=extracted_token,
-            )
 
-    fallback_token = _map_from_maps_played(maps_played, map_partition if marker_found else None)
+    if explicit_map_partition is not None:
+        map_partition = explicit_map_partition
+
+    if marker_found and canonical:
+        return DemoMapInfo(
+            map_name=canonical,
+            map_partition=map_partition,
+            source="filename",
+            extracted_token=extracted_token,
+        )
+
+    partition_known = marker_found or explicit_map_partition is not None
+    fallback_token = _map_from_maps_played(maps_played, map_partition if partition_known else None)
     fallback_canonical = canonicalize_map_name(fallback_token)
     if fallback_canonical:
         return DemoMapInfo(
