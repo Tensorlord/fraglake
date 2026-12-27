@@ -2,8 +2,8 @@
 
 A Go command-line parser that turns a Counter-Strike 2 demo (`.dem`) into raw, event-level Parquet tables: the **bronze** input of the CS2 data platform. It is built on [demoinfocs-golang v5](https://github.com/markus-wa/demoinfocs-golang) and deliberately does one thing: record what happened in the demo, with the game's own values, and leave every interpretation to later layers.
 
-- Language and toolchain: Go 1.24.5, `demoinfocs-golang/v5` v5.3.0, `xitongsys/parquet-go` v1.6.2 (see `go.mod`).
-- Current build identity: `version=v1.2.0`, `schema_version=bronze_parser_v1.1` (defaults in `cmd/bronze_parser/main.go`; release builds override them with `-ldflags`).
+- Language and toolchain: Go 1.24.5, `demoinfocs-golang/v5` v5.3.0 built from [a fork with one fix](https://github.com/Tensorlord/demoinfocs-golang) (`replace` in `go.mod`), `xitongsys/parquet-go` v1.6.2 (see `go.mod`).
+- Current build identity: `version=v1.2.1`, `schema_version=bronze_parser_v1.1` (defaults in `cmd/bronze_parser/main.go`; release builds override them with `-ldflags`).
 - Status: used in production by the Airflow ingestion DAGs ([`../pipeline/README.md`](../pipeline/README.md)).
 
 ## Where it fits

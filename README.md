@@ -46,7 +46,7 @@ The layer rule: **bronze records what happened, silver decides what it means, go
 
 | Area | Technology |
 |---|---|
-| Parser | Go 1.24.5, demoinfocs-golang v5.3.0, parquet-go; static `scratch` container image |
+| Parser | Go 1.24.5, demoinfocs-golang v5.3.0 (fork with one fix), parquet-go; static `scratch` container image |
 | Orchestration | Apache Airflow 3.0.2 (LocalExecutor) in Docker containers; `platform_release` delivery, `lake_runs` batch runs |
 | Lake | Delta Lake on S3-compatible object storage; delta-rs (`deltalake`), PyArrow |
 | Silver | Python 3.12, DuckDB 1.5.5, YAML-configured pipeline (PySpark code is legacy) |

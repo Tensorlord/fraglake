@@ -199,6 +199,22 @@ def _read_parquet_row_count(path: Path) -> int:
         raise RuntimeError(f"could not read parquet metadata for {path.name}: {exc}") from exc
 
 
+def _has_no_decided_round(round_events_path: Path) -> bool:
+    """True when the round table holds no round that ended with a winner (team code 2 or 3).
+
+    A table that cannot be read gives False: the checksum and row-count validation name the file.
+    """
+    if round_events_path.stat().st_size == 0:
+        return True
+    import pyarrow.parquet as pq
+
+    try:
+        winners = pq.read_table(round_events_path, columns=["winner_team"])["winner_team"].to_pylist()
+    except Exception:  # pyarrow raises several types for a damaged file
+        return False
+    return not any(winner in (2, 3) for winner in winners)
+
+
 def _build_main_parser_success_payload(
     parser_context: Dict[str, Any],
     *,
@@ -304,6 +320,15 @@ def _validate_main_parser_manifest_payload(
                 "Parser manifest/file mismatch - required or listed Parquet files are "
                 f"missing on disk: {missing_on_disk}"
             ),
+        )
+        payload.update(manifest_fields)
+        return payload
+
+    round_events_path = Path(local_staging_dir) / "round_events.parquet"
+    if round_events_path.is_file() and _has_no_decided_round(round_events_path):
+        payload = build_main_parser_failure_payload(
+            parser_context,
+            "Demo recording is incomplete: no round finished before it ends",
         )
         payload.update(manifest_fields)
         return payload

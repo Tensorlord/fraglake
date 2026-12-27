@@ -9,6 +9,7 @@ require (
 	github.com/markus-wa/godispatch v1.4.1
 	github.com/xitongsys/parquet-go v1.6.2
 	github.com/xitongsys/parquet-go-source v0.0.0-20241021075129-b732d2ac9c9b
+	google.golang.org/protobuf v1.36.11
 )
 
 require (
@@ -28,5 +29,6 @@ require (
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
 	golang.org/x/exp v0.0.0-20250408133849-7e4ce0ab07d0 // indirect
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect
-	google.golang.org/protobuf v1.36.11 // indirect
 )
+
+replace github.com/markus-wa/demoinfocs-golang/v5 => github.com/Tensorlord/demoinfocs-golang/v5 v5.3.1-0.20261226204417-38dd70da9a40

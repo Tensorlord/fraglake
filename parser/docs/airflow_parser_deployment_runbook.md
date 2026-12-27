@@ -69,8 +69,8 @@ sudo bash -c '
   export AWS_ACCESS_KEY_ID="$OVH_S3_ACCESS_KEY_ID" \
          AWS_SECRET_ACCESS_KEY="$OVH_S3_SECRET_ACCESS_KEY"
   python3 install_parser_release.py \
-    --version v1.2.0 \
-    --expected-sha256 "<sha256 of bronze_parser_v1.2.0_linux_amd64>" \
+    --version v1.2.1 \
+    --expected-sha256 "<sha256 of bronze_parser_v1.2.1_linux_amd64>" \
     --dest /opt/cs-platform/parsers/parser.exe \
     --endpoint-url "$OVH_S3_ENDPOINT_URL" \
     --bucket "$OVH_S3_BUCKET" \
@@ -89,7 +89,7 @@ On a workstation with local-MinIO access (legacy layout):
 
 ```bash
 python pipeline/scripts/install_parser_release.py \
-  --version v1.2.0 --expected-sha256 "<sha256 of bronze_parser_v1.2.0_linux_amd64>" \
+  --version v1.2.1 --expected-sha256 "<sha256 of bronze_parser_v1.2.1_linux_amd64>" \
   --dest pipeline/parsers/parser.exe \
   --endpoint-url http://127.0.0.1:9000 \
   --bucket example-parser-artifacts --release-root releases
@@ -114,10 +114,10 @@ docker exec "$AIRFLOW_WORKER" test -x "$PARSER_BINARY_PATH"
 docker exec "$AIRFLOW_WORKER" "$PARSER_BINARY_PATH" --version
 ```
 
-Expected `--version` output for release v1.2.0 includes:
+Expected `--version` output for release v1.2.1 includes:
 
 ```text
-version=v1.2.0
+version=v1.2.1
 schema_version=bronze_parser_v1.1
 ```
 

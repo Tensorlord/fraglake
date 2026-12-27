@@ -29,7 +29,7 @@ import (
 )
 
 var (
-	version       = "v1.2.0"
+	version       = "v1.2.1"
 	commit        = "unknown"
 	buildDate     = "unknown"
 	schemaVersion = "bronze_parser_v1.1"
