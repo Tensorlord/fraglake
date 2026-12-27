@@ -211,6 +211,7 @@ python -m pytest -q -rs \
   tests/unit/test_duplicate_demo_check.py \
   tests/unit/test_merge_split_quarantine_to_bronze.py \
   tests/unit/test_dag_parser_failure_payload.py \
+  tests/unit/test_parser_payload_contract.py \
   tests/unit/test_install_parser_release.py \
   tests/unit/test_demo_parquet_optimization.py \
   tests/unit/test_pipeline_s3_client_config.py \

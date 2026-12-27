@@ -124,6 +124,8 @@ Split demos (a map recorded in several files) use a stricter sibling DAG, `cs2_d
 
 - Historical bronze contains known defects (rounded Steam ids in batches ingested between early February and mid April 2026, restarts and restores inside the row stream, some wrongly numbered rounds, some foreign or duplicate demos). The audit is internal; do not treat any bronze table as already clean.
 - `ammo_in_clip` of bronze rows written by parser v1.1.0 and older is one round less than the true count (and `4294967295` for an empty magazine); from v1.2.0 it is the true count ([parser contract](../../parser/docs/bronze_parser_v1_contract.md#magazine-ammunition-ammo_in_clip)). Bronze is not rewritten.
+- Parser v1.2.0 and older could put a player's data under another player, or drop the player, in some demos (a CS2 string-table defect of demoinfocs-golang v5.3.0); v1.2.1 builds against a fork with the fix. Bronze is not rewritten.
+- A demo that ends before any round finishes is refused at landing with `Demo recording is incomplete: no round finished before it ends`.
 - Coach rows are removed by a nickname prefix convention, so coaches with other naming are only caught later, by silver's non-player detection.
 - The duplicate check and the status table cannot make two truly simultaneous runs of the same game safe; silver is the second line of defence.
 - Some module names (`*_databricks*`) and the JSON conversion tasks are leftovers of earlier migrations and are not part of the current production path.

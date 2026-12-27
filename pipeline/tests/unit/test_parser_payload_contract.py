@@ -109,7 +109,7 @@ def test_evaluate_main_parser_output_payload_success_uses_parser_manifest(tmp_pa
     kill_path = staging_dir / "kill_events.parquet"
     round_path = staging_dir / "round_events.parquet"
     _write_parquet(kill_path, [1, 2, 3])
-    _write_parquet(round_path, [4])
+    pq.write_table(pa.table({"winner_team": pa.array([3], type=pa.int32())}), round_path)
     (staging_dir / "_parser_exit_code.txt").write_text("0", encoding="utf-8")
     manifest_path = _write_manifest(
         staging_dir,
@@ -645,3 +645,60 @@ def test_parse_parser_version_output_empty_or_non_string_returns_empty():
     assert contract.parse_parser_version_output("") == {}
     assert contract.parse_parser_version_output(None) == {}
     assert contract.parse_parser_version_output("   \n   ") == {}
+
+
+def _evaluate_recording(staging_dir: Path, winners: list[int]):
+    """A parsed demo whose flash table is empty (0 bytes), with one round row per winner code."""
+    pq.write_table(pa.table({"winner_team": pa.array(winners, type=pa.int32())}), staging_dir / "round_events.parquet")
+    (staging_dir / "flash_events.parquet").write_bytes(b"")
+    files = ["round_events.parquet", "flash_events.parquet"]
+    _write_manifest(staging_dir, files=files, row_counts={"round_events.parquet": len(winners), "flash_events.parquet": 0})
+    return contract.evaluate_main_parser_output_payload(
+        {"local_parquet_path": str(staging_dir), "match_id": 2401328},
+        parser_outputs_include_parquet=True,
+        required_parquet_files=files,
+        sleep_seconds=0,
+    )
+
+
+def test_recording_without_a_finished_round_is_rejected_with_the_reason(tmp_path: Path):
+    payload = _evaluate_recording(tmp_path, [0, 0])
+
+    assert payload["success"] is False
+    assert payload["error_message"] == "Demo recording is incomplete: no round finished before it ends"
+
+
+def _evaluate_round_table(staging_dir: Path, content: bytes | None = None, winners: list[int] | None = None):
+    """A parsed demo that is only its round table: the given bytes, or one row per winner code."""
+    path = staging_dir / "round_events.parquet"
+    if winners is None:
+        path.write_bytes(content)
+    else:
+        pq.write_table(pa.table({"winner_team": pa.array(winners, type=pa.int32())}), path)
+    _write_manifest(staging_dir, files=[path.name], row_counts={path.name: len(winners or [0])})
+    return contract.evaluate_main_parser_output_payload(
+        {"local_parquet_path": str(staging_dir), "match_id": 2401328},
+        parser_outputs_include_parquet=True,
+        required_parquet_files=[path.name],
+        sleep_seconds=0,
+    )
+
+
+@pytest.mark.parametrize("winners", [[3, 0], [0, 2]])
+def test_recording_with_one_finished_round_of_either_side_is_accepted(tmp_path: Path, winners):
+    assert _evaluate_round_table(tmp_path, winners=winners)["success"] is True
+
+
+def test_empty_round_table_is_rejected_as_an_incomplete_recording(tmp_path: Path):
+    payload = _evaluate_round_table(tmp_path, content=b"")
+
+    assert payload["success"] is False
+    assert payload["error_message"] == "Demo recording is incomplete: no round finished before it ends"
+
+
+def test_damaged_round_table_is_a_failure_that_names_the_file(tmp_path: Path):
+    payload = _evaluate_round_table(tmp_path, content=b"PAR1 truncated")
+
+    assert payload["success"] is False
+    assert "round_events.parquet" in payload["error_message"]
+    assert "incomplete" not in payload["error_message"]
