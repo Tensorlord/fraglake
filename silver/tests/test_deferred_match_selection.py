@@ -369,6 +369,27 @@ def test_the_marking_command_is_a_dry_run_unless_apply_is_given(tmp_path, monkey
         assert not DeltaTable.is_deltatable(str(tmp_path / "silver" / table)), table
 
 
+def test_the_marking_command_reuses_object_store_connections(tmp_path, monkeypatch, capsys):
+    build_silver_history(_Lake(tmp_path), _three_map_match_and_a_clean_match())
+    config = _write_config(tmp_path, defer=True)
+    repository = OverrideRepository(*TEAM_A, *TEAM_B)
+    monkeypatch.setattr(
+        identity_resolution, "build_identity_repository", lambda _config, **_options: (repository, {})
+    )
+    reuse = []
+    mark = held_match_marking.mark_held_matches
+
+    def recording(con, *args, **kwargs):
+        reuse.append(con.execute("SELECT current_setting('httpfs_connection_caching')").fetchone()[0])
+        return mark(con, *args, **kwargs)
+
+    monkeypatch.setattr(held_match_marking, "mark_held_matches", recording)
+
+    _run_marking(config, tmp_path, capsys)
+
+    assert reuse == [True]
+
+
 @pytest.mark.parametrize(
     "defer, message",
     [
