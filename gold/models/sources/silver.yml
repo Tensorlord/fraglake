@@ -14,7 +14,8 @@ sources:
     # (gold_layer, Evidence dashboards, CS_ML). See docs/silver_consolidation.md.
     schema: silver
     # ---------------------------------------------------------------------------
-    # The ONE definition of where gold reads silver. dbt-duckdb formats
+    # Where the `silver` source (legacy models) reads silver; the gold_v2 prefetch takes the location
+    # from gold_pipeline/duckdb_paths.py or --silver-source-dir. dbt-duckdb formats
     # a source's meta.external_location with the source's meta and name fields, and
     # table-level meta inherits from this source-level meta, so every table below
     # resolves to delta_scan('<silver_path>/<table>'). The bucket is the required

@@ -7,7 +7,7 @@ gold_layer:
     duckdb:
       type: duckdb
       # File-based DB so DuckDB secrets persist across connections.
-      # Override with DBT_DUCKDB_PATH env var if needed.
+      # Override with DBT_DUCKDB_PATH env var; gold_v2 int models require it (the window prefetch writes that file).
       path: "{{ env_var('DBT_DUCKDB_PATH', '/tmp/gold_dbt.duckdb') }}"
       schema: gold
       # One thread unless DBT_THREADS says otherwise. gold_v2 builds may use more: each model

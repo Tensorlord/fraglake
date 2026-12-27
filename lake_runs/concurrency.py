@@ -4,7 +4,8 @@ Runs of one kind may run beside each other, up to the number the host configurat
 takes its own memory cap. Two runs that write the same prefix must not share a date. A window
 replaces the partitions of its dates, and a writer that loses a commit to the other one retries, so
 the later run would silently replace the earlier one's rows of a shared date. A ``silver-gold`` run
-writes two prefixes and both count; its gold tables too are written by window, partitioned by date.
+writes two prefixes and both count; its gold tables too are written by window, partitioned by date,
+except ``held_maps``, which every window rewrites as a whole, with its own check of the table version.
 """
 
 from __future__ import annotations

@@ -121,7 +121,7 @@ divides per DD2 sum+count convention).
 ## 6. Window-scoped DQ tests
 
 - `schema_contract`: every column above, exact type (DESCRIBE on-disk Delta, duckdb target).
-- `no_rejected_map_leakage` (windowed gold-side predicate) — inheritance note: both source
+- `no_rejected_map_leakage_windowed` (windowed gold-side predicate) — inheritance note: both source
   facts are v2 and already anti-joined in `int_round_base`; the test still runs mart-side
   as the standing guard.
 - Column-level: `not_null` on the 4 keys (incl. `match_date`); `accepted_values` on `team_tier`

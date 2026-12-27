@@ -202,7 +202,7 @@ complete player boundary pairs.
 ## 6. Window-scoped DQ tests
 
 - `schema_contract`: every column above, exact type (DESCRIBE on-disk Delta, duckdb target).
-- `no_rejected_map_leakage` (windowed gold-side predicate).
+- `no_rejected_map_leakage_windowed` (windowed gold-side predicate).
 - `accepted_values` on `own_buy_type` / `opponent_own_buy_type` ['eco','force','full','unknown'] and a windowed `no_rows_where` that neither is NULL (axis B is never NULL). Post-run invariant: `fact_player_round.own_buy_type = fact_team_round.own_buy_type` on the joined side-id keys.
 - Column-level: `not_null` on 5 keys + `match_date`; `accepted_values` on `player_side`
   ['CT','T','Unassigned','Spectator'], `multikill_class` ['0k'..'5k'],

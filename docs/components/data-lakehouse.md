@@ -174,8 +174,9 @@ documented, not hidden (split demos that restart their tick base, kill rows with
   window only, with a documented rollback by restoring a Delta version.
 - **BI views** have their own semantic-contract check (required columns and types, additive-only
   deprecation).
-- **Silver to gold** is one boundary: marts never read silver directly except in `int_*` intermediates, and the
-  silver location is defined once in `models/sources/silver.yml`.
+- **Silver to gold** is one boundary: marts never read silver directly except in `int_*` intermediates (and
+  `held_maps`). The silver location comes from `models/sources/silver.yml` for the legacy `silver` source and from
+  `gold_pipeline/duckdb_paths.py` (or `--silver-source-dir`) for the gold_v2 prefetch, with the same variables.
 
 ## How gold feeds consumers
 

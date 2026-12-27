@@ -243,6 +243,9 @@ GOLD_TAG = "tag:gold"
 # (auto-current) + the 24 table-intermediates + the 14 marts. Bare ``tag:gold``
 # would skip the windowed staging tables, making the marts read stale staging.
 # Single source of truth for every per-window build and the final test.
+# This driver creates no ``silver_window`` relation and the final test sets no
+# window, so no gold_v2 test carries the ``gold`` tag: one would pull the gold_v2
+# lineage into this selection.
 BUILD_SELECTOR = f"+{GOLD_TAG}"
 
 # The table used for post-window count telemetry (always-present, not event-state-dependent).

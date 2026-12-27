@@ -1,4 +1,4 @@
-{{ config(tags=['gold', 'gold_v2', 'dq'], severity='error') }}
+{{ config(tags=['gold_v2', 'dq'], severity='error') }}
 
 -- A team-round team_hltv_id never contradicts a strict majority of the round's
 -- player identities. Window-scoped on both marts, as the freeze_spend

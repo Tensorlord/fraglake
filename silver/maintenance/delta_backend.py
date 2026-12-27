@@ -106,39 +106,38 @@ class OvhDeltaTarget:
     (a vacuum commit, a set_table_properties commit, an optimize.compact()
     commit) because delta-rs refuses an S3 rename without a DynamoDB
     LockClient, and OVH has none configured. This is a single-writer-only
-    escape hatch: once set, there is no lock client left to reject a
-    concurrent second writer. That is exactly why AC4's in-flight-rebuild
-    guard is correctness-critical (not hygiene) on this branch -- it is the
-    only in-repo protection left in the OVH write path.
+    escape hatch: there is no lock client, and this job does not count on a
+    concurrent second writer being refused. Two things keep another silver
+    writer away from the maintenance, a guard in the job and a pool in
+    Airflow, and neither covers every case.
 
-    m6 (round 4) -- what that guard does and does NOT cover, corrected here
-    because an earlier version of this docstring implied full protection.
-    assert_no_rebuild_in_flight() is a START-OF-RUN check (one 30-minute
-    writer-quiet-period scan before the per-table loop), not a lease held
-    across the ~55s of commits that follow, and max_active_runs=1 only stops
-    the maintenance DAG overlapping ITSELF.
+    AC4's in-flight-rebuild guard (assert_no_rebuild_in_flight()),
+    correctness-critical (not hygiene) on this branch, is one START-OF-RUN
+    scan of the Delta logs before the per-table loop. It applies however the
+    writer and the maintenance were started: it refuses the run when a table
+    in scope was committed to within the 30-minute writer-quiet period. It
+    does not detect a silver window build that is still running and has not
+    committed yet, or a writer that starts after the scan, during the ~55s of
+    commits that follow: it reads committed writes only and holds no lease.
 
-    Real mutual exclusion for the DAG-scheduled path now exists,
-    added at the Airflow layer rather than in this guard. The maintenance
-    DAG's `run_silver_maintenance` task
-    (`pipeline/dags/tasks/silver_delta_maintenance_tasks.py`) joins
-    every slot of the pool `lake_runs` -- the pool of every lake run task,
+    The Airflow pool `lake_runs` covers those two cases for the DAG runs. The
+    maintenance DAG's `run_silver_maintenance` task
+    (`pipeline/dags/tasks/silver_delta_maintenance_tasks.py`) takes
+    every slot of the pool -- the pool of every lake run task,
     `cs2_silver_duckdb`'s `build_window` among them
     (`pipeline/dags/tasks/lake_run_tasks.py`; it was formerly `silver_pool`).
-    Airflow pools are enforced globally, so the two DAGs'
-    writer tasks serialise: a rebuild that starts after the guard passes
-    still cannot run its lake run concurrently with the maintenance task,
-    because the maintenance task holds all the slots and a window task needs
-    one (a lake run started by hand is not bound by the pool). This was
-    chosen over creating a second, dedicated pool (redundant -- the pool
-    already existed) and over a lease/DynamoDB-compatible LockClient (more coverage,
-    more infra to build and operate); see
+    Airflow pools are enforced globally, so the two DAGs' writer tasks
+    serialise. max_active_runs=1 only stops the maintenance DAG overlapping
+    ITSELF. The pool does not cover a lake run started by hand, an ad-hoc CLI
+    invocation (`python -m silver.maintenance.silver_delta_maintenance run`),
+    or a run still going on the host after its Airflow task gave up waiting
+    for it: for these the guard is the only check, with the limits above. The
+    pool was chosen over creating a second, dedicated pool (redundant -- the
+    pool already existed) and over a lease/DynamoDB-compatible LockClient (more
+    coverage, more infra to build and operate); see
     SILVER_MAINTENANCE_RUNBOOK.md's AC11 section for the full trade-off,
     including the accepted cost that maintenance now QUEUES behind a long
-    rebuild rather than racing it. Residual: an ad-hoc CLI invocation
-    (`python -m silver.maintenance.silver_delta_maintenance run`) never
-    goes through Airflow's scheduler, so it bypasses the pool and still
-    relies solely on this guard, same as before.
+    rebuild rather than racing it.
     """
 
     settings: LakeSettings

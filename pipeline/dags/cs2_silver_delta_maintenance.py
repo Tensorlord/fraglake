@@ -30,16 +30,17 @@ of the same windows) or by a gold-only run of cs2_gold_v2_pipeline. Daily cadenc
 level -- NOT literal zero orphan-byte flatness, which the 168h retention floor
 makes structurally unreachable on any same-session cadence) is justified in
 the runbook. The writer task takes every slot of the pool `lake_runs`, the pool of
-every lake run task, so it never runs beside a silver window started by
-Airflow. The number of slots is the host configuration's `max_concurrent_runs`,
-read when this file is parsed; without a readable host configuration the DAG
-does not import. Slack alerts on task and DAG run failure.
+every lake run task, so it never runs beside a silver window task (the pool
+does not cover a lake run started by hand, or one that outlives its task). The
+number of slots is the host configuration's `max_concurrent_runs`, read when
+this file is parsed; without a readable host configuration the DAG does not
+import. Slack alerts on task and DAG run failure.
 
 Every table in scope first gets its expired Delta log files deleted (the writers' commits
 delete none); a failure is reported per table and does not fail the run.
 
 Guards (AC4): silver.maintenance.silver_delta_maintenance::run_maintenance
-refuses to run while a silver rebuild is in flight
+refuses to run after a silver commit within the quiet period
 (assert_no_rebuild_in_flight), never runs vacuum below
 RETENTION_FLOOR_HOURS=168 or with full=False (assert_retention_guard), and
 asserts the resolved endpoint matches the configured backend target before
@@ -163,7 +164,7 @@ DEFAULT_ARGS = {
 )
 def cs2_silver_delta_maintenance_pipeline():
     plan = build_silver_maintenance_plan()
-    # All slots of the pool lake_runs: no silver window runs beside the maintenance.
+    # All slots of the pool lake_runs: no silver window task runs beside the maintenance.
     report = run_silver_maintenance.override(pool_slots=host_max_concurrent_runs())(plan)
     publish_silver_maintenance_report(report)
 

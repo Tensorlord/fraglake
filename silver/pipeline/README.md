@@ -6,8 +6,9 @@ This pipeline transforms data from the **Bronze Layer** to the **Silver Layer** 
 Parser medallion architecture.
 
 The **primary, current execution engine is DuckDB** (`duckdb_runner.py`, dispatched via
-`python -m pipeline.local_runner --engine duckdb`). It reads bronze Delta directly from the OVH lake
-(via `delta-rs`/PyArrow — no JVM, no Databricks, no Auto Loader) and writes silver Delta back to
+`python -m pipeline.local_runner --engine duckdb`). A window run reads the window's bronze Delta from the
+OVH lake once into a local copy that the entities share (`delta-rs`/PyArrow — no JVM, no Databricks, no
+Auto Loader) and writes silver Delta back to
 the OVH lake with per-`match_date` partition overwrite (idempotent, safe to re-run).
 
 A **legacy** PySpark / Databricks Delta Live Tables path also existed (`base_pipeline.py`,
@@ -43,7 +44,7 @@ Bronze Layer (Delta Lake, OVH Object Storage)
          ↓
    ┌───────────────────────────────────────┐
    │  DuckDB + delta-rs / PyArrow           │
-   │  (batch read, per-entity, per window)  │
+   │  (bronze read once per window run)     │
    └───────────────────────────────────────┘
          ↓
    ┌───────────────────────────────────────┐

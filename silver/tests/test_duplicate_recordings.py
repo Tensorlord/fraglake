@@ -9,8 +9,10 @@ silver rows. A map rejected as a duplicate carries only ``duplicate_recording``.
 
 The maps are compared through the stored signature table (``map_kill_signatures``): a window run computes the
 signatures of its dates from bronze and compares them with the stored ones of every other date, so no run reads all
-of bronze once the table exists. The tests below pin that the verdicts do not depend on which dates were stored
-by earlier runs, that a rerun does not duplicate signatures, and that one command rebuilds the table.
+of bronze once the table exists. A stored date whose bronze files are not the ones its rows were computed from is
+computed from bronze again, and a date bronze no longer lists is dropped. The tests below pin that the verdicts do
+not depend on which dates were stored by earlier runs, that a rerun does not duplicate signatures, and that one
+command rebuilds the table.
 
 The tests drive the real ``DuckDBRejectedMapsPipeline`` against tiny local Delta tables. A "game" is a number that
 fixes the ticks and victims of its kills; a "layout" is the region of the map where they happen.
@@ -32,6 +34,7 @@ from deltalake import DeltaTable, write_deltalake
 
 from duckdb_golden_helpers import PIPELINE_DIR, make_local_config, write_bronze_table
 from fake_lake_settings import FAKE_LAKE_ENVIRONMENT
+from silver.pipeline.delta_snapshots import partition_files
 from silver.pipeline.duckdb_entity_pipelines import DuckDBRejectedMapsPipeline
 from silver.pipeline.duplicate_recordings import (
     RecordedMap,
@@ -53,7 +56,7 @@ from silver.pipeline.rejected_maps_dq import (
     build_dq_rejected_maps_select_sql,
 )
 from silver.pipeline.rejected_maps_purge import PURGED_REASONS, purged_map_keys
-from silver.pipeline.window_sources import open_window_sources
+from silver.pipeline.window_sources import open_window_sources, scan_delta_window
 
 DUPLICATE = "duplicate_recording"
 MISLABELLED = "mislabelled_map_name"
@@ -139,6 +142,10 @@ KILL_SCHEMA = pa.schema(
 )
 
 
+def _kill_table(demos) -> pa.Table:
+    return pa.Table.from_pylist([row for demo in demos for row in _kill_rows(demo)], schema=KILL_SCHEMA)
+
+
 class _Lake:
     def __init__(self, root: Path):
         self.silver_root = root / "silver"
@@ -152,10 +159,30 @@ class _Lake:
         """Bronze and silver as they are after more demos arrived: the stored signatures stay as they are."""
         self.build(*self._demos, *demos)
 
+    @property
+    def kill_path(self) -> str:
+        return self.config.get_bronze_table_path("kill_events")
+
+    def _write_kills(self, before: List[Demo], after: List[Demo]) -> None:
+        """Write the files of the dates whose demos changed, as a landing does; other dates keep their files."""
+        if not before:
+            write_bronze_table(self.bronze_root, "kill_events", _kill_table(after))
+            return
+        for day in sorted({demo.day for demo in (*before, *after)}):
+            of_day = [demo for demo in after if demo.day == day]
+            if of_day != [demo for demo in before if demo.day == day]:
+                self.write_kill_date(day, of_day)
+
+    def write_kill_date(self, day: date, demos: List[Demo]) -> None:
+        """Replace the bronze kill rows of ``day``: new files even when the rows are the same."""
+        write_deltalake(
+            str(self.bronze_root / "kill_events"), _kill_table(demos), mode="overwrite",
+            predicate=f"match_date = '{day.isoformat()}'", partition_by=["match_date"],
+        )
+
     def build(self, *demos: Demo) -> None:
-        self._demos = list(demos)
-        rows = [row for demo in demos for row in _kill_rows(demo)]
-        write_bronze_table(self.bronze_root, "kill_events", pa.Table.from_pylist(rows, schema=KILL_SCHEMA))
+        before, self._demos = self._demos, list(demos)
+        self._write_kills(before, self._demos)
         keys = sorted({(*demo.silver_key, demo.day) for demo in demos})
         base = [{"match_id": m, "map_partition": p, "match_date": d} for m, p, d in keys]
         # one decided, clean round per map
@@ -203,10 +230,14 @@ class _Lake:
         pipeline.run(write_output=True)
         return pipeline
 
-    def run_on_its_copy_of_bronze(self, window: Tuple[str, str]) -> DuckDBRejectedMapsPipeline:
+    def run_on_its_copy_of_bronze(
+        self, window: Tuple[str, str], reader=scan_delta_window
+    ) -> DuckDBRejectedMapsPipeline:
         """A window run as the runner makes it: it holds its own copy of the bronze rows of the window."""
         con = duckdb.connect(":memory:")
-        with open_window_sources(con, match_date_start=window[0], match_date_end=window[1]):
+        with open_window_sources(
+            con, match_date_start=window[0], match_date_end=window[1], reader=reader, snapshot_paths=[self.kill_path]
+        ):
             return self.run(window, con=con)
 
 
@@ -494,7 +525,13 @@ def _compact_with_a_second_file(lake, demo: Demo) -> None:
     A compaction writes default file statistics, whatever the run that wrote the files chose.
     """
     path = str(lake.silver_root / SIGNATURE_TABLE_NAME)
-    write_deltalake(path, _signatures(demo), mode="append")
+    digests = {row["match_date"]: row["bronze_files_digest"] for row in lake.signatures()}
+    added = _signatures(demo)
+    added = added.set_column(
+        added.schema.get_field_index("bronze_files_digest"), "bronze_files_digest",
+        pa.array([digests[demo.day]], pa.string()),
+    )
+    write_deltalake(path, added, mode="append")
     assert DeltaTable(path).optimize.compact()["numFilesRemoved"] == 2
 
 
@@ -526,7 +563,7 @@ def test_the_empty_lists_of_stored_signatures_are_compared_as_empty(lake, compac
         con,
         "all_maps",
         kill_sequences_sql=load_kill_sequences_sql(),
-        bronze_dates={LATER_DAY},
+        bronze_files=partition_files(DeltaTable(lake.kill_path)),
         read_kills=lambda dates: pytest.fail("the stored date is used as it is"),
         stored=DeltaTable(str(lake.silver_root / SIGNATURE_TABLE_NAME)).to_pyarrow_table(),
         window=(DAY, DAY),
@@ -618,8 +655,7 @@ def test_the_rebuild_command_line_locates_bronze(monkeypatch, arguments, bronze)
 
 
 def _signatures(*demos: Demo) -> pa.Table:
-    kills = pa.Table.from_pylist([row for demo in demos for row in _kill_rows(demo)], schema=KILL_SCHEMA)
-    return compute_map_signatures(duckdb.connect(":memory:"), kills, load_kill_sequences_sql())
+    return compute_map_signatures(duckdb.connect(":memory:"), _kill_table(demos), load_kill_sequences_sql())
 
 
 def test_the_signatures_are_read_before_the_kill_rows_are_released():
@@ -683,6 +719,138 @@ def test_the_comparison_runs_on_any_relation_of_signatures():
     assert con.execute("SELECT match_id, map_partition FROM rejected").fetchall() == [("200", 1)]
     assert con.execute("SELECT match_id, map_partition FROM mislabelled").fetchall() == []
     assert [(m["match_id"], m["layout_map_name"]) for m in report["mislabelled_maps"]] == [(200, "de_a")]
+
+
+# --- Stored dates whose bronze changed ----------------------------------------
+
+
+def test_a_copy_and_its_genuine_map_added_to_two_stored_dates_reject_the_copy(lake):
+    """Two runs in date order, as one selection of two dates that are not neighbours makes them."""
+    lake.build(Demo(500, game=5, day=LATER_DAY))
+    lake.run(LATER_DAY_ONLY)
+    lake.add(_foreign(day=DAY), Demo(100, day=LATER_DAY))
+
+    lake.run(DAY_ONLY)
+    lake.run(LATER_DAY_ONLY)
+
+    assert lake.rejected() == {(200, 1)}
+    assert lake.keys("round_events") == {(100, 1), (500, 1)}
+
+
+def test_the_later_carrier_is_rejected_when_its_window_runs_before_the_earlier_one(lake):
+    lake.build(Demo(500, game=5, day=DAY))
+    lake.run(DAY_ONLY)
+    lake.add(Demo(100, day=DAY), Demo(101, day=LATER_DAY))
+
+    lake.run(LATER_DAY_ONLY)
+
+    assert lake.rejected() == {(101, 1)}
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param([Demo(100, game=7, day=DAY)], id="the_map_holds_another_game_now"),
+        pytest.param([Demo(500, game=5, day=DAY)], id="the_map_is_gone"),
+    ],
+)
+def test_a_map_that_left_bronze_rejects_no_other_map(lake, replacement):
+    lake.build(Demo(100, day=DAY))
+    lake.run(DAY_ONLY)
+    lake.build(*replacement, _foreign(day=LATER_DAY))
+
+    report = _report(lake.run(LATER_DAY_ONLY))
+
+    assert report["duplicates"] == []
+    assert lake.rejected() == set()
+    assert (200, 1) in lake.keys("round_events")
+
+
+def test_stored_rows_of_a_date_bronze_no_longer_lists_are_dropped(lake):
+    lake.build(Demo(100, day=DAY), Demo(500, game=5, day=LATER_DAY))
+    lake.run()
+    lake.build(_foreign(day=LATER_DAY), Demo(500, game=5, day=LATER_DAY))
+
+    lake.run(LATER_DAY_ONLY)
+
+    assert lake.rejected() == set()
+    assert [(row["match_id"], row["match_date"]) for row in lake.signatures()] == [
+        (200, LATER_DAY),
+        (500, LATER_DAY),
+    ]
+
+
+@pytest.mark.parametrize(
+    "game", [pytest.param(7, id="other_rows"), pytest.param(1, id="same_rows_in_other_files")]
+)
+def test_a_stored_date_with_other_bronze_files_is_read_once_and_stored_again(lake, monkeypatch, game):
+    """A compaction or another rewrite of the files changes no row: it is computed once more all the same."""
+    other = Demo(500, game=5, day=LATER_DAY)
+    lake.build(Demo(100, day=DAY), other)
+    lake.run()
+    before = lake.signatures()
+    lake.write_kill_date(DAY, [Demo(100, game=game, day=DAY)])
+    reads = _lake_kill_reads(monkeypatch)
+
+    first = _report(lake.run(LATER_DAY_ONLY))
+    second = _report(lake.run(LATER_DAY_ONLY))
+
+    assert reads == [{DAY, LATER_DAY}, {LATER_DAY}]
+    assert (first["signature_dates_read"], second["signature_dates_read"]) == (2, 1)
+    assert first["signatures_rebuilt"] is None
+    after = lake.signatures()
+    assert [row["match_id"] for row in after] == [100, 500]
+    assert after[0]["bronze_files_digest"] != before[0]["bronze_files_digest"]
+    assert (after[0]["kill_sequences"] == before[0]["kill_sequences"]) is (game == 1)
+    assert after[1] == before[1]
+
+
+def test_a_corrected_map_of_the_window_is_not_compared_with_its_stored_rows(lake):
+    """The former game of the corrected map now lies under another match: the two maps are different games."""
+    lake.build(Demo(100, game=1, day=DAY))
+    lake.run()
+
+    lake.build(Demo(100, game=7, day=DAY), Demo(300, game=1, day=DAY))
+    lake.run(DAY_ONLY)
+
+    assert lake.rejected() == set()
+
+
+def test_a_table_that_does_not_say_which_bronze_files_it_came_from_is_built_again(lake, monkeypatch):
+    """The table of an earlier release, without the column: the first window run replaces it by itself."""
+    lake.build(Demo(100, day=DAY), _foreign(day=LATER_DAY))
+    lake.run()
+    path = str(lake.silver_root / SIGNATURE_TABLE_NAME)
+    older = DeltaTable(path).to_pyarrow_table().drop_columns(["bronze_files_digest"])
+    write_deltalake(path, older, mode="overwrite", partition_by=["match_date"], schema_mode="overwrite")
+    reads = _lake_kill_reads(monkeypatch)
+
+    first = _report(lake.run(DAY_ONLY))
+    second = _report(lake.run(DAY_ONLY))
+
+    assert "lack columns" in first["signatures_rebuilt"]
+    assert second["signatures_rebuilt"] is None
+    assert reads == [None, {DAY}]
+    assert [row["match_id"] for row in lake.signatures()] == [100, 200]
+    assert all(row["bronze_files_digest"] for row in lake.signatures())
+
+
+def test_bronze_that_changes_while_a_run_copies_it_is_computed_again(lake, monkeypatch):
+    """The stored files must not be newer than the stored rows, or the change would never be seen."""
+    other = Demo(500, game=5, day=LATER_DAY)
+    lake.build(Demo(100, day=DAY), other)
+    lake.run()
+
+    def land_then_scan(cursor, path, predicate):
+        if path == lake.kill_path:
+            lake.build(Demo(100, game=7, day=DAY), other)
+        return scan_delta_window(cursor, path, predicate)
+
+    lake.run_on_its_copy_of_bronze(DAY_ONLY, reader=land_then_scan)
+    reads = _lake_kill_reads(monkeypatch)
+    lake.run(LATER_DAY_ONLY)
+
+    assert reads == [{DAY, LATER_DAY}]
 
 
 # --- What is the same game ----------------------------------------------------

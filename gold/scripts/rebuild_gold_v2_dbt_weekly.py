@@ -71,6 +71,9 @@ Differences vs the legacy driver (deliberate, documented):
   ``scripts/with_lake_secrets.sh`` loads the OVH_S3_* vars; the DuckDB S3 secret
   and the silver source reads use the same variables.
 
+A run that builds the int models (not ``--dry-run``, not ``--phase terminal``) needs ``DBT_DUCKDB_PATH``, the
+DuckDB file of the run: without it the window's silver prefetch fails and the driver stops.
+
 Run shape (one window)::
 
     python scripts/rebuild_gold_v2_dbt_weekly.py --start 2026-08-12 --end 2026-08-12

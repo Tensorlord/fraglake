@@ -122,9 +122,10 @@ Notes:
 - PostgreSQL/JDBC enrichment is **not** supported in DuckDB mode; if `config.postgres.enabled` is
   true, the DuckDB runner disables it with a `WARN` and continues. Identity resolution
   (`IDENTITY_RESOLUTION_POSTGRES_DSN`) is a separate mechanism and still runs.
-- Writes are **per-`match_date` partition overwrite** (`replaceWhere` on the first chunk of a day,
-  `append` on later chunks of the same day) — re-running a date window is idempotent; it only
-  replaces the days in that window.
+- Writes are **per-`match_date` partition overwrite**: one commit per output table at the end of the run
+  (`replaceWhere` over the whole window) — re-running a date window is idempotent; it only replaces the days
+  in that window. The one exception is the `map_kill_signatures` table, whose commit also replaces the dates
+  outside the window whose bronze `kill_events` files changed (see [the silver README](../README.md)).
 - `economy_events` is built first for a window when it is run with `--steam-id-authority-source economy_events`
   and `--steam-id-authority-layer-for economy_events=bronze` next to `--steam-id-authority-layer silver` (the
   other entities then read the `economy_events` rows the same run wrote); see

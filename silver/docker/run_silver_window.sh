@@ -4,8 +4,8 @@
 # Runs the DuckDB silver build for a date window in one process, with bounded
 # resources and 8x idempotent retry of the whole run. The process builds
 # economy_events first (SteamID authority: bronze) and then every other entity
-# (authority: the economy_events silver table written by this run), so identity
-# setup, match_metadata and the registries run once.
+# (authority: the economy_events rows this run holds for the silver table), so
+# identity setup, match_metadata and the registries run once.
 #
 # Required environment variables:
 #   MATCH_DATE_FROM          Start date (inclusive), e.g. 2026-06-22
@@ -170,7 +170,7 @@ if [ -n "${SILVER_SELECT_MODE:-}" ]; then
 fi
 
 # economy_events is the SteamID authority source: it is built from the bronze
-# authority, every other entity reads the silver table this run writes.
+# authority, every other entity reads the economy_events rows this run holds.
 # match_metadata is prepended and dq_rejected_maps is moved last by the runner.
 ENTITIES="economy_events kill_events damage_events flash_events grenade_events weapon_fire_events \
     player_states player_event_states event_state_availability team_states \

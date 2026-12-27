@@ -3,7 +3,7 @@
 The golden file ``golden/gold_storage_options.json`` is the recorded output of the pre-existing
 gold and silver code on a fixed fake environment (regenerate it with the command stored inside
 it). Every other expectation below is written from the contract: the option names delta-rs reads,
-the always-https rule, and the single-writer unsafe-rename flag.
+the always-https rule, and the opt-in unsafe-rename flag.
 """
 
 from __future__ import annotations

@@ -133,8 +133,8 @@ identity filter exists.
 ## 6. Window-scoped DQ tests
 
 - `schema_contract`: every column above, exact type (DESCRIBE on-disk Delta, duckdb target).
-- `no_rejected_map_leakage` (windowed gold-side predicate via
-  `gold_scope_predicate_optional`; guarantee inherited from int_round_base, re-asserted
+- `no_rejected_map_leakage_windowed` (windowed gold-side predicate via
+  `gold_scope_predicate`; guarantee inherited from int_round_base, re-asserted
   gold-side per convention).
 - Column-level: `not_null` on the 6 keys + `target_round_time_from_freeze_end`,
   `sampled_tick`, `sampled_round_time_from_freeze_end`, `sample_time_delta_seconds`,

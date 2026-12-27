@@ -214,7 +214,7 @@ captured-no-exact: fe_sampled_round_start_* → unavailable: fe_sampled_freeze_*
 
 - `schema_contract`: every column above, exact type (DESCRIBE on-disk Delta, duckdb
   target).
-- `no_rejected_map_leakage` (windowed gold-side predicate).
+- `no_rejected_map_leakage_windowed` (windowed gold-side predicate).
 - Column-level: `not_null` on 5 keys; `accepted_values` on `team_side` ['CT','T'],
   `own_buy_type` ['eco','force','full','unknown'], `start_state_source` (enum per
   int_intermediates §4 union), `event_state_capture_status` (silver enum),

@@ -2,8 +2,9 @@
 
 Gold turns the clean silver tables into the analytical facts and dimensions that dashboards, the
 machine-learning models and the analytics agent consume. It is a [dbt](https://www.getdbt.com/) project that
-runs on **DuckDB** (`dbt-duckdb`), reads silver Delta tables straight from object storage with `delta_scan`,
-and writes its marts back as Delta tables.
+runs on **DuckDB** (`dbt-duckdb`), reads silver Delta tables (the legacy marts straight from object storage
+with `delta_scan`; gold_v2 from a local slice of the window, prefetched from the lake or, in a `silver-gold` lake
+run, from the silver step's window copy) and writes its marts back as Delta tables.
 
 Gold does not re-derive what silver already decided. Identity, round integrity and rejected maps are
 settled in silver; gold's job is grain, joins, atoms and a governed vocabulary of measures on top.
@@ -27,7 +28,7 @@ before assuming which generation it reads.
 
 ```mermaid
 flowchart LR
-    S[(Silver Delta<br/>match_date partitions)] -->|delta_scan, window predicate| I[int_* SQL intermediates<br/>the only place that touches silver]
+    S[(Silver Delta<br/>match_date partitions)] -->|prefetched window slice| I[int_* SQL intermediates<br/>the only place that touches silver]
     PG[(HLTV metadata<br/>Postgres, read-only attach)] --> M
     I --> M[Terminal Python models<br/>fact_* and dim_*, ref-only]
     M -->|delta-rs predicate overwrite| G[(gold_v2 Delta<br/>warehouse/gold_v2)]
@@ -118,8 +119,10 @@ every date, read when the table is written, from the lake also when `DIR` holds 
 
 `dbt_project.yml` creates the DuckDB S3 secret on start from the shared `OVH_S3_*` environment contract,
 scoped to the bucket prefix so that a stray ambient secret on the host cannot win the lookup. Silver's
-location is defined once, in [`models/sources/silver.yml`](models/sources/silver.yml); no model hand-writes
-a silver path.
+location for the `silver` source (legacy marts) is in [`models/sources/silver.yml`](models/sources/silver.yml).
+The gold_v2 prefetch takes it from [`gold_pipeline/duckdb_paths.py`](gold_pipeline/duckdb_paths.py) (or from
+`--silver-source-dir`). Both read the same variables, which
+[`tests/test_silver_source_path.py`](tests/test_silver_source_path.py) pins; no model hand-writes a silver path.
 
 ## Quality: contracts, tests and the semantic catalog
 

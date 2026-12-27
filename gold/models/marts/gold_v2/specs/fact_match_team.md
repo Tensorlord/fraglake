@@ -152,7 +152,7 @@ the round-flag `opening_kills`; consumers pick per catalog (C2/C6).
 ## 6. Window-scoped DQ tests
 
 - `schema_contract`: every column above, exact type (DESCRIBE on-disk Delta, duckdb target).
-- `no_rejected_map_leakage` (windowed gold-side predicate) — inheritance note: the v2
+- `no_rejected_map_leakage_windowed` (windowed gold-side predicate) — inheritance note: the v2
   fact refs are already anti-joined upstream, but the mart's DIRECT silver bomb reads do
   NOT inherit that automatically — the mart-local scoped ints must anti-join via
   `int_run_scope` (which is rejected-map-free), and the mart-side test stands as the

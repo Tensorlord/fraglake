@@ -8,7 +8,7 @@
 --
 -- Gold builds run via dbt + DuckDB + Delta (not Trino).
 -- The active driver is scripts/rebuild_gold_dbt_weekly.py
---   which manages its own window selection via --vars {window_start_date, window_end_date}.
+--   which manages its own window selection via DBT_WINDOW_START_DATE / DBT_WINDOW_END_DATE.
 --
 -- Liveness of every table this file creates was re-verified (grep across
 -- gold/ + pipeline/ for readers/writers):

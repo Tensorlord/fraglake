@@ -702,11 +702,13 @@ so an undifferentiated `removed_count` would report "reclaim" for what is
 actually ~thousands of billable no-op requests per run.
 
 `AC4`'s in-flight-rebuild guard (`assert_no_rebuild_in_flight`, a 30-minute
-writer-quiet-period check against every table's `_delta_log`) is what makes
-running daily, close after the rebuild's nominal schedule, safe: if the
-rebuild is still running or ran late, the maintenance DAG run for that day
-refuses and is retried by Airflow rather than racing the writer. This was
-proven LIVE, not just in unit tests, during the AC5 demo: `guard-check`
+writer-quiet-period check against every table's `_delta_log`) refuses when a
+table was committed to recently; the maintenance DAG run is then retried by
+Airflow. It does not see a silver window build before the build's commits,
+which come at its end. What makes the scheduled run safe beside a build
+started by Airflow is the pool `lake_runs` (see "Real mutual exclusion"
+below). The refusal was proven LIVE,
+not just in unit tests, during the AC5 demo: `guard-check`
 correctly refused twice in a row, once immediately after each of the two
 real rebuilds, naming every table's real (just-committed) `_delta_log`
 timestamp.
@@ -797,8 +799,9 @@ timestamp.
     start-of-run check rather than a lease, so holding it at the full 30
     minutes maximises that one check's margin. A separate follow-up adds
     DAG-scheduled mutual exclusion at the Airflow layer (see the AC11
-    section below) -- this guard remains the sole protection for an ad-hoc
-    CLI invocation, which bypasses that mechanism entirely. The MinIO-only
+    section below) -- an ad-hoc CLI invocation bypasses that mechanism
+    entirely and has only this guard, which does not see a running build
+    before its commits. The MinIO-only
     "controlled demo" convenience must not be reachable there.
   - **m6 (round 2): the DAG's retry budget now comfortably outlasts the
     30-minute guard window.** `retries: 1, retry_delay: 10 min` (1 retry,
@@ -1193,19 +1196,31 @@ tombstone commit, a `set_table_properties` commit, an `optimize.compact()`
 commit) -- not only compaction -- because every Delta commit on S3 needs an
 atomic rename/put-if-absent, and delta-rs refuses that on S3 without a
 DynamoDB `LockClient`, which OVH has none configured for. This is a
-single-writer-only escape hatch: once set, nothing rejects a concurrent
-second writer. **This is exactly why AC4's `assert_no_rebuild_in_flight()`
-guard is correctness-critical on the OVH branch, not hygiene** -- with no
-lock client, that guard is the only in-repo protection left in the OVH write
-path.
+single-writer-only escape hatch: there is no lock client, and this job does not
+count on a concurrent second writer being refused. Two things keep another
+silver writer away from the maintenance, and neither covers every case:
 
-### m6 (round 4): what that guard covers, and the residual it does not
+* **AC4's `assert_no_rebuild_in_flight()` guard**, in the job itself, so it
+  applies however the writer and the maintenance were started. It refuses the
+  run when a table in scope was committed to within the last 30 minutes. It
+  does not detect a build that is still running and has not committed yet, or
+  a writer that starts after the check. It is correctness-critical on the OVH
+  branch, not hygiene.
+* **The Airflow pool `lake_runs`**, for the DAG runs. The maintenance task takes
+  all its slots, so it and a silver window task never run at the same time
+  (see "Real mutual exclusion" below). It does not cover a lake run started by
+  hand, maintenance started from the CLI, or a run still going on the host
+  after its Airflow task gave up waiting for it. For these the guard is the
+  only check.
+
+### m6 (round 4): what the guard alone covers, and the residual it does not
 
 **Correction to this section's own wording.** It previously said the guard
 "plus `max_active_runs=1` on the DAG" is "the ONLY thing preventing two
-writers from racing on OVH". "The only thing" was accurate; "preventing" was
-not, and the sentence read as a claim of full protection. What is actually
-true, stated so a reader of the OVH branch is not misled:
+writers from racing on OVH". "The only thing" was accurate then, before the
+pool described below; "preventing" was not, and the sentence read as a claim of
+full protection. What is true of the guard, stated so a reader of the OVH
+branch is not misled:
 
 * `assert_no_rebuild_in_flight()` is called **once**, at the top of
   `run_maintenance()` (`silver_delta_maintenance.py`). The per-table loop then
@@ -1216,6 +1231,9 @@ true, stated so a reader of the OVH branch is not misled:
   `AWS_S3_ALLOW_UNSAFE_RENAME=true` removes delta-rs's own last-resort
   rejection -- it would race the compaction commit. On MinIO delta-rs still
   refuses the unsafe rename, so there is a check of last resort there.
+* A silver window build that **started before** the guard is not detected
+  either until it commits: the guard reads committed writes only, and the
+  build commits its output tables at its end.
 * Late rebuild starts are **not hypothetical**: the `m6` comment in
   `pipeline/dags/cs2_silver_delta_maintenance.py` records scheduled
   `cs2_silver_duckdb` runs starting well after their nominal 00:00-Warsaw slot
@@ -1241,8 +1259,12 @@ What was corrected here was the strength of the "preventing" claim.
 
 **Today:** the pool is `lake_runs`, with as many slots as the host
 configuration's `max_concurrent_runs`. A silver window task takes one slot and
-the maintenance task takes all of them, so the two never run at once. The text
-below records the decision as it was made, with the earlier pool.
+the maintenance task takes all of them, so the two tasks never run at once. The
+pool does not cover a lake run started by hand, maintenance started from the
+CLI, or a run still going on the host after its Airflow task gave up waiting
+for it; for these only the guard is left, and it does not see a build before
+the build's commits. The text below records the decision as it was made, with
+the earlier pool.
 
 **Mechanism chosen: option (a), join the existing `silver_pool`.** The
 maintenance DAG's `run_silver_maintenance` task

@@ -117,8 +117,8 @@ repairs every other entity from it. [`docker/run_silver_window.sh`](docker/run_s
 1. builds `economy_events` with the steam-id authority pinned to `bronze`
    (`--steam-id-authority-layer-for economy_events=bronze`), then
 2. builds all other entities (`kill_events`, `damage_events`, `player_states`, `round_events`,
-   `dq_rejected_maps`, ...) with the authority switched to the `silver.economy_events` rows written a moment
-   earlier by the same run (`--steam-id-authority-layer silver`).
+   `dq_rejected_maps`, ...) with the authority switched to the `silver.economy_events` rows the same run built
+   and holds; the lake gets them at the run's commits (`--steam-id-authority-layer silver`).
 
 `match_metadata` is always forced first, then the authority source entity, and `dq_rejected_maps` always last,
 because the verdicts read the silver output of every event entity. If the authority source entity fails, the
@@ -210,13 +210,34 @@ Three tiers, from cheap to strict:
    `overlapping_recordings` (two recordings under one map key), `no_state_tables`, `duplicate_recording`
    (the same demo filed under two map keys) and `blank_clan_identity`. Maps of the first six reasons are
    purged from every other silver table; only the verdict row remains. Gold excludes all of them through
-   one shared key model.
+   one shared key model per generation: `int_rejected_map_keys` (gold_v2), `gold_rejected_maps_keys` (legacy).
 
 On top of the unit tests, a read-only **ground-truth replay** ([`groundtruth_replay/`](groundtruth_replay/))
 compares silver against HLTV scoreboards (kills and deaths per player-map, round tally, empty rounds, rows
 before the live start, stamped team ids) and gates a rebuild with thresholds in its config. The kill
 extraction rule of the duel-rating model, which follows the same round-instance logic as gold, reproduces HLTV's per-player kills and deaths
 exactly for 98.09 percent of player-maps over 8,645 maps.
+
+### Map kill signatures
+
+The `duplicate_recording` rule and the map-name check compare the maps of a window with every map ever recorded.
+So that a run does not read all of bronze `kill_events` for that, `silver.map_kill_signatures` holds what the two
+checks need, one row per map: the match date, the HLTV team names and the demo's clan names, digests of the kill
+sequences, the map name and layout features of the kill positions, plus a digest of the SQL that computed the row
+and one of the bronze files of its date ([`map_kill_signatures.py`](pipeline/map_kill_signatures.py)). A window run
+computes the rows of its own dates from bronze, and also those of every other stored date whose bronze files changed
+(a late demo, a new ingest copy, a removed map, a compaction); it drops the dates bronze no longer lists. A table
+that lacks a current column or was computed by another definition is built again by the next run, from all of bronze.
+
+The window runs keep the table up to date, so no step is needed after bronze changes or after an upgrade. To build
+it again by hand, which reads every bronze kill row once and replaces the stored table, run from the repository root:
+
+```bash
+python -m silver.pipeline.rebuild_map_kill_signatures [--config PATH] [--output SILVER_ROOT]
+```
+
+Do that to create the table before several windows run in parallel on a silver root that has none (otherwise each
+of them builds it), or when the stored table itself is suspect.
 
 ## Event-state availability
 
@@ -242,6 +263,8 @@ silver/
     round_instances.py, round_numbering.py, team_stamping.py, clan_majority.py
     steam_id_map_repair.py, identity_resolution.py, non_player_detection.py
     rejected_maps_dq.py, rejected_maps_purge.py, boundary_row_guard.py
+    duplicate_recordings.py, map_kill_signatures.py, rebuild_map_kill_signatures.py
+    window_sources.py                # one read of each bronze table of a window run
     run_outputs.py, delta_snapshots.py, delta_table_properties.py and .yaml
     README.md, LOCAL_TESTING_GUIDE.md
   groundtruth_replay/             # read-only gate against HLTV scoreboards

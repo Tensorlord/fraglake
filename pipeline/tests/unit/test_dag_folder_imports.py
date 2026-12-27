@@ -5,7 +5,8 @@ and asserts zero import errors and the exact set of dag_ids of this repository (
 data-acquisition DAGs are not part of this repository). No DAG carries a tag naming the database by
 its old name. The
 lake DAGs form a schedule chain: silver at 03:00
-UTC, gold_v2 on silver's Asset, both Delta maintenance DAGs on gold_v2's Asset.
+UTC, which builds gold_v2 in the same run and publishes both Assets (the gold_v2
+DAG has no schedule), then both Delta maintenance DAGs on gold_v2's Asset.
 The pool ``lake_runs`` has the host's ``max_concurrent_runs`` slots: a silver
 window task takes one, every other task of the pool takes all of them.
 

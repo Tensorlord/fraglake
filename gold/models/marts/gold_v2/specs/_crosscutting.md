@@ -41,8 +41,9 @@ need card-specific parameters.
 **FIRST CTE of every int that touches a heavy silver table** (player_states 20.3 GB / 562M rows,
 player/team_event_states, all event tables). It renders
 `match_date >= DATE '<window_start>' AND match_date <= DATE '<window_end>'` (+ optional `match_id` /
-`map_partition` var literals) and pushes into the `delta_scan` for partition pruning. Miss it and
-every mart full-scans 100M+ rows. `player_states`/`team_states`/`event_states` projections must
+`map_partition` var literals). The ints read the local `silver_window` slice, which the prefetch has
+already limited to the window (the lake's partition pruning happens there); the predicate keeps each
+int scoped to the run's window. `player_states`/`team_states`/`event_states` projections must
 stay pure projections for pushdown (staging header rule carries over).
 
 ## Event-state routing (NOT a date threshold)

@@ -77,4 +77,4 @@ metrics:
 caveats:
   - "This dim is the single reusable home for the C8 player-side gates: policy implementations join/filter THIS dim; consumers filter unmapped rows in ONE place instead of re-implementing per measure."
   - "Class-definition DQ: identity_status = 'mapped' IFF player_hltv_id non-null AND joins dim_players; needs_review rows are EXEMPT from that iff (passthrough) but MUST match the silver source status within the window."
-  - "no_rejected_map_leakage inherited from fact_player_round (int_round_base owns the anti-join); asserted windowed gold-side per convention."
+  - "no_rejected_map_leakage_windowed inherited from fact_player_round (int_round_base owns the anti-join); asserted windowed gold-side per convention."

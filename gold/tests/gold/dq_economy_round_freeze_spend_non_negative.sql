@@ -1,4 +1,4 @@
-{{ config(tags=['gold', 'gold_v2', 'dq'], severity='error') }}
+{{ config(tags=['gold_v2', 'dq'], severity='error') }}
 
 -- A team never spends a negative amount in the freeze time: every
 -- freeze_spend is NULL or >= 0. Window-scoped on the mart.

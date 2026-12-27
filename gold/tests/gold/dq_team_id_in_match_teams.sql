@@ -1,4 +1,4 @@
-{{ config(tags=['gold', 'gold_v2', 'dq'], severity='error') }}
+{{ config(tags=['gold_v2', 'dq'], severity='error') }}
 
 -- Two failures. 'team_outside_match': a round team id that is not one of the match's two teams.
 -- 'no_match_team_on_map': no round team of the map carries one of the two, which is how a demo of another
