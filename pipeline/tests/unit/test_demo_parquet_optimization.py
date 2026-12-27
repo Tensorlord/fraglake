@@ -296,6 +296,106 @@ def test_map_info_does_not_resolve_malformed_m_marker():
     assert map_info["map_name_source"] == "unresolved"
 
 
+_HLTV_MAPS = ["Mirage", "Nuke", "Ancient"]
+
+
+@pytest.mark.parametrize(
+    "file_name, explicit_map_partition, map_partition, map_name",
+    [
+        # No readable name in the file: HLTV's list is read at the given partition.
+        ("2389000-team-a-vs-team-b-m2-infeno.dem", 3, 3, "ancient"),
+        # No marker in the file: the given partition still picks HLTV's map.
+        ("2389000-team-a-vs-team-b-m2mirage.dem", 2, 2, "nuke"),
+        ("2389000-team-a-vs-team-b-m2mirage.dem", 1, 1, "mirage"),
+        # A map named in the file stays; only the number follows the given partition.
+        ("2389000-team-a-vs-team-b-m2-inferno.dem", 3, 3, "inferno"),
+        # No partition given: the file name alone, as before.
+        ("2389000-team-a-vs-team-b-m2-infeno.dem", None, 2, "nuke"),
+        ("2389000-team-a-vs-team-b-m2mirage.dem", None, 1, None),
+    ],
+)
+def test_map_info_follows_an_explicit_map_partition(file_name, explicit_map_partition, map_partition, map_name):
+    map_info = demo_tasks._extract_map_info_from_filename(
+        file_name,
+        maps_played=_HLTV_MAPS,
+        explicit_map_partition=explicit_map_partition,
+    )
+
+    assert (map_info["map_partition"], map_info["map_name"]) == (map_partition, map_name)
+
+
+@pytest.mark.parametrize("status", ["success", "failed"])
+def test_ops_row_takes_map_number_and_name_from_an_explicit_map_partition(monkeypatch, status):
+    hook = _RecordingOpsHook()
+    _patch_ops_hook(monkeypatch, hook)
+    monkeypatch.setattr(demo_tasks, "_load_maps_played_for_match", lambda _match_id: _HLTV_MAPS)
+    demo_result = {
+        "match_id": 2389331,
+        "match_key": 11,
+        "dem_file_key": "2389331-team-a-vs-team-b-m2mirage.dem",
+        "s3_key": "2389331/2389331-team-a-vs-team-b-m2mirage.dem",
+        "map_partition": 2,
+        "explicit_map_partition": 2,
+    }
+
+    if status == "success":
+        demo_tasks.update_processing_ops_success_s3(
+            parse_result=demo_result, load_results={}, dag_run=types.SimpleNamespace(conf={})
+        )
+    else:
+        demo_tasks.update_processing_ops_failure_s3(
+            failed_demo=demo_result,
+            match_id=2389331,
+            match_key=11,
+            dag_run=types.SimpleNamespace(conf={}),
+        )
+
+    map_name, map_number, parser_status = hook.insert_parameters[4:7]
+    assert (map_name, map_number, parser_status) == ("nuke", 2, status)
+
+
+def test_player_count_anomaly_row_takes_an_explicit_map_partition(monkeypatch):
+    hook = _RecordingOpsHook()
+    _patch_ops_hook(monkeypatch, hook)
+    monkeypatch.setattr(demo_tasks, "_load_maps_played_for_match", lambda _match_id: _HLTV_MAPS)
+
+    demo_tasks._log_player_count_anomaly(
+        match_id=2389331,
+        match_key=11,
+        dem_file_key="2389331-team-a-vs-team-b-m2mirage.dem",
+        distinct_players=[f"player_{index}" for index in range(11)],
+        explicit_map_partition=2,
+    )
+
+    assert tuple(hook.insert_parameters[3:5]) == (2, "nuke")
+
+
+def test_enrich_and_clean_stamps_the_map_of_an_explicit_map_partition(tmp_path, monkeypatch):
+    local_parquet_dir = tmp_path / "parquet"
+    local_parquet_dir.mkdir(parents=True, exist_ok=True)
+    parquet_path = local_parquet_dir / "kill_events.parquet"
+    pq.write_table(pa.table({"value": pa.array([1], type=pa.int64())}), parquet_path)
+    monkeypatch.setattr(demo_tasks, "_load_match_metadata", lambda _match_id: {"maps_played": _HLTV_MAPS})
+    monkeypatch.setattr(demo_tasks, "_load_player_lookup", lambda: {})
+
+    result = demo_tasks.enrich_and_clean_parquet_with_postgres(
+        {
+            "local_parquet_dir": str(local_parquet_dir),
+            "parquet_files": [str(parquet_path)],
+            "match_id": 2389331,
+            "match_key": 11,
+            "dem_file_key": "2389331-team-a-vs-team-b-m2-infeno.dem",
+            "map_partition": 3,
+            "explicit_map_partition": 3,
+        }
+    )
+
+    output_df = pd.read_parquet(result["parquet_files"][0])
+    assert output_df["map_partition"].tolist() == [3]
+    assert output_df["map_name"].tolist() == ["ancient"]
+    assert result["explicit_map_partition"] == 3
+
+
 def test_databricks_map_info_uses_shared_parser_rules():
     map_info = databricks_tasks._extract_map_info_from_filename(
         "2389000-team-a-vs-team-b-m3-mirage-p2.dem"

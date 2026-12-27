@@ -221,6 +221,8 @@ def _build_main_parser_success_payload(
         "s3_key": parser_context.get("s3_key"),
         "demo_local_path": parser_context.get("demo_local_path"),
     }
+    if "explicit_map_partition" in parser_context:
+        payload["explicit_map_partition"] = parser_context["explicit_map_partition"]
     if extra_fields:
         payload.update(extra_fields)
     return payload
@@ -395,6 +397,8 @@ def build_main_parser_failure_payload(
             "demo_local_path": parser_context_value.get("demo_local_path"),
         }
     )
+    if "explicit_map_partition" in parser_context_value:
+        payload["explicit_map_partition"] = parser_context_value["explicit_map_partition"]
     return payload
 
 

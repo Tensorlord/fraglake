@@ -77,6 +77,7 @@ def _install_main_dag_import_stubs() -> None:
     batch_context_module.normalize_match_batches = lambda *args, **kwargs: []
     batch_context_module.flatten_match_batches = lambda *args, **kwargs: []
     batch_context_module.force_reprocess_requested = lambda *args, **kwargs: False
+    batch_context_module.reject_shared_map_partitions = lambda demos: list(demos)
     batch_context_module.every_demo_already_processed = lambda *args, **kwargs: False
     batch_context_module.group_demos_by_match_id = lambda *args, **kwargs: []
     batch_context_module.enforce_run_fanout_guardrails = lambda *args, **kwargs: {

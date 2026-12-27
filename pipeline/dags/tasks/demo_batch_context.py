@@ -44,20 +44,31 @@ def derive_map_partition_from_dem_file_key(dem_file_key: str) -> int:
     return extract_demo_map_partition(dem_file_key)
 
 
+def _valid_map_partition(map_partition_raw: Any) -> Optional[int]:
+    map_partition = _coerce_optional_int(map_partition_raw)
+    if map_partition is not None and MIN_VALID_MAP_PARTITION <= map_partition <= MAX_VALID_MAP_PARTITION:
+        return map_partition
+    return None
+
+
 def normalize_demo_map_partition(map_partition_raw: Any, dem_file_key: str) -> int:
     """Normalize payload map partitions, falling back to filename parsing for invalid values."""
-    if map_partition_raw not in (None, ""):
-        try:
-            map_partition = int(map_partition_raw)
-        except (TypeError, ValueError):
-            map_partition = None
-        if (
-            map_partition is not None
-            and MIN_VALID_MAP_PARTITION <= map_partition <= MAX_VALID_MAP_PARTITION
-        ):
-            return map_partition
+    map_partition = _valid_map_partition(map_partition_raw)
+    if map_partition is not None:
+        return map_partition
 
     return derive_map_partition_from_dem_file_key(dem_file_key)
+
+
+def _explicit_map_partition_fields(source: Dict[str, Any]) -> Dict[str, int]:
+    """The ``explicit_map_partition`` entry of ``source``, for a payload built from it.
+
+    Present only when the run conf gave a valid ``map_partition``. The map number and map name then follow
+    that value instead of the file name.
+    """
+    if "explicit_map_partition" not in source:
+        return {}
+    return {"explicit_map_partition": source["explicit_map_partition"]}
 
 
 def derive_dem_file_key(demo_local_path: str, s3_key: str) -> str:
@@ -108,6 +119,8 @@ def normalize_batch_demos(conf: Dict[str, Any]) -> List[Dict[str, Any]]:
             "dem_file_key": dem_file_key,
             "map_partition": map_partition,
         }
+        if _valid_map_partition(item.get("map_partition")) is not None:
+            normalized_demo["explicit_map_partition"] = map_partition
         if demo_local_path:
             normalized_demo["demo_local_path"] = demo_local_path
         if s3_key:
@@ -115,6 +128,39 @@ def normalize_batch_demos(conf: Dict[str, Any]) -> List[Dict[str, Any]]:
         normalized_demos.append(normalized_demo)
 
     return normalized_demos
+
+
+def reject_shared_map_partitions(demos: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Mark every demo of a match in which two demos resolve to one map_partition.
+
+    Bronze replaces and appends per (match_id, map_partition), so two demos under one key would merge in it.
+    Each demo of such a match comes back with a ``rejection_reason``; the demos of other matches come back
+    without one. ``demos`` are flattened payloads holding each demo of a match once.
+    """
+    dem_file_keys_by_slice: Dict[Tuple[int, int], List[str]] = {}
+    for demo in demos:
+        slice_key = (int(demo["match_id"]), int(demo["map_partition"]))
+        dem_file_keys_by_slice.setdefault(slice_key, []).append(str(demo["dem_file_key"]))
+
+    shared_by_match: Dict[int, List[str]] = {}
+    for (match_id, map_partition), dem_file_keys in sorted(dem_file_keys_by_slice.items()):
+        if len(dem_file_keys) > 1:
+            shared_by_match.setdefault(match_id, []).append(
+                f"map_partition={map_partition} for {', '.join(dem_file_keys)}"
+            )
+
+    marked: List[Dict[str, Any]] = []
+    for demo in demos:
+        item = dict(demo)
+        match_id = int(item["match_id"])
+        if match_id in shared_by_match:
+            item["rejection_reason"] = (
+                f"match_id={match_id} rejected before parsing: demos share a map_partition "
+                f"({'; '.join(shared_by_match[match_id])}). "
+                "Set a distinct map_partition for each demo in dag_run.conf."
+            )
+        marked.append(item)
+    return marked
 
 
 def _coerce_required_match_id(raw_value: Any, *, field_name: str) -> int:
@@ -226,6 +272,8 @@ def flatten_match_batches(match_batches: Sequence[Dict[str, Any]]) -> List[Dict[
                 "match_id": match_id,
                 "dem_file_key": dem_file_key,
                 "map_partition": map_partition,
+                # From the normalized batch: its map_partition is set whether or not the conf gave one.
+                **_explicit_map_partition_fields(demo),
             }
             if demo_local_path:
                 normalized_demo["demo_local_path"] = demo_local_path
@@ -1545,6 +1593,7 @@ def _normalize_map_result_contract(
         error_message = "Map processing failed without explicit error message"
 
     return {
+        **_explicit_map_partition_fields(raw_result),
         "success": success,
         "match_id": match_id,
         "dem_file_key": dem_file_key,
@@ -1579,6 +1628,7 @@ def collect_successful_map_results(
             {
                 "dem_file_key": dem_file_key,
                 "map_partition": _coerce_optional_int(demo.get("map_partition")),
+                **_explicit_map_partition_fields(demo),
             }
         )
 
@@ -1610,6 +1660,7 @@ def collect_successful_map_results(
                     "match_id": observed_match_id,
                     "dem_file_key": dem_file_key,
                     "map_partition": expected["map_partition"],
+                    **_explicit_map_partition_fields(expected),
                     "local_parquet_dir": "",
                     "parquet_files": [],
                     "resolved_match_date": None,
