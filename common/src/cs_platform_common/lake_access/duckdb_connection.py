@@ -6,7 +6,8 @@
 1. optional bounded reachability preflight (before DuckDB is touched),
 2. ``INSTALL x; LOAD x`` for ``httpfs`` and every extra extension asked for,
 3. ``CREATE OR REPLACE SECRET`` (``TYPE s3``, TLS on, path-style, region from the settings),
-4. the httpfs resilience settings (retries, back-off, keep-alive, timeout),
+4. the httpfs settings (``apply_httpfs_settings``: retries, back-off, keep-alive, the request
+   timeout and connection reuse),
 5. ``SET memory_limit`` / ``SET threads`` / ``SET temp_directory`` when given.
 
 The statements and their escaping follow the analytics agent's bootstrap (the reference); only
@@ -44,6 +45,7 @@ __all__ = [
     "LAKE_SECRET_NAME",
     "LakeConnectionError",
     "LakeEndpointUnreachableError",
+    "apply_httpfs_settings",
     "build_secret_ddl",
     "check_endpoint_reachable",
     "connect",
@@ -58,14 +60,22 @@ LAKE_SECRET_NAME = "cs_lake_s3_secret"
 # httpfs is always loaded: it is what makes ``s3://`` readable.
 _BASE_EXTENSION = "httpfs"
 
-# httpfs resilience (carried over from silver's ``_configure_httpfs_resilience``): a dropped or
-# reset connection is retried with exponential back-off instead of failing the whole read.
-_HTTPFS_RESILIENCE_SETTINGS: tuple[tuple[str, str], ...] = (
-    ("http_retries", "12"),
+# The longest one httpfs request may hang before it fails and is retried. DuckDB reads
+# ``http_timeout`` in seconds. Delta log requests of the delta extension do not follow it.
+_HTTP_TIMEOUT_SECONDS = 30
+
+_HTTPFS_SETTINGS: tuple[tuple[str, str], ...] = (
+    # A dropped or reset connection is retried with exponential back-off instead of failing the
+    # whole read. The waits double, so the count decides how long a request that always hangs
+    # takes to fail: with 8 retries about 5.5 minutes.
+    ("http_retries", "8"),
     ("http_retry_wait_ms", "500"),
     ("http_retry_backoff", "2"),
     ("http_keep_alive", "true"),
-    ("http_timeout", "600000"),
+    ("http_timeout", str(_HTTP_TIMEOUT_SECONDS)),
+    # Without it a scan opens new connections for every data file, and a new connection to the
+    # object store can stall. Not every supported DuckDB version has the setting.
+    ("httpfs_connection_caching", "true"),
 )
 
 _HTTPS_DEFAULT_PORT = 443
@@ -186,6 +196,21 @@ def _try_connect(host: str, port: int, deadline: float) -> str | None:
     return last
 
 
+def apply_httpfs_settings(connection: Any) -> None:
+    """Set the lake's HTTP behaviour on the DuckDB database behind ``connection``.
+
+    ``connect`` calls this; call it for a connection built another way that reads the lake. The
+    settings are ``SET GLOBAL``, so every cursor of the database has them (a plain ``SET``
+    stays with the one connection). A setting the DuckDB version lacks is skipped with a warning.
+    """
+    for key, value in _HTTPFS_SETTINGS:
+        try:
+            connection.execute(f"SET GLOBAL {key} = {value}")
+        except Exception as exc:
+            # The statement holds no secret.
+            LOGGER.warning("DuckDB setting %s was not applied (%s)", key, type(exc).__name__)
+
+
 def connect(
     settings: LakeSettings,
     *,
@@ -230,7 +255,7 @@ def connect(
             connection.execute(f"INSTALL {name}; LOAD {name}")
         secret_failure = _create_secret(connection, settings)
         if secret_failure is None:
-            _apply_resilience_settings(connection)
+            apply_httpfs_settings(connection)
             if memory_limit is not None:
                 connection.execute(f"SET memory_limit = {sql_string_literal(memory_limit)}")
             if threads is not None:
@@ -281,15 +306,6 @@ def _create_secret(connection: Any, settings: LakeSettings) -> str | None:
     except Exception as exc:
         return type(exc).__name__
     return None
-
-
-def _apply_resilience_settings(connection: Any) -> None:
-    for key, value in _HTTPFS_RESILIENCE_SETTINGS:
-        try:
-            connection.execute(f"SET {key} = {value}")
-        except Exception as exc:
-            # Older DuckDB versions do not expose every knob; the statement holds no secret.
-            LOGGER.warning("DuckDB setting %s was not applied (%s)", key, type(exc).__name__)
 
 
 def _close_quietly(connection: Any) -> None:

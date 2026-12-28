@@ -691,6 +691,23 @@ class SnapshotTableContractTests(unittest.TestCase):
             }
         )
 
+    def test_metrics_connection_has_the_lake_http_settings(self) -> None:
+        from unittest.mock import patch
+
+        from cs_platform_common.lake_access import LakeSettings
+
+        settings = self._lake_settings()
+        with patch.object(LakeSettings, "from_environment", return_value=settings):
+            connection = gm.open_metrics_connection()
+        self.addCleanup(connection.close)
+
+        (seconds, retries) = connection.execute(
+            "SELECT current_setting('http_timeout'), current_setting('http_retries')"
+        ).fetchone()
+        self.assertEqual(seconds, 30)
+        # 30 is also DuckDB's own timeout; the retry count (its own is 3) is the lake's.
+        self.assertEqual(retries, 8)
+
     def test_returns_none_none_when_duckdb_import_fails(self) -> None:
         """When duckdb is unavailable, open_metrics_connection returns None and
         snapshot_table degrades to (None, None) without raising -- the

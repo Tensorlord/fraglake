@@ -30,7 +30,14 @@ gold_layer:
       # by session-scoped secrets created here.
       # Python model / plugin configuration for the Delta writer.
       # Use the required OVH_S3_* contract directly.
+      # The gold project directory (dbt runs from it), so the plugin of gold_pipeline below is
+      # importable without PYTHONPATH.
+      module_paths:
+        - "."
       plugins:
+        # The object store HTTP settings (request timeout, connection reuse) every lake
+        # connection of the platform has.
+        - module: gold_pipeline.object_store_plugin
         - module: dbt.adapters.duckdb.plugins.delta
           config:
             storage_options:

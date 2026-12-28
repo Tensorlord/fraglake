@@ -64,7 +64,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from cs_platform_common.lake_access import LakeSettings, build_secret_ddl
+from cs_platform_common.lake_access import LakeSettings, apply_httpfs_settings, build_secret_ddl
 
 # --------------------------------------------------------------------------- #
 # Tables covered by observability: the match_date-windowed terminal gold
@@ -368,6 +368,7 @@ def open_metrics_connection():  # noqa: ANN201 - returns a duckdb connection or 
         conn = duckdb.connect()
         ddl = build_secret_ddl(settings, secret_name="_gold_metrics_snapshot").reveal()
         conn.execute(ddl.replace("CREATE OR REPLACE SECRET", "CREATE OR REPLACE TEMPORARY SECRET", 1))
+        apply_httpfs_settings(conn)
         return conn
     except Exception:
         return None

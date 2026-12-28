@@ -757,5 +757,30 @@ class TelemetryPathTests(unittest.TestCase):
         )
 
 
+class TelemetryConnectionTests(unittest.TestCase):
+    def test_the_count_connection_has_the_lake_http_settings_before_it_scans(self) -> None:
+        duckdb_module = mock.MagicMock()
+        connection = duckdb_module.connect.return_value
+        connection.execute.return_value.fetchone.return_value = (7,)
+        environment = {
+            "OVH_S3_ENDPOINT_URL": "https://s3.example.invalid",
+            "OVH_S3_ACCESS_KEY_ID": "test-access-key",
+            "OVH_S3_SECRET_ACCESS_KEY": "test-secret-key",
+            "OVH_S3_BUCKET": "test-lake-bucket",
+            "OVH_S3_REGION": "waw",
+        }
+        window = rebuild.Window(0, d("2026-01-01"), d("2026-01-07"))
+
+        with mock.patch.dict(os.environ, environment), mock.patch.dict(
+            sys.modules, {"duckdb": duckdb_module}
+        ):
+            summary = rebuild.delta_scan_count_summary(window)
+
+        statements = [call.args[0] for call in connection.execute.call_args_list]
+        scan = next(i for i, statement in enumerate(statements) if "delta_scan" in statement)
+        self.assertIn("SET GLOBAL http_timeout = 30", statements[:scan])
+        self.assertEqual(summary, "gold_opening_duels rows in window: 7")
+
+
 if __name__ == "__main__":
     unittest.main()

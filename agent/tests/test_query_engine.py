@@ -1103,7 +1103,7 @@ def test_duckdb_client_bootstrap_statements_match_pre_migration_golden(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Golden: the full statement sequence equals the pre-migration one, apart from the
-    secret name and the httpfs retry settings the shared builder adds after the secret.
+    secret name and the httpfs settings the shared builder adds after the secret.
     """
     connection = FakeDuckDbConnection()
     _patch_fake_duckdb_import(monkeypatch, connection)
@@ -1121,7 +1121,7 @@ def test_duckdb_client_bootstrap_statements_match_pre_migration_golden(
         lake_settings=FAKE_LAKE_SETTINGS,
     )
 
-    new_statements = [s for s in connection.executed if not s.startswith("SET http_")]
+    new_statements = [s for s in connection.executed if not s.startswith("SET GLOBAL http")]
     expected = [
         statement.replace("cs2_agent_minio_secret", "cs_lake_s3_secret").replace(
             "'/spill'", f"'{spill.as_posix()}'"
@@ -1129,8 +1129,8 @@ def test_duckdb_client_bootstrap_statements_match_pre_migration_golden(
         for statement in _PRE_MIGRATION_BOOTSTRAP_STATEMENTS
     ]
     assert new_statements == expected
-    assert [s for s in connection.executed if s.startswith("SET http_")], (
-        "the shared builder adds httpfs retry settings"
+    assert [s for s in connection.executed if s.startswith("SET GLOBAL http")], (
+        "the shared builder adds httpfs settings"
     )
 
 

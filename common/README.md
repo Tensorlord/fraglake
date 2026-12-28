@@ -4,6 +4,10 @@ Shared primitives for the CS platform components (import name `cs_platform_commo
 
 - `cs_platform_common.lake_access`: validated object-storage (OVH S3) settings read from the
   `OVH_S3_*` environment contract, with secrets redacted in every display path.
+- `lake_access.connect` builds a DuckDB connection to the lake. Its HTTP settings
+  (`apply_httpfs_settings`) bound one hung httpfs request at 30 s, retry it, and reuse object
+  store connections where the DuckDB version can; a connection built another way that reads the
+  lake calls `apply_httpfs_settings` itself.
 - Delta log cleanup (`lake_access.delta_log_cleanup`): every writer passes
   `post_commithook_properties=writer_post_commit_properties()`, so no commit deletes expired log
   files. Maintenance deletes them with `cleanup_expired_logs`; for a whole lake prefix run

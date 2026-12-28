@@ -280,7 +280,7 @@ def _apply_silver_engine_settings(con: duckdb.DuckDBPyConnection) -> None:
     """Silver-only DuckDB engine settings, applied after the shared lake connection.
 
     ``lake_access.connect`` carries the lake-wide settings (S3 secret, httpfs
-    retries, back-off, keep-alive, timeout). These two are tuning of the silver
+    retries, back-off, keep-alive, timeout, connection reuse). These two are tuning of the silver
     rebuild workload, not of lake access, so they stay here:
 
     * ``preserve_insertion_order=false`` lets DuckDB stream large bronze scans
@@ -314,7 +314,7 @@ def create_duckdb_connection(
 
     The shared ``lake_access.connect`` installs and loads ``httpfs`` and
     ``delta``, registers the S3 secret (TLS always on) and sets the httpfs
-    retry/back-off/timeout settings, then ``threads``, ``memory_limit`` and
+    retry/back-off/timeout/connection-reuse settings, then ``threads``, ``memory_limit`` and
     ``temp_directory``. Pipeline bronze reads go through DuckDB ``delta_scan``
     (the delta extension), NOT delta-rs; read-retry is provided by those httpfs
     retries, which is why reads are not wrapped by retry_with_backoff.

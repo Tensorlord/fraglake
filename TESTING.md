@@ -347,7 +347,7 @@ neighbours. `cs_platform_common` must be importable: `pip install -e common` or 
 | Area | Command |
 |---|---|
 | gold (from `gold/`) | `python -m pytest tests/test_<name>.py -q` (needs `requirements-dbt.txt` for the dbt tests) |
-| silver (repository root) | `python -m pytest -q silver/tests/test_<name>.py`, one file at a time, never the whole directory. The marking command tests of `test_deferred_match_selection.py` need the DuckDB version of job 8: an older one such as 1.4.3 has no `httpfs_connection_caching` setting |
+| silver (repository root) | `python -m pytest -q silver/tests/test_<name>.py`, one file at a time, never the whole directory. The connection-reuse test of the marking command in `test_deferred_match_selection.py` needs the DuckDB version of job 8: an older one such as 1.4.3 has no `httpfs_connection_caching` setting |
 | pipeline (from `pipeline/`) | `python -m pytest tests/unit/test_<name>.py` |
 | identity Postgres (from `pipeline/`) | start `postgres:17` (`docker run -d --rm -e POSTGRES_PASSWORD=<pw> -p 127.0.0.1:<port>:5432 postgres:17`), set `POSTGRES_TEST_DSN=postgresql://postgres:<pw>@127.0.0.1:<port>/postgres`, run the test files of job 5; without the variable they skip |
 | lake_runs, platform_release (repository root) | `python -m pytest -q -rs lake_runs/tests platform_release/tests` (the launcher and remote-shell tests skip on Windows) |

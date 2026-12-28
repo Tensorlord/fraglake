@@ -660,8 +660,6 @@ def main(argv: Optional[List[str]] = None, *, environ: Optional[Mapping[str, str
         memory_limit=args.duckdb_memory_limit,
         temp_directory=args.duckdb_temp_directory,
     )
-    # Each new connection to the object store can stall, and a scan opens them per data file: reuse them.
-    con.execute("SET httpfs_connection_caching=true")
     report = mark_held_matches(
         con,
         repository,
