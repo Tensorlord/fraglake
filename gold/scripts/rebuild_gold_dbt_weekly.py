@@ -155,7 +155,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
 
-from cs_platform_common.lake_access import LakeSettings, build_secret_ddl
+from cs_platform_common.lake_access import LakeSettings, apply_httpfs_settings, build_secret_ddl
 
 _log = logging.getLogger(__name__)
 
@@ -594,6 +594,7 @@ def delta_scan_count_summary(window: Window) -> str | None:
 
         conn = duckdb.connect()
         conn.execute(build_secret_ddl(settings, secret_name="_gold_telemetry").reveal())
+        apply_httpfs_settings(conn)
         count = conn.execute(
             f"SELECT COUNT(*) FROM delta_scan('{telemetry_table_path(bucket)}') "
             f"WHERE match_date BETWEEN DATE '{window.start_str}' "

@@ -24,6 +24,7 @@ from cs_platform_common.lake_access.duckdb_connection import (
     LAKE_SECRET_NAME,
     LakeConnectionError,
     LakeEndpointUnreachableError,
+    apply_httpfs_settings,
     build_secret_ddl,
     check_endpoint_reachable,
     connect,
@@ -172,7 +173,7 @@ def test_sql_string_literal(value, literal):
 # --- connect: statements and order ---------------------------------------------------------
 
 
-def test_connect_runs_extensions_secret_resilience_then_limits_in_order(tmp_path: Path):
+def test_connect_runs_extensions_secret_httpfs_settings_then_limits_in_order(tmp_path: Path):
     connection = FakeDuckDbConnection()
     spill = tmp_path / "spill"
 
@@ -192,11 +193,12 @@ def test_connect_runs_extensions_secret_resilience_then_limits_in_order(tmp_path
         "INSTALL httpfs; LOAD httpfs",
         "INSTALL delta; LOAD delta",
         secret,
-        "SET http_retries = 12",
-        "SET http_retry_wait_ms = 500",
-        "SET http_retry_backoff = 2",
-        "SET http_keep_alive = true",
-        "SET http_timeout = 600000",
+        "SET GLOBAL http_retries = 8",
+        "SET GLOBAL http_retry_wait_ms = 500",
+        "SET GLOBAL http_retry_backoff = 2",
+        "SET GLOBAL http_keep_alive = true",
+        "SET GLOBAL http_timeout = 30",
+        "SET GLOBAL httpfs_connection_caching = true",
         "SET memory_limit = '777MB'",
         "SET threads = 3",
         f"SET temp_directory = '{spill.as_posix()}'",
@@ -279,18 +281,19 @@ def test_connect_closes_the_connection_when_a_step_fails():
     assert connection.closed
 
 
-def test_connect_tolerates_a_resilience_setting_the_duckdb_version_lacks(caplog):
+@pytest.mark.parametrize("missing", ["http_retry_backoff", "httpfs_connection_caching"])
+def test_connect_tolerates_an_httpfs_setting_the_duckdb_version_lacks(caplog, missing):
     connection = FakeDuckDbConnection(
-        fail_when=lambda s: s.startswith("SET http_retry_backoff"),
+        fail_when=lambda s: s.startswith(f"SET GLOBAL {missing} "),
         error=RuntimeError("unknown setting"),
     )
 
     with caplog.at_level(logging.DEBUG):
         connect(make_settings(), threads=2, duckdb_module=fake_module(connection))
 
-    assert "SET http_timeout = 600000" in connection.executed
+    assert "SET GLOBAL http_timeout = 30" in connection.executed
     assert "SET threads = 2" in connection.executed
-    assert any("http_retry_backoff" in r.getMessage() for r in caplog.records)
+    assert any(missing in r.getMessage() for r in caplog.records)
 
 
 def test_connect_without_duckdb_installed_reports_the_extra(monkeypatch):
@@ -330,7 +333,7 @@ def test_a_rejected_secret_statement_raises_without_the_statement_or_the_driver_
     assert error.__context__ is None
     assert connection.closed
     # No later setting is attempted on a connection without a secret.
-    assert not any(s.startswith("SET http_") for s in connection.executed)
+    assert not any(s.startswith("SET GLOBAL http") for s in connection.executed)
 
 
 def test_a_successful_connect_logs_nothing_with_a_credential(caplog, tmp_path: Path):
@@ -502,7 +505,37 @@ def test_real_duckdb_accepts_the_generated_statements_and_stores_the_secret_fiel
         assert "use_ssl=true" in row[1]
         assert "url_style=path" in row[1]
         assert connection.execute("SELECT current_setting('threads')").fetchone() == (2,)
-        assert connection.execute("SELECT current_setting('http_retries')").fetchone() == (12,)
+        assert connection.execute("SELECT current_setting('http_retries')").fetchone() == (8,)
+    finally:
+        connection.close()
+
+
+def _setting(connection: Any, name: str) -> Any:
+    return connection.execute(f"SELECT current_setting('{name}')").fetchone()[0]
+
+
+def _has_setting(connection: Any, name: str) -> bool:
+    query = "SELECT count(*) FROM duckdb_settings() WHERE name = ?"
+    return connection.execute(query, [name]).fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("path", ["connect", "bare connection"])
+def test_real_duckdb_cursors_have_the_request_bound_and_reuse_connections(path):
+    duckdb = _real_duckdb_with_httpfs()
+    if path == "connect":
+        connection = connect(make_settings(), duckdb_module=duckdb)
+    else:
+        connection = duckdb.connect(":memory:")
+        connection.execute("LOAD httpfs")
+        apply_httpfs_settings(connection)
+    try:
+        cursor = connection.cursor()
+        # Seconds: the unit DuckDB reads http_timeout in.
+        assert _setting(cursor, "http_timeout") == 30
+        assert _setting(cursor, "http_retries") == 8
+        # DuckDB 1.4 has no connection caching; there the builder only warns.
+        if _has_setting(cursor, "httpfs_connection_caching"):
+            assert _setting(cursor, "httpfs_connection_caching") is True
     finally:
         connection.close()
 

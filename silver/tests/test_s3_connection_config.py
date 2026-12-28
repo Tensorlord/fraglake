@@ -116,12 +116,14 @@ class TestCreateDuckdbConnection:
         assert "url_style=path" in text
         assert "use_ssl=true" in text
 
-    def test_http_resilience_settings_are_applied(self, con):
-        settings = _settings_table(con, "http_%")
-        assert settings["http_retries"] == "12"
+    def test_http_settings_are_applied(self, con):
+        settings = _settings_table(con.cursor(), "http%")
+        assert settings["http_retries"] == "8"
         assert settings["http_retry_wait_ms"] == "500"
-        assert settings["http_timeout"] == "600000"
+        assert settings["http_timeout"] == "30"
         assert settings["http_keep_alive"] == "true"
+        # DuckDB 1.4 has no connection caching.
+        assert settings.get("httpfs_connection_caching", "true") == "true"
 
     def test_engine_resources_are_applied(self, con):
         assert _settings_table(con, "threads")["threads"] == "2"

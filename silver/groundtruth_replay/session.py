@@ -20,6 +20,7 @@ import duckdb
 from cs_platform_common.lake_access import (
     LakeConnectionError,
     LakeSettings,
+    apply_httpfs_settings,
     build_secret_ddl,
     scan_path,
 )
@@ -113,6 +114,7 @@ def open_session(config: ReplayConfig, env: Optional[Mapping[str, str]] = None) 
             settings = LakeSettings.from_environment(env)
             session.execute("LOAD httpfs")
             session.create_lake_secret(settings)
+            apply_httpfs_settings(session)
             session.silver_base_uri = scan_path(settings, config.silver.lake_prefix).rstrip("/")
     except BaseException:
         session.close()

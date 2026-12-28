@@ -1043,6 +1043,16 @@ def test_lake_session_uses_the_shared_secret_and_the_contract_bucket(tmp_path):
         session.close()
 
 
+def test_lake_session_has_the_lake_http_settings(tmp_path):
+    session = open_session(_lake_config(tmp_path), _lake_environment())
+    try:
+        assert session.scalar("SELECT current_setting('http_timeout')") == 30
+        # 30 is also DuckDB's own timeout; the retry count (its own is 3) is the lake's.
+        assert session.scalar("SELECT current_setting('http_retries')") == 8
+    finally:
+        session.close()
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
