@@ -121,6 +121,7 @@ Cleaned, enriched tables. Grain of each:
 | `player_states`, `team_states` | the state of each player (or team) at one sampled tick, very large |
 | `event_state_availability` | one map: whether event-state snapshots were captured |
 | `dq_rejected_maps` | one rejected map and the reason |
+| `map_kill_signatures` | one map: a digest of its kill sequences, team and clan names and kill layout, for the duplicate-recording and map-name checks of `dq_rejected_maps` |
 
 All carry `match_id`, `map_partition` and `match_date`; round-level tables also carry `round_num`, and since
 the round-instance work `round_start_tick`, `is_aborted_instance`, `is_post_round` and `round_instance_ordinal`.

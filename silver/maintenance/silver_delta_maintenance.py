@@ -104,10 +104,11 @@ VACUUM_ORPHANS_BASELINE = MANIFEST_DIR / "vacuum_orphans_baseline.json"
 RETENTION_FLOOR_HOURS = 168
 
 # How recent a table's last _delta_log commit must be for this job to treat a
-# silver rebuild as "in flight" and refuse to run (AC4). A silver rebuild
-# takes ~2.5 minutes end to end; 30 minutes gives ample margin against a
-# false negative (missing an in-flight rebuild) while being short enough
-# that this job is never blocked by yesterday's rebuild.
+# silver rebuild as "in flight" and refuse to run (AC4). The signal is
+# committed writes only: a silver window build commits its output tables at its
+# end, so no value here makes the guard see a build that has not committed yet.
+# 30 minutes is short enough that this job is never blocked by yesterday's
+# rebuild.
 WRITER_QUIET_PERIOD_MINUTES = 30
 
 # m5 fix: `--quiet-minutes 0` (or any small value) must not be able to fully
@@ -284,7 +285,7 @@ def assert_no_rebuild_in_flight(
     tables: list[str],
     quiet_minutes: int = WRITER_QUIET_PERIOD_MINUTES,
 ) -> dict[str, str | None]:
-    """AC4: refuse to run while a silver rebuild is in flight. Primary,
+    """AC4: refuse to run after a recent silver commit. Primary,
     self-contained signal: if ANY table's Delta log was committed to within
     the last `quiet_minutes` minutes, treat that as an active writer and
     raise RebuildInFlightError. This has no external dependency (works
@@ -293,16 +294,20 @@ def assert_no_rebuild_in_flight(
     (_was_recent_write in pipeline/dags/tasks/bronze_v2_maintenance_tasks.py)
     -- generalised here to silver's table set.
 
+    The signal is committed writes only. A silver window build commits its
+    output tables when its last entity has finished, so this function does
+    not detect a build that is still running and has not committed yet.
+
     SCOPE, stated precisely because AC11 leans on this guard (m6, round 4):
     this function itself is a START-OF-RUN check, NOT a lease. Callers
     invoke it once, before the per-table loop; the loop then commits for
     ~55s across 19 tables (measured: the green scheduled run, 12:34:56Z ->
     12:35:51Z) with no re-check and no lock held. A cs2_silver_duckdb run
     that STARTS inside that window is therefore NOT detected BY THIS
-    FUNCTION. It catches the case that actually recurs -- a rebuild still
-    running, or one that ran late and is overlapping the maintenance slot --
-    and it catches it before a single destructive call. By itself, it does
-    not make the two jobs mutually exclusive.
+    FUNCTION. It refuses when a commit landed within the quiet period -- a
+    rebuild that just finished, or one that is committing -- and it does so
+    before a single destructive call. By itself, it does not make the two
+    jobs mutually exclusive.
 
     The DAG-scheduled instance of that gap is closed OUTSIDE this
     function, at the Airflow scheduling layer: the Airflow task that calls
@@ -322,7 +327,9 @@ def assert_no_rebuild_in_flight(
     (`python3 -m lake_runs ... start silver`) and an ad-hoc CLI invocation
     (`python -m silver.maintenance.silver_delta_maintenance run`) never go
     through Airflow's scheduler at all, so they bypass the pool entirely and
-    still rely solely on THIS function -- unchanged from before.
+    still rely solely on THIS function, which does not see a running build
+    before its commits. Nor does the pool cover a run still going on the host
+    after its Airflow task gave up waiting for it.
     A per-destructive-stage re-check inside this function was considered and
     rejected: it self-trips on this job's OWN commits -- observed live at
     2026-07-25T12:37:45Z, where a plain `run` refused because of the green
@@ -566,20 +573,20 @@ def _assert_quiet_minutes_allowed_for_target(target: str, quiet_minutes: int) ->
     """m5: `--quiet-minutes` was a documented convenience only on the removed
     MinIO target (a controlled, single-operator local demo); no other label
     is a real target now, so any override is refused on OVH. On OVH,
-    AC11 makes assert_no_rebuild_in_flight the only in-repo protection
-    against a concurrent second writer (AWS_S3_ALLOW_UNSAFE_RENAME removes
-    the DynamoDB LockClient delta-rs would otherwise require), so no
-    override away from WRITER_QUIET_PERIOD_MINUTES is permitted there at all
-    -- not narrowed, not widened.
+    AC11 makes assert_no_rebuild_in_flight correctness-critical
+    (AWS_S3_ALLOW_UNSAFE_RENAME is set and no DynamoDB LockClient is
+    configured), so no override away from WRITER_QUIET_PERIOD_MINUTES is
+    permitted there at all -- not narrowed, not widened.
 
     m6 (round 4), so this docstring does not overstate what it protects: that
-    guard is a start-of-run check, not a lease, so keeping the window at its
-    full 30 minutes on OVH does not, by itself, make the two DAGs mutually
-    exclusive -- it only maximises the margin the one check has. A separate change
-    adds DAG-scheduled mutual exclusion separately, at the Airflow layer
-    (both writer tasks now join `silver_pool`, see
-    assert_no_rebuild_in_flight's SCOPE paragraph above) -- an ad-hoc CLI
-    invocation still bypasses that and relies on this guard alone."""
+    guard is a start-of-run check of committed writes, not a lease, so keeping
+    the window at its full 30 minutes on OVH does not make it see a build that
+    has not committed yet, or a writer that starts after the check. The DAG
+    runs are kept apart separately, at the Airflow layer (the maintenance task
+    and the silver window tasks share the pool `lake_runs`, see
+    assert_no_rebuild_in_flight's SCOPE paragraph above) -- a lake run started
+    by hand and an ad-hoc CLI invocation bypass that, and only this guard is
+    left for them."""
     if target == "ovh" and quiet_minutes != WRITER_QUIET_PERIOD_MINUTES:
         raise QuietPeriodGuardError(
             f"quiet_minutes override ({quiet_minutes}) is not permitted for "

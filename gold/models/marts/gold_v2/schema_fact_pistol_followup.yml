@@ -13,7 +13,7 @@ version: 2
 # legacy references are documented but NOT copied as gates). Measured values
 # are recorded next to each instantiation.
 #
-# Note: no_rejected_map_leakage is intentionally NOT re-asserted here — this
+# Note: no_rejected_map_leakage_windowed is intentionally NOT re-asserted here — this
 # fact refs only fact_team_round + fact_player_round, which already carry the
 # guarantee from int_round_base (card §6; _crosscutting.md DQ conventions).
 # ============================================================================

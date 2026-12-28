@@ -52,9 +52,9 @@ name: Silver & Pipeline Maintenance Tests
 #     directly adjacent to this maintenance surface (the guard and task-wrapper
 #     tests above, plus the manifest test, which was admitted on
 #     that same adjacency criterion, not on being one of them). Verified
-#     file-by-file in the PySpark-free venv this workflow builds: 10 other
-#     files in silver/tests/ (test_chunked_write_retry.py,
-#     test_config_roundtrip_freeze.py, test_damage_events_lag_determinism.py,
+#     file-by-file in the PySpark-free venv this workflow builds: 9 other
+#     files in silver/tests/ (test_config_roundtrip_freeze.py,
+#     test_damage_events_lag_determinism.py,
 #     test_dedup_tiebreak_determinism.py, test_duckdb_bronze_helper_parity.py,
 #     test_duckdb_sampling32_rebuild.py, test_identity_package_path_resolver.py,
 #     test_pipeline_static_duplicate_methods.py,

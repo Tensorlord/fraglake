@@ -13,6 +13,10 @@ dates, into storage that belongs to the run, and every later reader of that tabl
 
 Nothing is kept between runs: closing the context detaches the database and removes the spill directory.
 
+A reader that records which data files its result came from names the table in ``snapshot_paths``: it is opened with
+delta-rs before its rows are read, so the files that snapshot (``source_snapshot``) lists are never newer than the
+copy.
+
 Readers do not know which of the two holds a table. They ask for a relation name (``source_relation``), a table
 adapter with the few reads the chunked entity pipelines make (``source_table``), or prefetch a group of tables
 (``prefetch``). Each answers ``None`` when the run has no window sources, when the window differs from the one the
@@ -38,6 +42,8 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequ
 import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+from . import delta_snapshots
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +124,8 @@ class SourceEntry:
     memory_bytes: int
     spilled: bool
     seconds: float
+    # The Delta table as opened before the rows were read, for a table of ``snapshot_paths``; else None.
+    snapshot: Any = None
 
 
 @dataclass(frozen=True)
@@ -216,6 +224,8 @@ class WindowSources:
         memory_budget_bytes: int = _MEMORY_BUDGET_BYTES,
         reader: Reader = scan_delta_window,
         workers: int = _READ_WORKERS,
+        snapshot_paths: Iterable[str] = (),
+        storage_options: Optional[Dict[str, str]] = None,
     ) -> None:
         if match_date_start is None and match_date_end is None:
             raise ValueError("window sources need a date window: set match_date_start or match_date_end")
@@ -227,6 +237,8 @@ class WindowSources:
         self._budget = _MemoryBudget(memory_budget_bytes)
         self._reader = reader
         self._workers = workers
+        self._snapshot_paths = frozenset(snapshot_paths)
+        self._storage_options = storage_options
         self._database = f"_window_sources_{next(_DATABASE_COUNTER)}"
         self._results: Dict[str, Any] = {}
         self._names = itertools.count(1)
@@ -295,6 +307,16 @@ class WindowSources:
                 self._spill_root = Path(tempfile.mkdtemp(prefix="window-sources-", dir=self._spill_parent))
             return self._spill_root / f"{name}.parquet"
 
+    def _open_snapshot(self, path: str) -> Any:
+        """The table of ``snapshot_paths`` as it is now; None for another table or when it cannot be opened."""
+        if path not in self._snapshot_paths:
+            return None
+        try:
+            return delta_snapshots.open_table(path, self._storage_options)
+        except Exception as exc:  # noqa: BLE001 - the reader of the snapshot opens the table itself
+            logger.warning("Window source %s: no snapshot before the read (%s)", path, exc)
+            return None
+
     def _load(self, path: str, name: str) -> Any:
         """Stream one table into memory or, past the budget, into a parquet file; ``SourceEntry`` or failure."""
         started = time.perf_counter()
@@ -306,6 +328,8 @@ class WindowSources:
         spill_file: Optional[Path] = None
         cursor = self._connection.cursor()
         try:
+            # Before the read: the files the snapshot lists must not be newer than the rows.
+            snapshot = self._open_snapshot(path)
             reader = self._open_reader(cursor, path)
             schema = reader.schema
             for batch in reader:
@@ -346,6 +370,7 @@ class WindowSources:
                 memory_bytes=held,
                 spilled=spill_file is not None,
                 seconds=time.perf_counter() - started,
+                snapshot=snapshot,
             )
         except Exception as exc:  # noqa: BLE001 - reported per table; readers fall back to the lake
             self._budget.give_back(held)
@@ -399,6 +424,8 @@ def open_window_sources(
     memory_budget_bytes: int = _MEMORY_BUDGET_BYTES,
     reader: Reader = scan_delta_window,
     workers: int = _READ_WORKERS,
+    snapshot_paths: Iterable[str] = (),
+    storage_options: Optional[Dict[str, str]] = None,
 ) -> Iterator[WindowSources]:
     """Window sources for the run that owns ``connection``; ``paths`` are read up front, concurrently.
 
@@ -413,6 +440,8 @@ def open_window_sources(
         memory_budget_bytes=memory_budget_bytes,
         reader=reader,
         workers=workers,
+        snapshot_paths=snapshot_paths,
+        storage_options=storage_options,
     )
     with _ACTIVE_LOCK:
         if id(connection) in _ACTIVE:
@@ -468,6 +497,18 @@ def source_relation(
     sources = _sources_for(connection, match_date_start, match_date_end)
     entry = sources.entry(path) if sources is not None else None
     return entry.relation if entry is not None else None
+
+
+def source_snapshot(
+    connection: Any, path: str, match_date_start: Optional[str], match_date_end: Optional[str]
+) -> Any:
+    """The Delta table at ``path`` as opened before its window rows were read, or None.
+
+    Only a table of the sources' ``snapshot_paths`` has one.
+    """
+    sources = _sources_for(connection, match_date_start, match_date_end)
+    entry = sources.entry(path) if sources is not None else None
+    return entry.snapshot if entry is not None else None
 
 
 def source_table(

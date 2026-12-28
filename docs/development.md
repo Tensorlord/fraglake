@@ -175,7 +175,7 @@ Build rules (selectors, thread counts, windowed rebuilds) are in [`gold/pipeline
 ```bash
 python -m pip install -e "common[duckdb]" "pytest>=8.3,<9.0" "pyyaml>=6.0,<7.0"
 python -m pytest -q -rs lake_runs/tests platform_release/tests   # the remote-shell tests skip on Windows
-python -m lake_runs --help              # start {silver,select,gold,replay}, status, prune
+python -m lake_runs --help              # start {silver,select,gold,silver-gold,replay}, status, prune
 python -m platform_release --help       # deliver
 ```
 

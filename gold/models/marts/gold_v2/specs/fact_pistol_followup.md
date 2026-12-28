@@ -21,7 +21,7 @@
   (COUNT/SUM + GROUP BY) over the player view. There is no old gold mart to absorb.
 
 Cross-cutting invariants: `_crosscutting.md` binds in full (policy-neutral DD3, atoms-only
-DD2, canonical-name dominance DD17, DuckDB dialect). `no_rejected_map_leakage` is NOT
+DD2, canonical-name dominance DD17, DuckDB dialect). `no_rejected_map_leakage_windowed` is NOT
 re-asserted here — this fact refs v2 facts that already carry the guarantee (see §6).
 
 ## 1. Grain
@@ -172,10 +172,10 @@ catalog measure if ever needed).
 ## 6. Window-scoped DQ tests
 
 - `schema_contract`: every column above, exact type (DESCRIBE on-disk Delta, duckdb target).
-- `no_rejected_map_leakage`: **NOT re-asserted on this fact** — it refs only
+- `no_rejected_map_leakage_windowed`: **NOT re-asserted on this fact** — it refs only
   fact_team_round + fact_player_round, which already carry the guarantee from
-  int_round_base; re-testing a pure v2-ref mart against the unwindowed rejected-keys
-  relation adds no signal. Stated per `_crosscutting.md` DQ conventions.
+  int_round_base; re-testing a pure v2-ref mart against the window's
+  `int_rejected_map_keys` adds no signal. Stated per `_crosscutting.md` DQ conventions.
 - Column-level: `not_null` on the 6 keys; `accepted_values` on `pistol_round_num` [1,13],
   `pistol_half_number` [1,2], `pistol_side` ['CT','T'], `has_full_next_3_window` [0,1],
   `followup_rounds_available` [0,1,2,3].

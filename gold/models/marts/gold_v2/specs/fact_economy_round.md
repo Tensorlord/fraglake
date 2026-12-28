@@ -193,7 +193,7 @@ boundaries. Some teams have a source-unknown constant balance offset.
 
 - `schema_contract`: every column above, exact type (DESCRIBE on-disk Delta, duckdb
   target).
-- `no_rejected_map_leakage` (windowed gold-side predicate).
+- `no_rejected_map_leakage_windowed` (windowed gold-side predicate).
 - Column-level: `not_null` on 5 keys; `accepted_values` on `buy_type` ['eco','force',
   'full'] (nullable — NULL branches are contractual), `team` ['CT','T'],
   `start_state_source` / `end_state_source` (enums per §4), `event_state_capture_status`

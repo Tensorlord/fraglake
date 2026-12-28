@@ -515,6 +515,14 @@ class DuckDBBaseEntityPipeline:
             self.con, path, self._match_date_start, self._match_date_end
         )
 
+    def _window_source_snapshot(self, path: str) -> Any:
+        """The bronze table at ``path`` as opened before the run copied its window rows, else None."""
+        if not self._is_window_source_path(path):
+            return None
+        return window_sources.source_snapshot(
+            self.con, path, self._match_date_start, self._match_date_end
+        )
+
     def _prefetch_window_sources(self, paths: Iterable[str]) -> None:
         """Read the listed bronze tables now, concurrently, when the run has window sources."""
         window_sources.prefetch(

@@ -153,9 +153,9 @@ are DQ-covered; it never applies a policy itself (DD3: all rows kept).
   hltv-nonnull rate floor + dangling-id ceiling. **Rates-only thresholds** — re-derived
   from the first full-history v2 build; legacy references player 92.82 nonnull / 5.09
   dangling (and player-team 85.68/5.0) are documented, NOT copied as gates.
-- `no_rejected_map_leakage` — inherited from the source fact (fact_player_round is already
+- `no_rejected_map_leakage_windowed` — inherited from the source fact (fact_player_round is already
   anti-joined in int_round_base); the dim asserts the same windowed gold-side predicate via
-  `gold_scope_predicate_optional` against the unwindowed rejected-keys relation.
+  `gold_scope_predicate` against the window's `int_rejected_map_keys`.
 - Consistency (windowed): `player_identity_key` equals its COALESCE formula recomputed from
   the row's own `player_hltv_id`/`player_steam_id`; `identity_status = 'mapped'` IFF
   `player_hltv_id` non-null AND joins dim_players (the class definition made testable);

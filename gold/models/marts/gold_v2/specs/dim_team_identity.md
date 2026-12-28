@@ -151,11 +151,11 @@ are DQ-covered, in exactly one place.
   hltv-nonnull rate floor + dangling-id ceiling (id present but fails the dim_team join).
   **Rates-only thresholds** — re-derived from the first full-history v2 build; legacy
   references team 95.0 nonnull / 5.0 dangling-ceiling are documented, NOT copied as gates.
-- `no_rejected_map_leakage` — inherited from the source fact: dim rows derive only from
+- `no_rejected_map_leakage_windowed` — inherited from the source fact: dim rows derive only from
   fact_team_round, which is already anti-joined against
-  `dq_rejected_maps(reason='blank_clan_identity')` in int_round_base; the dim asserts the
-  same windowed gold-side predicate (`gold_scope_predicate_optional`, unwindowed
-  rejected-keys relation ~397 rows).
+  `int_rejected_map_keys` in int_round_base; the dim asserts the
+  same windowed gold-side predicate (`gold_scope_predicate`, the window's
+  `int_rejected_map_keys`).
 - Consistency (windowed): every row's `team_identity_key` must equal the COALESCE formula
   recomputed from its own `team_hltv_id`/`team_clan_name` (key-formula invariant — the SSOT
   guarantee made testable).

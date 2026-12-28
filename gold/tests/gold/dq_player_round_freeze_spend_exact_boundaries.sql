@@ -1,4 +1,4 @@
-{{ config(tags=['gold', 'gold_v2', 'dq'], severity='error') }}
+{{ config(tags=['gold_v2', 'dq'], severity='error') }}
 
 -- Player freeze spend is NULL unless both exact freeze boundaries and money
 -- values exist; otherwise it is freeze_start_money - freeze_end_money. The

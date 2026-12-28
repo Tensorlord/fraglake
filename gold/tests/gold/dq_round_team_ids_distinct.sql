@@ -1,4 +1,4 @@
-{{ config(tags=['gold', 'gold_v2', 'dq'], severity='error') }}
+{{ config(tags=['gold_v2', 'dq'], severity='error') }}
 
 SELECT
     match_id, map_partition, round_num,

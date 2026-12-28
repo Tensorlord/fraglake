@@ -137,7 +137,12 @@ def run_silver_maintenance(plan: Dict[str, Any]) -> Dict[str, Any]:
     (`python -m silver.maintenance.silver_delta_maintenance run`), which never
     go through Airflow's pools -- those paths rely solely on
     `assert_no_rebuild_in_flight` (see
-    `silver/maintenance/silver_delta_maintenance.py`)."""
+    `silver/maintenance/silver_delta_maintenance.py`), which sees committed
+    writes only and so does not see a running build before its commits. The
+    pool also does not cover a run still going on the host after its window
+    task gave up waiting for it. Check
+    `python -m lake_runs status` and do not run a hand-started lake run and
+    hand-started maintenance at the same time."""
     from silver.maintenance.delta_backend import (
         DeltaTargetError,
         resolve_delta_config,

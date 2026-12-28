@@ -74,4 +74,4 @@ metrics:
 caveats:
   - "This dim does NOT implement identity policies (C8 division of labor): it guarantees the filtered columns exist, are typed, and are DQ-covered, in exactly one place."
   - "Key invariant (DQ): an 'hltv:<id>' key carries that id in team_hltv_id; clan and slot keys have a NULL team_hltv_id; the key is never the literal 'hltv:'; every map has exactly two keys."
-  - "no_rejected_map_leakage inherited from fact_team_round (int_round_base owns the anti-join); asserted windowed gold-side per convention."
+  - "no_rejected_map_leakage_windowed inherited from fact_team_round (int_round_base owns the anti-join); asserted windowed gold-side per convention."

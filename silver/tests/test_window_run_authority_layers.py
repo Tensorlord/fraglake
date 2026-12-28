@@ -13,6 +13,7 @@ there afterwards. Local Delta tables stand in for the lake.
 
 from __future__ import annotations
 
+import contextlib
 from datetime import date
 from pathlib import Path
 
@@ -211,6 +212,27 @@ def test_an_unknown_entity_or_layer_is_rejected_before_anything_runs(recorder, t
 
     assert recorder.events == []
     assert recorder.identity_inits == 0
+
+
+def test_the_kill_table_is_opened_before_its_copy_only_for_a_run_of_the_rejected_maps(
+    recorder, tmp_path, monkeypatch
+):
+    asked = []
+
+    @contextlib.contextmanager
+    def window_sources(connection, **options):
+        asked.append(options)
+        yield None
+
+    monkeypatch.setattr(runner, "open_window_sources", window_sources)
+
+    run_window(tmp_path)
+    run_window(tmp_path, entities=["economy_events", "kill_events"])
+
+    with_rejected_maps, without = (list(options["snapshot_paths"]) for options in asked)
+    assert [path.rstrip("/").rsplit("/", 1)[-1] for path in with_rejected_maps] == ["kill_events"]
+    assert set(with_rejected_maps) <= set(asked[0]["paths"])
+    assert without == []
 
 
 # ---------------------------------------------------------------------------

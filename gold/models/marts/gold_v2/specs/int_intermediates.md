@@ -39,8 +39,9 @@ DuckDB-lowercase-hex caveat; DuckDB dialect.
 
 ## 2. Sources
 
-All silver reads via `{{ source('silver_window', …) }}` (the local relation `silver_window.<table>`, read from the lake once
-per window by the run's silver window prefetch, window-scoped and column-projected) with
+All silver reads via `{{ source('silver_window', …) }}` (the local relation `silver_window.<table>`, written once per window by the
+run's silver window prefetch from the lake or, in a `silver-gold` run, from the window copy; window-scoped and
+column-projected) with
 `gold_scope_predicate` in the first CTE.
 
 | int | Silver sources (direct) | v2 refs |

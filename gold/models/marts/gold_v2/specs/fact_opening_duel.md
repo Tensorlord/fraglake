@@ -128,7 +128,7 @@ kill by tick ordering regardless).
 ## 6. Window-scoped DQ tests
 
 - `schema_contract`: every column above, exact type (DESCRIBE on-disk Delta, duckdb target).
-- `no_rejected_map_leakage` (windowed gold-side predicate via `gold_scope_predicate_optional`).
+- `no_rejected_map_leakage_windowed` (windowed gold-side predicate via `gold_scope_predicate`).
 - `accepted_values` on `opening_killer_own_buy_type` / `opening_victim_own_buy_type` ['eco','force','full','unknown'] and a windowed `no_rows_where` that none is NULL (axis B is never NULL).
 - Column-level: `not_null` on `match_id`, `map_partition`, `round_num`, `match_date`,
   `kill_event_key` (+ `unique` on `kill_event_key`); `accepted_values` on

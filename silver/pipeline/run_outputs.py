@@ -11,7 +11,8 @@ What a commit replaces:
 * in a window run, the ``match_date`` partitions of the run's window, whatever the run produced for them: a date
   of the window that now yields no row is cleared by the same commit. A table with no row at all only has those
   dates deleted, and is not created (unless it is declared ``keep_empty``, or the run produced rows for it that
-  were all filtered out);
+  were all filtered out). A ``keep_empty`` table can name dates outside the window (``extra_dates``) that the
+  same commit replaces in the same way;
 * without a date window, what the output table is declared with (``Replace``).
 
 A later step of the same run that reads a table the run writes reads the held rows (``relation``), not the lake,
@@ -46,7 +47,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Callable, Collection, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -98,6 +99,26 @@ def _date_text(value: Any) -> str:
     return str(value)[:10]
 
 
+def _dates_condition(days: Collection[date]) -> str:
+    """replaceWhere condition of exactly ``days``: one part per run of calendar-consecutive days.
+
+    ``=``, ``>=`` and ``<=`` only: delta-rs does not compare a date partition with the strings of a longer
+    ``IN`` list.
+    """
+    spans: List[List[date]] = []
+    for day in sorted(days):
+        if spans and (day - spans[-1][1]).days == 1:
+            spans[-1][1] = day
+        else:
+            spans.append([day, day])
+    return " OR ".join(
+        f"{_DATE_COLUMN} = '{first}'"
+        if first == last
+        else f"({_DATE_COLUMN} >= '{first}' AND {_DATE_COLUMN} <= '{last}')"
+        for first, last in spans
+    )
+
+
 def without_file_statistics() -> Any:
     """Writer properties of a commit whose files carry no column statistics (``RunOutputs.table``)."""
     from deltalake import ColumnProperties, WriterProperties
@@ -121,6 +142,7 @@ class OutputTable:
         replace_schema: bool,
         drop_undated: bool,
         file_statistics: bool,
+        extra_dates: Collection[date] = (),
     ) -> None:
         self.path = path
         self.owner = owner
@@ -131,6 +153,8 @@ class OutputTable:
         self.keep_empty = keep_empty
         # True: the commit replaces the whole table and its schema, whatever the run's window.
         self.replace_schema = replace_schema
+        # Dates outside the window of a window run that its commit replaces too.
+        self.extra_dates = frozenset(extra_dates)
         # None: delta-rs writes its default statistics (see ``RunOutputs.table``).
         self.writer_properties = None if file_statistics else without_file_statistics()
         self.rows = 0
@@ -283,13 +307,19 @@ class RunOutputs:
         keep_empty: bool = False,
         replace_schema: bool = False,
         file_statistics: bool = True,
+        extra_dates: Collection[date] = (),
     ) -> OutputTable:
         """The output table at ``path``, created on first use. ``owner`` is the entity that writes it.
 
         ``file_statistics=False`` commits files without column statistics, for a table whose list columns can be
         empty in every row of a file: delta-rs counts an empty list as a null there, and its reader then returns
         NULL for the whole column.
+
+        ``extra_dates`` (``keep_empty`` tables only) are dates outside the window of a window run that the commit
+        replaces with the rows held for them, or clears when the run holds none.
         """
+        if extra_dates and not keep_empty:
+            raise ValueError(f"{path}: extra_dates need keep_empty")
         key = _key(path)
         table = self._tables.get(key)
         if table is not None:
@@ -312,6 +342,7 @@ class RunOutputs:
             replace_schema=replace_schema,
             drop_undated=self._predicate is not None and not keep_empty,
             file_statistics=file_statistics,
+            extra_dates=extra_dates,
         )
         return table
 
@@ -463,7 +494,11 @@ class RunOutputs:
 
         held_dates: List[date] = []
         if windowed:
-            held_dates = sorted(day for day in delta_snapshots.partition_files(table) if self._in_window(day))
+            held_dates = sorted(
+                day
+                for day in delta_snapshots.partition_files(table)
+                if self._in_window(day) or day in output.extra_dates
+            )
         cleared = [day for day in held_dates if day.isoformat() not in output.dates]
         if cleared:
             logger.info(
@@ -526,7 +561,11 @@ class RunOutputs:
             "writer_properties": output.writer_properties,
         }
         if windowed:
-            options["predicate"] = self._predicate
+            options["predicate"] = (
+                f"({self._predicate}) OR {_dates_condition(output.extra_dates)}"
+                if output.extra_dates
+                else self._predicate
+            )
         elif not output.replace_schema and output.replace is Replace.DATES and table is not None and output.dates:
             options["predicate"] = " OR ".join(f"{_DATE_COLUMN} = '{day}'" for day in sorted(output.dates))
         if table is None:

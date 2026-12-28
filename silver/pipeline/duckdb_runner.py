@@ -214,7 +214,12 @@ def _window_source_paths(
         pipeline_class = DUCKDB_PIPELINE_REGISTRY.get(entity_name)
         if pipeline_class is not None:
             sources.extend(pipeline_class.bronze_source_entities(entity_name))
-    return list(dict.fromkeys(config.get_bronze_table_path(name).replace("s3a://", "s3://") for name in sources))
+    return _window_source_paths_of(config, sources)
+
+
+def _window_source_paths_of(config, table_names: Iterable[str]) -> List[str]:
+    """The paths of the bronze tables ``table_names`` as the window sources know them, each once."""
+    return list(dict.fromkeys(config.get_bronze_table_path(name).replace("s3a://", "s3://") for name in table_names))
 
 
 def _commit_outputs(outputs: RunOutputs, results: Dict[str, dict]) -> None:
@@ -313,9 +318,10 @@ def create_duckdb_connection(
     ``temp_directory``. Pipeline bronze reads go through DuckDB ``delta_scan``
     (the delta extension), NOT delta-rs; read-retry is provided by those httpfs
     retries, which is why reads are not wrapped by retry_with_backoff.
-    The one exception is the whole-table read of bronze
-    ``kill_events`` for the duplicate-recording check of ``dq_rejected_maps``,
-    which goes through delta-rs for speed. Silver's own engine settings are applied afterwards
+    The one exception is the bronze ``kill_events``
+    read of the map signatures (``dq_rejected_maps``) for the dates outside the
+    run's window, or for all dates when the signature table is built, which goes
+    through delta-rs for speed. Silver's own engine settings are applied afterwards
     (``_apply_silver_engine_settings``).
 
     Args:
@@ -496,6 +502,13 @@ def run_pipeline_duckdb(
                         authority_layers=list(layer_of.values()),
                     ),
                     spill_directory=temp_directory,
+                    # The rejected-maps entity stores which kill files its map signatures came from.
+                    snapshot_paths=(
+                        _window_source_paths_of(config, ["kill_events"])
+                        if FORCE_LAST_ENTITY in entity_names
+                        else ()
+                    ),
+                    storage_options=storage_options,
                 )
             )
 

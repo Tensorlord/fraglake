@@ -106,7 +106,7 @@ from .rejected_maps_purge import (
 
 logger = logging.getLogger(__name__)
 
-# dq_rejected_maps reads its 10 silver sources over S3: the reads are latency-bound, so they overlap.
+# dq_rejected_maps reads the silver sources its run does not hold over S3: latency-bound, so the reads overlap.
 _DQ_SOURCE_READ_WORKERS = 5
 # Reading the bronze kill rows of a set of dates (the map signatures) reads many small files: the read is
 # latency-bound, so many files are in flight at once, on as many Arrow I/O threads.
@@ -525,7 +525,7 @@ class _ArrowDayBatchEntityPipeline(_ArrowDayChunkedEntityPipeline):
 
 
 class _ArrowBackedEntityPipeline(DuckDBBaseEntityPipeline):
-    """Read the full bronze Delta window via delta-rs and register it in DuckDB."""
+    """Read the full bronze window (the run's window copy, else delta-rs) and register it in DuckDB."""
 
     def _get_source_projection_exprs(self, source_columns):
         return normalize_map_partition_projection_exprs(source_columns)
@@ -566,7 +566,7 @@ FROM {source_relation}
 
 
 class _ArrowDayEntityPipeline(_ArrowBackedEntityPipeline):
-    """Read bronze via delta-rs and execute one match_date at a time."""
+    """Read bronze (the run's window copy, else delta-rs) and execute one match_date at a time."""
 
     def __init__(self, con: duckdb.DuckDBPyConnection, config: PipelineConfig, entity_name: str, **kw):
         super().__init__(con, config, entity_name, **kw)
@@ -2385,7 +2385,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
     succeeded come the purge of the tables the run does not write, then the history of held matches, which records
     every match with a rejected map, with deferral on or off.
 
-    Run ordering: MUST run AFTER all silver event tables for the window are written.
+    Run ordering: MUST run AFTER all silver event tables of the window are built (held by this run) or written.
     Run order follows CONFIG INSERTION ORDER (config.get_enabled_entities()), NOT
     DUCKDB_PIPELINE_REGISTRY order.  Two safeguards enforce last-position:
       1. duckdb_runner.run_pipeline_duckdb() force-APPENDS dq_rejected_maps to the
@@ -2403,7 +2403,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
     _SOURCE_TABLE_NAMES = _DQ_SOURCE_TABLE_NAMES
 
     # Its rows come from silver; the bronze tables it reads are the window's round rows and the map keys of the
-    # two state tables (the whole-table kill read is a separate scan).
+    # two state tables (the kill rows of the map signatures are read apart: ``_read_signature_kills``).
     BRONZE_SOURCE_ENTITIES = ("round_events", "team_states", "player_states")
 
     def __init__(
@@ -2481,9 +2481,10 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
     def _register_source_entity(self, table_name: str) -> str:
         """Register one SILVER source table as a DuckDB temp view and return the view name.
 
-        Uses the same delta_scan read-back idiom as the rest of the pipeline
+        Uses the same read-back idiom as the rest of the pipeline
         (_get_source_columns + _build_source_select_sql), but pointed at the silver
-        Delta output rather than bronze parquet — so derived silver columns
+        output (the rows the run holds for it, else delta_scan of the Delta table)
+        rather than bronze parquet — so derived silver columns
         (is_suicide, is_team_kill, is_world_damage, ...) are present for the
         canonical eligibility predicates.
         """
@@ -2509,11 +2510,12 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
     def _prefetch_source_windows(self, table_names: List[str]) -> None:
         """Read the window of every silver source in parallel, one DuckDB cursor per read.
 
-        Binding a silver table is a Delta snapshot load over S3 (about 1-3 s), and the sources
-        are independent, so the loads overlap instead of queueing. The rows (window columns
-        only) are kept as Arrow tables until ``_materialize_source_window`` turns each into
-        its local temp table; a source that cannot be read keeps its error, raised there so
-        the caller falls back to the view as for a sequential read.
+        A source the run holds is read from its held rows. Binding any other silver table is a
+        Delta snapshot load over S3 (about 1-3 s), and the sources are independent, so the loads
+        overlap instead of queueing. The rows (window columns only) are kept as Arrow tables until
+        ``_materialize_source_window`` turns each into its local temp table; a source that cannot
+        be read keeps its error, raised there so the caller falls back to the view as for a
+        sequential read.
         """
         self._prefetched_sources = {}
 
@@ -2662,11 +2664,12 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
         """Choose the duplicate recordings from the map signatures of all dates (``duplicate_recordings``).
 
         The two keys of one game can lie in different date windows, so the window's maps are compared with the
-        signatures of every date (``map_kill_signatures``): the stored ones of the other dates and the ones
-        computed from the window's bronze kill rows (``refresh_map_signatures``). Only the verdicts are
-        scoped to the window. The same signatures feed the check of the map names against the kill layout: a map
-        whose name it rejects and that is not a rejected duplicate gets the ``mislabelled_map_name`` verdict,
-        which keeps its rows. When bronze cannot be read both are skipped with a warning and
+        signatures of every date (``map_kill_signatures``): the ones computed from the window's bronze kill rows,
+        the stored ones of the other dates and, for the dates whose bronze files changed since their rows were
+        stored, ones computed again (``refresh_map_signatures``). Only the verdicts are scoped to the window.
+        The same signatures feed the check of the map names against the kill layout: a map whose name it rejects
+        and that is not a rejected duplicate gets the ``mislabelled_map_name`` verdict, which keeps its rows.
+        When bronze cannot be read both are skipped with a warning and
         ``stats["duplicate_recordings"]`` says why.
         """
         self._duplicate_recording_views = {}
@@ -2677,7 +2680,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
         started = time.perf_counter()
         try:
             bronze_table = self._open_bronze_kill_table()
-            bronze_dates = set(partition_files(bronze_table))
+            bronze_files = partition_files(bronze_table)
             stored = self._read_stored_map_signatures()
         except Exception as exc:
             self._skip_duplicate_recording_checks(exc)
@@ -2689,7 +2692,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
                 self.con,
                 signatures_relation,
                 kill_sequences_sql=kill_sequences_sql,
-                bronze_dates=bronze_dates,
+                bronze_files=bronze_files,
                 read_kills=lambda dates: self._read_signature_kills(bronze_table, dates),
                 stored=stored,
                 window=self._signature_window(),
@@ -2753,8 +2756,16 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
         return table.to_pyarrow_table() if table is not None else None
 
     def _open_bronze_kill_table(self) -> Any:
+        """Bronze ``kill_events``: in a window run that copies its rows, as opened before the copy was read.
+
+        The files it lists are stored with the signatures, so they must not be newer than the rows the
+        signatures are computed from.
+        """
         from deltalake import DeltaTable
 
+        snapshot = self._window_source_snapshot(self._bronze_kill_path())
+        if snapshot is not None:
+            return snapshot
         bronze_path = self._require_lake_settings_for(self._bronze_kill_path())
         return DeltaTable(bronze_path, storage_options=self._get_storage_options())
 
@@ -2765,10 +2776,12 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
         """The bronze kill rows of ``dates`` (all rows when None) for the map signatures.
 
         A window run has read the kill rows of its window already (``window_sources``): the dates of the window
-        come from that copy. The lake is read for the other dates, and for all of bronze when the signature table
-        is built.
+        come from that copy, when ``bronze_table`` was opened before it was read. The lake is read for the other
+        dates, and for all of bronze when the signature table is built.
         """
-        source = self._window_source_table(self._bronze_kill_path()) if dates is not None else None
+        path = self._bronze_kill_path()
+        copied = dates is not None and bronze_table is self._window_source_snapshot(path)
+        source = self._window_source_table(path) if copied else None
         if source is None:
             return self._read_bronze_kills(bronze_table, dates)
         held = source.read_arrow(columns=BRONZE_KILL_COLUMNS)
@@ -2801,7 +2814,10 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
             pa.set_io_thread_count(io_threads)
 
     def _output_map_signatures(self, output_path: Optional[str]) -> None:
-        """Replace the window's rows of the signature table (the whole table after a build from bronze)."""
+        """Replace the rows of the signature table that the run computed again.
+
+        Those are the window's dates and the outdated dates outside it; the whole table after a build from bronze.
+        """
         signatures = self._map_signatures
         if signatures is None:
             return
@@ -2811,6 +2827,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
             replace=Replace.TABLE,
             keep_empty=True,
             replace_schema=signatures.replace_all,
+            extra_dates=signatures.outdated_dates,
         ).append(signatures.to_store)
         self.stats["steps_completed"].append("write_map_signatures")
 
@@ -2826,7 +2843,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
                 self.con,
                 relation,
                 kill_sequences_sql=load_kill_sequences_sql(),
-                bronze_dates=set(partition_files(bronze_table)),
+                bronze_files=partition_files(bronze_table),
                 read_kills=lambda dates: self._read_bronze_kills(bronze_table, dates),
                 stored=None,
                 window=(None, None),
@@ -2949,10 +2966,11 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
         """Register all SILVER source tables; return the first relation name.
 
         Method name kept as read_bronze() to satisfy the base-class run() protocol,
-        but the reads target SILVER Delta outputs (see class docstring). With a date
+        but the reads target the SILVER outputs (see class docstring): a source the run
+        holds is read from its held rows, only others from the lake. With a date
         window each source's window is read once into a local temp table
         (``_materialize_source_window``); without a window, or when that read fails,
-        the source is a temp view over ``delta_scan`` as before.
+        the source is a temp view over the same rows or ``delta_scan``.
         """
         counts: Dict[str, int] = {}
         if self._has_date_window():
@@ -2979,7 +2997,7 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
                     "dq_rejected_maps: skipping SILVER source %s (not available for "
                     "this window): %s — its blank-clan-identity legs are omitted, "
                     "which may UNDER-detect rejected maps. Ensure the silver event "
-                    "tables are written before dq_rejected_maps runs.",
+                    "tables are run, or already written, before dq_rejected_maps runs.",
                     table_name,
                     exc,
                 )

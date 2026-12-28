@@ -123,7 +123,7 @@ over identical populations (N2), and zero-denominator policy is a catalog decisi
 ## 6. Window-scoped DQ tests
 
 - `schema_contract`: every column above, exact type (DESCRIBE on-disk Delta, duckdb target).
-- `no_rejected_map_leakage` (windowed gold-side predicate via `gold_scope_predicate_optional`).
+- `no_rejected_map_leakage_windowed` (windowed gold-side predicate via `gold_scope_predicate`).
 - `accepted_values` on `own_buy_type` ['eco','force','full','unknown'] and a windowed `no_rows_where` that none is NULL (axis B is never NULL).
 - Column-level: `not_null` on the 7 grain keys (incl. `weapon`, `weapon_class_name` —
   normalization guarantees non-null); `accepted_values` on `player_side`

@@ -1,8 +1,9 @@
 """Command line: build the map kill signature table from all of bronze ``kill_events``.
 
-The window runs keep the table (``map_kill_signatures``) up to date. Run this command to create it or to build it
-again, for example after bronze kill rows of past dates were replaced: it reads every bronze kill row once and
-replaces the stored table. The lake connection comes from ``cs_platform_common.lake_access`` (the ``OVH_S3_*``
+The window runs keep the table (``map_kill_signatures``) up to date, also when bronze kill rows of past dates change.
+Run this command to create the table before several windows run in parallel on a silver root that has none (otherwise
+each of them builds it), or when the stored table itself is suspect. It reads every bronze kill row once and replaces
+the stored table. The lake connection comes from ``cs_platform_common.lake_access`` (the ``OVH_S3_*``
 environment contract). Without ``--config`` bronze is read from the bucket ``OVH_S3_BUCKET`` under the prefix of the
 checked-in config, which names a placeholder bucket; a config given with ``--config`` is used as it is.
 

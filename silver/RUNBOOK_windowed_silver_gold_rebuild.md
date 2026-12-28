@@ -96,9 +96,10 @@ player_event_states event_state_availability team_states team_event_states event
 freeze_events dq_rejected_maps --steam-id-authority-source economy_events --steam-id-authority-layer silver
 --steam-id-authority-layer-for economy_events=bronze`
 > `economy_events` has its authority pinned to `bronze` so economy is **not** contaminated by `player_states`; it is
-> the source of truth. Every other entity repairs from `silver.economy_events` **of the run's target for the same
-> days**, which the same process has just written: the runner builds the authority source entity before the entities
-> that read it, and skips them if it failed. `match_metadata` auto-prepends and `dq_rejected_maps` is forced last;
+> the source of truth. Every other entity repairs from the `silver.economy_events` rows the run holds **for the same
+> days** (committed to the run's target at the end of the run): the runner builds the authority source entity before
+> the entities that read it, and skips them if it failed. `match_metadata` auto-prepends and `dq_rejected_maps` is
+> forced last;
 > it rewrites the rejected-maps rows of every date in the window (even when none are rejected), so a window run
 > without it leaves stale verdicts.
 

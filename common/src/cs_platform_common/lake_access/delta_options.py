@@ -13,10 +13,13 @@ Keys (upper-case ``AWS_*``, the shape of the gold resolver's ``get_ovh_storage_o
 The mapping is a ``RedactedOptions``: ``repr``/``str`` mask the two credential values, item access,
 iteration, ``**options`` and equality see the real values.
 
-Unsafe rename: delta-rs refuses a commit on an S3 store without a DynamoDB lock client unless this
-flag is set, and OVH has no lock client. Setting it removes the only guard against two concurrent
-writers on one table, so it is an explicit keyword argument without a default: every writer states
-that it is the single writer (read-only access and ``DeltaTable`` loading do not need it).
+Unsafe rename: the flag is an explicit keyword argument without a default, so every caller states
+its choice (read-only access and ``DeltaTable`` loading do not need it). With or without it,
+deltalake 1.5.1 and 1.7.0 create each log entry with ``If-None-Match: *``; OVH has no DynamoDB lock
+client. Several writers may therefore commit to one table where the object store honours that
+conditional put and they replace disjoint dates, or each commits against the version it read, with
+delta-rs's own commit retries off. Anywhere else a table takes a single writer: of two that replace
+the same date, the later can silently replace the earlier one's rows.
 
 Lower-case keys (``endpoint_url``, ``region``, ``allow_http`` ...) are not provided: delta-rs
 resolves option names case-insensitively, and path-style addressing is its default. Both spellings
@@ -56,8 +59,8 @@ def storage_options(settings: LakeSettings, *, allow_unsafe_rename: bool) -> Red
 
     Args:
         settings: validated lake settings (an invalid instance cannot exist).
-        allow_unsafe_rename: add ``AWS_S3_ALLOW_UNSAFE_RENAME=true``. Required for commits to an
-            existing OVH table; the caller must be the only writer of that table.
+        allow_unsafe_rename: add ``AWS_S3_ALLOW_UNSAFE_RENAME=true``. When several writers may
+            share a table: see the module docstring.
     """
     if not isinstance(settings, LakeSettings):
         # The type name only: the object might be a duck-typed stand-in holding secrets.

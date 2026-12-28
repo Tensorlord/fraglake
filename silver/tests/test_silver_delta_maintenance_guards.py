@@ -135,16 +135,15 @@ def test_assert_no_rebuild_in_flight_rejects_quiet_minutes_below_hard_floor():
 
 
 def test_quiet_minutes_override_forbidden_on_ovh_allowed_on_minio():
-    """m5/AC11: on OVH, assert_no_rebuild_in_flight is the only in-repo
-    protection against a concurrent second writer
-    (AWS_S3_ALLOW_UNSAFE_RENAME removes delta-rs's own rejection), so ANY
+    """m5/AC11: on OVH, AWS_S3_ALLOW_UNSAFE_RENAME is set with no lock client,
+    which makes assert_no_rebuild_in_flight correctness-critical, so ANY
     override -- narrower OR wider -- is refused there, while the documented
     MinIO demo knob keeps working. m6 (round 4): this function itself is a
-    start-of-run check, not a lease, so this refusal maximises the one
-    check's margin. A separate change adds DAG-scheduled mutual exclusion
-    at the Airflow layer (both writer tasks now join `silver_pool`) -- an
-    ad-hoc CLI invocation still bypasses that and relies on this guard
-    alone. This test asserts the refusal, not the coverage claim."""
+    start-of-run check of committed writes, not a lease, so this refusal
+    maximises the one check's margin. The DAG runs are kept apart separately,
+    by the Airflow pool `lake_runs` -- a lake run started by hand and an
+    ad-hoc CLI invocation bypass that and have this guard alone. This test
+    asserts the refusal, not the coverage claim."""
     with pytest.raises(sdm.QuietPeriodGuardError, match="not permitted for target=ovh"):
         sdm._assert_quiet_minutes_allowed_for_target("ovh", sdm.MIN_QUIET_MINUTES)
     with pytest.raises(sdm.QuietPeriodGuardError, match="not permitted for target=ovh"):

@@ -11,7 +11,8 @@
 
   What it demonstrates (DD16): v2 int SQL reads silver DIRECTLY via
   source('silver_window', ...) with gold_scope_predicate() as the FIRST CTE's filter
-  so the match_date window pushes into the delta_scan partition pruning.
+  which keeps the model scoped to the run's window. The relation is the local
+  slice of the window; the lake is pruned by the prefetch that writes it.
   No staging layer, no hand-inlined delta_scan strings.
   ============================================================================
 #}

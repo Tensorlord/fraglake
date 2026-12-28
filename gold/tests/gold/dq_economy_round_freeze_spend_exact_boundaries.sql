@@ -1,4 +1,4 @@
-{{ config(tags=['gold', 'gold_v2', 'dq'], severity='error') }}
+{{ config(tags=['gold_v2', 'dq'], severity='error') }}
 
 -- Team freeze spend is start minus end money only with both exact freeze boundaries
 -- (freeze_time_start, or the round_start fallback on round 1, and freeze_time_end),

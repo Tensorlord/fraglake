@@ -128,4 +128,4 @@ filter_options:
 caveats:
   - "SEMI-ADDITIVE CONTRACT (binding): team-level measures MUST dedup to (match_id, map_partition, pistol_round_num, team_id) before summing; player-level measures sum directly."
   - "Roster caveat: count(*) per pistol win is <= 5, NOT a constant (fact_player_round ghost-row filter)."
-  - "no_rejected_map_leakage is inherited from the referenced v2 facts, not re-asserted here."
+  - "no_rejected_map_leakage_windowed is inherited from the referenced v2 facts, not re-asserted here."

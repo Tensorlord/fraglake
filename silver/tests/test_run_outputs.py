@@ -106,6 +106,29 @@ def test_a_window_commit_replaces_the_window_of_each_table_in_one_commit(tmp_pat
     assert report.cleared_dates == {"a": {first: [D2.isoformat()]}, "b": {second: [D1.isoformat()]}}
 
 
+def test_a_window_commit_also_replaces_the_extra_dates_of_a_complete_result(tmp_path):
+    # Outside the window: a date with new rows, two neighbouring dates and a lone one without any, one not named.
+    rewritten, gone, gone_next, kept, lone = (date(2026, 4, day) for day in (20, 21, 22, 23, 25))
+    uri = _existing(
+        str(tmp_path / "signatures"),
+        (D1, 1), (D2, 2), (rewritten, 3), (gone, 4), (gone_next, 5), (kept, 6), (lone, 7),
+    )
+
+    with open_run_outputs(**WINDOW) as outputs:
+        _stage(
+            outputs, uri, _rows((D1, 10), (rewritten, 30)),
+            keep_empty=True, extra_dates=[rewritten, gone, gone_next, lone],
+        )
+        report = outputs.commit()
+
+    assert report.failures == []
+    assert _content(uri) == [(D1, 10), (rewritten, 30), (kept, 6)]
+    assert _version(uri) == 1
+    assert report.cleared_dates == {
+        "entity": {uri: [day.isoformat() for day in (D2, gone, gone_next, lone)]}
+    }
+
+
 def test_a_table_without_a_row_only_has_its_window_dates_deleted(tmp_path):
     existing = _existing(str(tmp_path / "existing"), (D1, 1), (OUTSIDE, 3))
     absent = str(tmp_path / "absent")
