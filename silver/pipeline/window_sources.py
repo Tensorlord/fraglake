@@ -22,6 +22,10 @@ adapter with the few reads the chunked entity pipelines make (``source_table``),
 (``prefetch``). Each answers ``None`` when the run has no window sources, when the window differs from the one the
 sources were read for, or when the table could not be read; the reader then reads the lake itself, as it did before,
 and meets the same error as before for a table that is absent.
+
+A step of the run may serve a table as a view over its rows (``WindowSources.overlay``), as ``demo_team_names`` does
+to fill blank team names. Readers then get the view; a reader that needs the rows as bronze holds them asks for
+``raw`` ones.
 """
 
 from __future__ import annotations
@@ -91,6 +95,8 @@ def scan_delta_window(cursor: Any, path: str, predicate: str) -> pa.RecordBatchR
 
 
 Reader = Callable[[Any, str, str], pa.RecordBatchReader]
+# The SELECT a table is served as, from the relation that holds its rows and its columns; None serves the rows.
+Overlay = Callable[[str, Sequence[str]], Optional[str]]
 
 
 class _MemoryBudget:
@@ -241,6 +247,9 @@ class WindowSources:
         self._storage_options = storage_options
         self._database = f"_window_sources_{next(_DATABASE_COUNTER)}"
         self._results: Dict[str, Any] = {}
+        self._overlays: Dict[str, Overlay] = {}
+        # path -> the relation an overlaid table is served as, built when first asked for
+        self._served: Dict[str, str] = {}
         self._names = itertools.count(1)
         self._closed = False
         connection.execute(f"ATTACH ':memory:' AS {self._database}")
@@ -396,6 +405,43 @@ class WindowSources:
         result = self._results.get(path)
         return result if isinstance(result, SourceEntry) else None
 
+    def relation(self, path: str, *, raw: bool = False) -> Optional[str]:
+        """SQL name the table at ``path`` is read as, or None when it cannot be read.
+
+        ``raw`` gives the rows as they were read, without the table's overlay.
+        """
+        entry = self.entry(path)
+        if entry is None:
+            return None
+        if raw or path not in self._overlays:
+            return entry.relation
+        if path not in self._served:
+            select = self._overlays[path](entry.relation, entry.columns)
+            served = entry.relation
+            if select is not None:
+                served = f"{entry.relation}_served"
+                # On a cursor: the connection may be streaming the result of another read.
+                with contextlib.closing(self._connection.cursor()) as cursor:
+                    cursor.execute(f"CREATE VIEW {served} AS {select}")
+            self._served[path] = served
+        return self._served[path]
+
+    def overlay(self, path: str, build: Overlay) -> None:
+        """Serve the table at ``path`` as ``build`` selects it; set before the table's first reader."""
+        self._overlays[path] = build
+
+    def create_table(self, name: str, rows: pa.Table) -> str:
+        """A run-local table of ``rows`` for an overlay to read, dropped with the sources; returns its SQL name."""
+        relation = f"{self._database}.{name}"
+        holder = f"_window_source_rows_{name}"
+        with contextlib.closing(self._connection.cursor()) as cursor:
+            cursor.register(holder, rows)
+            try:
+                cursor.execute(f"CREATE TABLE {relation} AS SELECT * FROM {holder}")
+            finally:
+                cursor.unregister(holder)
+        return relation
+
     def entries(self) -> List[SourceEntry]:
         return [result for result in self._results.values() if isinstance(result, SourceEntry)]
 
@@ -467,9 +513,10 @@ def is_bronze_path(bronze_base_path: str, path: str) -> bool:
     return path.replace("s3a://", "s3://").startswith(base + "/")
 
 
-def _sources_for(
+def active_sources(
     connection: Any, match_date_start: Optional[str], match_date_end: Optional[str]
 ) -> Optional[WindowSources]:
+    """The window sources of the run that owns ``connection``, when they are of this window."""
     sources = _ACTIVE.get(id(connection))
     if sources is None or sources.window != (match_date_start, match_date_end):
         return None
@@ -478,25 +525,32 @@ def _sources_for(
 
 def is_active(connection: Any, match_date_start: Optional[str], match_date_end: Optional[str]) -> bool:
     """True when the run that owns ``connection`` has window sources for this window."""
-    return _sources_for(connection, match_date_start, match_date_end) is not None
+    return active_sources(connection, match_date_start, match_date_end) is not None
 
 
 def prefetch(
     connection: Any, paths: Iterable[str], match_date_start: Optional[str], match_date_end: Optional[str]
 ) -> None:
     """Read the listed tables now, concurrently, when the run has window sources for this window."""
-    sources = _sources_for(connection, match_date_start, match_date_end)
+    sources = active_sources(connection, match_date_start, match_date_end)
     if sources is not None:
         sources.prefetch(paths)
 
 
 def source_relation(
-    connection: Any, path: str, match_date_start: Optional[str], match_date_end: Optional[str]
+    connection: Any,
+    path: str,
+    match_date_start: Optional[str],
+    match_date_end: Optional[str],
+    *,
+    raw: bool = False,
 ) -> Optional[str]:
-    """SQL name of the window's rows of the bronze table at ``path``, or None to read the lake."""
-    sources = _sources_for(connection, match_date_start, match_date_end)
-    entry = sources.entry(path) if sources is not None else None
-    return entry.relation if entry is not None else None
+    """SQL name of the window's rows of the bronze table at ``path``, or None to read the lake.
+
+    ``raw`` asks for the rows as bronze holds them (``WindowSources.relation``).
+    """
+    sources = active_sources(connection, match_date_start, match_date_end)
+    return sources.relation(path, raw=raw) if sources is not None else None
 
 
 def source_snapshot(
@@ -506,17 +560,25 @@ def source_snapshot(
 
     Only a table of the sources' ``snapshot_paths`` has one.
     """
-    sources = _sources_for(connection, match_date_start, match_date_end)
+    sources = active_sources(connection, match_date_start, match_date_end)
     entry = sources.entry(path) if sources is not None else None
     return entry.snapshot if entry is not None else None
 
 
 def source_table(
-    connection: Any, path: str, match_date_start: Optional[str], match_date_end: Optional[str]
+    connection: Any,
+    path: str,
+    match_date_start: Optional[str],
+    match_date_end: Optional[str],
+    *,
+    raw: bool = False,
 ) -> Optional[WindowSourceTable]:
-    """The window's rows of the bronze table at ``path`` as a table adapter, or None to read the lake."""
-    sources = _sources_for(connection, match_date_start, match_date_end)
+    """The window's rows of the bronze table at ``path`` as a table adapter, or None to read the lake.
+
+    ``raw`` asks for the rows as bronze holds them (``WindowSources.relation``).
+    """
+    sources = active_sources(connection, match_date_start, match_date_end)
     entry = sources.entry(path) if sources is not None else None
     if entry is None:
         return None
-    return WindowSourceTable(connection, entry.relation, entry.columns)
+    return WindowSourceTable(connection, sources.relation(path, raw=raw), entry.columns)
