@@ -508,11 +508,11 @@ class DuckDBBaseEntityPipeline:
         relation = self._local_relation(path)
         return relation if relation is not None else f"delta_scan('{self._sql_quote(path)}')"
 
-    def _window_source_table(self, path: str) -> Optional[WindowSourceTable]:
+    def _window_source_table(self, path: str, *, raw: bool = False) -> Optional[WindowSourceTable]:
         if not self._is_window_source_path(path):
             return None
         return window_sources.source_table(
-            self.con, path, self._match_date_start, self._match_date_end
+            self.con, path, self._match_date_start, self._match_date_end, raw=raw
         )
 
     def _window_source_snapshot(self, path: str) -> Any:

@@ -2781,7 +2781,8 @@ class DuckDBRejectedMapsPipeline(DuckDBBaseEntityPipeline):
         """
         path = self._bronze_kill_path()
         copied = dates is not None and bronze_table is self._window_source_snapshot(path)
-        source = self._window_source_table(path) if copied else None
+        # Raw rows: a signature describes the demo as bronze holds it, without team names filled by the run.
+        source = self._window_source_table(path, raw=True) if copied else None
         if source is None:
             return self._read_bronze_kills(bronze_table, dates)
         held = source.read_arrow(columns=BRONZE_KILL_COLUMNS)

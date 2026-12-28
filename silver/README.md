@@ -143,6 +143,26 @@ held in the identity tables of the platform Postgres database. The rules worth k
   case and punctuation removed); the SQL form is built from the same constants as the Python form and a
   parity test sweeps every code point.
 
+### Team names for demos without them
+
+A demo recorded on a server without team names has a blank clan name on every row, or from some round on, and the map
+is rejected as `blank_clan_identity`. A run with a date window fills those blank cells in its copy of bronze, before
+identity resolution, from the lineups of the match ([`demo_team_names.py`](pipeline/demo_team_names.py)). It splits
+the players of the map into two groups by who shares a side within a round and resolves each player to an HLTV team,
+storing nothing about the map in the identity database. The map is filled only when both groups have at least five
+players (a coach is named with his group but not counted), every player is on his group's side in at least 90 % of his
+rounds, each group has at least three identified players who all belong to one team, and the two teams differ. A group
+takes the name the demo has for it, where there is one, else the team name of the match metadata, and identity
+resolution must map that name to the group's team. A round number can be started more than once, with the sides
+swapped (a restart, a restored or a knife round), so team cells are filled per start of a round, from the sides the
+players hold in it; a map is not filled when a start has a blank cell that only its side can fill and neither its
+player states nor the rows that carry its start tick tell the sides. Any other map stays blank, and so stays rejected.
+The run statistics (`demo_team_names`) list the filled and the refused maps with the reason, and each refused map is
+logged as a warning.
+
+Only maps with a decided round that lacks a team name are touched. A run without a date window fills nothing, bronze
+is not changed, and the map kill signatures are computed from the unfilled rows.
+
 ### Deferred matches
 
 With `identity_resolution.defer_unresolved_matches: true` (both checked-in configs; a deployment without an HLTV
@@ -208,7 +228,8 @@ Three tiers, from cheap to strict:
 3. **Map verdicts** in `dq_rejected_maps`. One rule per reason, no lists of ids (except `foreign_demo`, the
    one list a person maintains): `partition_out_of_range`, `no_usable_round`, `foreign_demo`,
    `overlapping_recordings` (two recordings under one map key), `no_state_tables`, `duplicate_recording`
-   (the same demo filed under two map keys) and `blank_clan_identity`. Maps of the first six reasons are
+   (the same demo filed under two map keys) and `blank_clan_identity` (a row that needs a team name has none,
+   also after the [team names from the lineups](#team-names-for-demos-without-them)). Maps of the first six reasons are
    purged from every other silver table; only the verdict row remains. Gold excludes all of them through
    one shared key model per generation: `int_rejected_map_keys` (gold_v2), `gold_rejected_maps_keys` (legacy).
 
@@ -222,7 +243,7 @@ exactly for 98.09 percent of player-maps over 8,645 maps.
 
 The `duplicate_recording` rule and the map-name check compare the maps of a window with every map ever recorded.
 So that a run does not read all of bronze `kill_events` for that, `silver.map_kill_signatures` holds what the two
-checks need, one row per map: the match date, the HLTV team names and the demo's clan names, digests of the kill
+checks need, one row per map: the match date, the HLTV team names and the clan names as bronze holds them, digests of the kill
 sequences, the map name and layout features of the kill positions, plus a digest of the SQL that computed the row
 and one of the bronze files of its date ([`map_kill_signatures.py`](pipeline/map_kill_signatures.py)). A window run
 computes the rows of its own dates from bronze, and also those of every other stored date whose bronze files changed

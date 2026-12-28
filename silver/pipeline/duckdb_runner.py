@@ -41,6 +41,7 @@ from cs_platform_common.lake_access import storage_options as lake_storage_optio
 from .config_loader import load_config
 from .duckdb_base_pipeline import STEAM_ID_AUTHORITY_LAYERS, STEAM_ID_AUTHORITY_SOURCE_SPECS
 from .delta_snapshots import run_with_open_tables
+from .demo_team_names import fill_demo_team_names
 from .duckdb_entity_pipelines import DUCKDB_PIPELINE_REGISTRY
 from .identity_resolution import initialize_duckdb_identity_resolution
 from .run_outputs import RunOutputs, open_run_outputs
@@ -489,6 +490,7 @@ def run_pipeline_duckdb(
         # A window run reads each bronze table of the window from the lake once, up front and concurrently;
         # identity resolution, the registries and every entity then read that copy. Without a date window
         # (a whole-table run) the readers scan the lake themselves.
+        demo_team_name_stats: Dict[str, object] = {"skipped": True, "reason": "no_date_window"}
         if start_date or end_date:
             run_stack.enter_context(
                 open_window_sources(
@@ -510,6 +512,10 @@ def run_pipeline_duckdb(
                     ),
                     storage_options=storage_options,
                 )
+            )
+            # Before any reader of the copy: maps whose demo has no team names get them from the lineups.
+            demo_team_name_stats = fill_demo_team_names(
+                con, config, match_date_start=start_date, match_date_end=end_date
             )
 
         logger.info("Identity resolution:")
@@ -597,6 +603,7 @@ def run_pipeline_duckdb(
                 stats = pipeline.get_statistics()
                 stats["cleared_dates"] = {}
                 stats["identity_resolution_run"] = identity_resolution_stats
+                stats["demo_team_names"] = demo_team_name_stats
                 results[entity_name] = {"status": "success", "stats": stats}
 
                 logger.info("Silver schema (%s):", entity_name)
