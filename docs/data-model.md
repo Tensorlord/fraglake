@@ -121,9 +121,10 @@ Cleaned, enriched tables. Grain of each:
 | `player_states`, `team_states` | the state of each player (or team) at one sampled tick, very large |
 | `event_state_availability` | one map: whether event-state snapshots were captured |
 | `dq_rejected_maps` | one rejected map and the reason |
+| `unfinished_window_dates` | one date of a silver run that has not finished, and the id of that run; empty when every run finished |
 | `map_kill_signatures` | one map: a digest of its kill sequences, team and clan names and kill layout, for the duplicate-recording and map-name checks of `dq_rejected_maps` |
 
-All carry `match_id`, `map_partition` and `match_date`; round-level tables also carry `round_num`, and since
+All carry `match_id`, `map_partition` and `match_date` (`unfinished_window_dates` only `match_date`); round-level tables also carry `round_num`, and since
 the round-instance work `round_start_tick`, `is_aborted_instance`, `is_post_round` and `round_instance_ordinal`.
 Resolved identity columns (`player_hltv_id`, `player_canonical_name`, `player_team_hltv_id`,
 `player_identity_status`, and the team equivalents) sit next to the raw steam id and clan name.

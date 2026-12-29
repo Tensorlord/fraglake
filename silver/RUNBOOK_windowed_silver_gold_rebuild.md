@@ -24,14 +24,16 @@ See `pipeline/run_outputs.py`:
 
 **Consequence:** writes are **scoped to the window's `match_date` partitions**. Windows of any size are safe,
 idempotent, and composable — a window only replaces *its own* days; a run that dies before its commits leaves
-the lake as it was, and re-running a window after an OOM replaces those days (no duplicates). Windowing is
-orchestration, not a code change.
+the output tables as they were, and re-running a window after an OOM replaces those days (no duplicates). A run
+records its days in `unfinished_window_dates` first and removes them when it has finished, so the next incremental
+selection picks the days of a run that did not ([which runs are not recorded](README.md#windowed-idempotent-writes)).
+Windowing is orchestration, not a code change.
 
 ---
 
 ### Update: which dates, and dates that now yield nothing
 
-- Choosing the dates is not manual: `lr start select --silver live --mode incremental|backfill [--window FROM:TO]` runs `pipeline.window_selection`, whose log prints `SILVER_SELECTION_JSON={"dates": [...], "ranges": [[from, to], ...]}` from bronze `round_events` (`ingest_date`) and silver `match_metadata` (`transformation_timestamp`). With deferral on it also reads silver `deferred_match_maps`, judges those maps again against the identity database (`identity-resolution.env`; the run fails without it) and adds the dates of released matches, listed as `released_matches` in the line ([deferred matches](README.md#deferred-matches)). Pass each range as a `--window`. The selection lists the files of the two Delta logs and reads rows only for the dates that could be selected (a date silver built from files that have not changed since is left out); with a window only that match_date range is considered. `--full-read` (a flag of `pipeline.window_selection`) reads both tables whole, and is the check for a bronze file removed without a replacement, which the logs cannot show. Rules: an unpublished wiki page, section "Coverage".
+- Choosing the dates is not manual: `lr start select --silver live --mode incremental|backfill [--window FROM:TO]` runs `pipeline.window_selection`, whose log prints `SILVER_SELECTION_JSON={"dates": [...], "ranges": [[from, to], ...]}` from bronze `round_events` (`ingest_date`) and silver `match_metadata` (`transformation_timestamp`), and adds the dates of silver `unfinished_window_dates` (window runs that did not finish; a window that never started, or a run that died before writing its record, is not there). With deferral on it also reads silver `deferred_match_maps`, judges those maps again against the identity database (`identity-resolution.env`; the run fails without it) and adds the dates of released matches, listed as `released_matches` in the line ([deferred matches](README.md#deferred-matches)). Pass each range as a `--window`. The selection lists the files of the two Delta logs and reads rows only for the dates that could be selected (a date silver built from files that have not changed since is left out); with a window only that match_date range is considered. `--full-read` (a flag of `pipeline.window_selection`) reads both tables whole, and is the check for a bronze file removed without a replacement, which the logs cannot show. Rules: an unpublished wiki page, section "Coverage".
 - A window run also deletes the dates of its window that its entities no longer produce (log line "Clearing ... match_date partition(s) not produced by this run"). Re-running a window after bronze lost or moved a map therefore removes the stale rows; it is still safe to re-run any window.
 
 ---
@@ -82,7 +84,9 @@ lr start silver --write-live silver --window 2026-01-24:2026-01-31      # delibe
 ```
 
 For each window the container (`silver/docker/run_silver_window.sh`) runs one build process, retrying the whole
-process up to 8 times (a run is idempotent), and writes under the one target of the run. Windows run in the order given; the first failed window
+process up to 8 times (a run is idempotent), and writes under the one target of the run. A process killed by the
+memory limit (exit 137) is retried once; a second such kill fails the window. Each attempt spills into a directory
+of its own, which is removed when the attempt ends. Windows run in the order given; the first failed window
 ends the run.
 
 **Several runs at once.** The host configuration's `max_concurrent_runs` allows that many runs of one kind to run
@@ -163,8 +167,8 @@ driver's `--schema-evolution`, which `lake_runs` does not pass.
 | Status `failed`, **out of memory** | Split that window into about 2 weeks, then weekly; start a new run (idempotent). |
 | Run fails with **`identity_resolution_failed`** | The identity database is down, unreachable or not populated, or `identity-resolution.env` lacks the DSN or is stale (rerun the host provisioning's `secrets` step). Fix before continuing. |
 | Lake reads/writes hang, 403, or exit 2 | Check the five `OVH_S3_*` values (`secrets/ovh-s3.env` from the host provisioning's `secrets` step; exit 2 names a missing one), the https OVH endpoint and that the key may write the bucket. |
-| One entity fails, others ok | Per-entity isolation — re-run just that window; only the failed entity's days need redoing (idempotent). |
-| A window partially wrote then died | Start the same (or a smaller) window again — every table's commit replaces the window's dates; no dedup needed. |
+| One entity fails, others ok | Per-entity isolation — re-run just that window; only the failed entity's days need redoing (idempotent). The next incremental selection picks the window's days too. |
+| A window partially wrote then died | Start the same (or a smaller) window again — every table's commit replaces the window's dates; no dedup needed. The next incremental selection picks its days too. |
 | `start` says other runs are running | `lr status`; wait, or `docker stop cs-lake-run-<run_id>`. The host takes `max_concurrent_runs` runs of one kind, never two writing the same dates. |
 
 ---

@@ -13,16 +13,22 @@ reports the _delta_log file mtimes -- no MinIO, no real silver table.
 """
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import duckdb
 import pyarrow as pa
 import pytest
 from deltalake import DeltaTable, write_deltalake
 
+import silver.maintenance.compact_silver_zstd as compaction_tool
+import silver.maintenance.delta_ops as delta_ops
+import silver.maintenance.set_silver_table_properties as properties_tool
 import silver.maintenance.silver_delta_maintenance as sdm
+import silver.maintenance.vacuum_silver_orphans as orphans_tool
 from silver.maintenance.silver_delta_maintenance import (
     RETENTION_FLOOR_HOURS,
     PreCommitGuardError,
@@ -35,6 +41,8 @@ from silver.maintenance.silver_delta_maintenance import (
     run_compaction_stage,
     run_vacuum_stage,
 )
+from silver.pipeline.delta_table_properties import load_properties
+from silver.pipeline.unfinished_windows import UNFINISHED_DATES_TABLE, UnfinishedWindow
 
 
 def test_retention_hours_from_manifest_matches_hard_floor():
@@ -480,3 +488,101 @@ def test_run_maintenance_cleans_logs_before_compaction_and_only_reports_a_failur
     ]
     assert report["log_cleanup"] == {"a": failed, "b": failed}
     assert report["failed_tables"] == []
+
+
+# --- A table without files. The record of unfinished window dates holds none once every run has
+# finished, and every maintenance tool takes every table under silver/.
+
+
+@pytest.fixture
+def emptied_record_lake(tmp_path, monkeypatch):
+    """A local lake of two tables: the record as a finished window run leaves it, and a player_states
+    table with one row (the compaction tool reports on player_states)."""
+    manifests = tmp_path / "manifests"
+    manifests.mkdir()
+    baseline = manifests / "vacuum_orphans_baseline.json"
+    rows = {UNFINISHED_DATES_TABLE: 0, "player_states": 1}
+    baseline.write_text(json.dumps({"tables": {t: {"row_count": n} for t, n in rows.items()}}), encoding="utf-8")
+
+    run = UnfinishedWindow(
+        str(tmp_path / UNFINISHED_DATES_TABLE), match_date_start="2026-06-30", match_date_end="2026-06-30"
+    )
+    run.record(list)
+    run.clear(every_run=True)
+    assert DeltaTable(str(tmp_path / UNFINISHED_DATES_TABLE)).file_uris() == []
+    write_deltalake(
+        str(tmp_path / "player_states"),
+        pa.table({"match_date": ["2026-06-30"], "health": [100]}),
+        partition_by=["match_date"],
+        configuration=load_properties(),
+    )
+
+    def local_uri(config, table, root="silver"):
+        return str(tmp_path / table)
+
+    for module in (delta_ops, sdm, compaction_tool):
+        monkeypatch.setattr(module, "table_uri", local_uri)
+    for module in (sdm, orphans_tool, compaction_tool):
+        monkeypatch.setattr(module, "build_s3_client", lambda config: _FakeS3({}))
+    for module in (sdm, orphans_tool, properties_tool, compaction_tool):
+        monkeypatch.setattr(module, "build_duckdb_connection", lambda config: duckdb.connect())
+    for module in (orphans_tool, properties_tool, compaction_tool):
+        monkeypatch.setattr(module, "MANIFEST_DIR", manifests)
+    monkeypatch.setattr(sdm, "VACUUM_ORPHANS_BASELINE", baseline)
+    monkeypatch.setattr(compaction_tool, "VACUUM_ORPHANS_BASELINE", baseline)
+    monkeypatch.setattr(properties_tool, "BASELINE_MANIFEST", baseline)
+    monkeypatch.setattr(sdm, "assert_endpoint_matches_target", lambda config, target: None)
+
+    config = SimpleNamespace(bucket=_FakeConfig.bucket, storage_options=lambda: {})
+    return SimpleNamespace(config=config, manifests=manifests, tables=[UNFINISHED_DATES_TABLE, "player_states"])
+
+
+def _manifest(lake, name):
+    return json.loads((lake.manifests / name).read_text(encoding="utf-8"))
+
+
+def test_recurring_maintenance_passes_on_a_table_without_files(emptied_record_lake):
+    lake = emptied_record_lake
+
+    report = sdm.run_maintenance(lake.config, "minio", lake.tables)
+    verified = sdm.verify_maintenance(lake.config, "minio", lake.tables)
+
+    assert report["failed_tables"] == []
+    assert report["tables"][UNFINISHED_DATES_TABLE]["compaction"]["rows_after"] == 0
+    assert report["tables"][UNFINISHED_DATES_TABLE]["vacuum"]["rows_after"] == 0
+    assert verified["tables"][UNFINISHED_DATES_TABLE]["row_count"] == 0
+
+
+def test_vacuum_and_property_tools_pass_on_a_table_without_files(emptied_record_lake):
+    lake = emptied_record_lake
+
+    orphans_tool.cmd_baseline(lake.config, [UNFINISHED_DATES_TABLE])
+    orphans_tool.cmd_dryrun(lake.config, [UNFINISHED_DATES_TABLE])
+    orphans_tool.cmd_vacuum(lake.config, [UNFINISHED_DATES_TABLE])
+    properties_tool.cmd_apply(lake.config, [UNFINISHED_DATES_TABLE])
+    properties_tool.cmd_verify(lake.config, [UNFINISHED_DATES_TABLE])
+
+    inventory = _manifest(lake, "vacuum_orphans_baseline.json")["tables"][UNFINISHED_DATES_TABLE]
+    assert (inventory["row_count"], inventory["active_file_count"], inventory["active_bytes"]) == (0, 0, 0)
+
+
+def test_compaction_tool_passes_on_a_table_without_files(emptied_record_lake, monkeypatch):
+    lake = emptied_record_lake
+    # The value probes and the footer sample are of player_states and of its stored files.
+    probe = {"n_rows": 1, "distinct_steam": 1, "avg_health": 100.0}
+    monkeypatch.setattr(compaction_tool, "ac5_probe", lambda con, config: (probe, 0.0))
+    monkeypatch.setattr(compaction_tool, "ac5_multiset_checksum", lambda con, config: 1)
+
+    def sample_footer(s3, config, table, path):
+        assert path.endswith(".parquet"), f"{table}: no file to sample"
+        return {"codecs": ["ZSTD"], "max_row_group_rows": 1}
+
+    monkeypatch.setattr(compaction_tool, "sample_parquet_metadata", sample_footer)
+
+    compaction_tool.cmd_baseline(lake.config, lake.tables)
+    compaction_tool.cmd_compact(lake.config, lake.tables)
+    compaction_tool.cmd_vacuum(lake.config, lake.tables)
+    compaction_tool.cmd_verify(lake.config, lake.tables)
+
+    assert _manifest(lake, "zstd_compaction_result.json")["tables"][UNFINISHED_DATES_TABLE]["reason"] == "no files"
+    assert _manifest(lake, "zstd_compaction_verify.json")["tables"][UNFINISHED_DATES_TABLE]["row_count"] == 0

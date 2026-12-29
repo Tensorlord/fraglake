@@ -296,10 +296,13 @@ def sample_parquet_metadata(s3, cfg: DeltaStorageConfig, table: str, path: str) 
     }
 
 
-def _largest_active_file(dt: DeltaTable) -> str:
+def _largest_active_file(dt: DeltaTable) -> str | None:
+    """Path of the largest active file (None for a table without files)."""
     adds = pa.table(dt.get_add_actions(flatten=True))
     paths = adds.column("path").to_pylist()
     sizes = adds.column("size_bytes").to_pylist()
+    if not paths:
+        return None
     return max(zip(paths, sizes), key=lambda ps: ps[1] or 0)[0]
 
 
@@ -607,7 +610,13 @@ def cmd_compact(cfg: DeltaStorageConfig, tables: list[str]) -> None:
     with MemorySampler() as sampler:
         for table in ordered:
             dt = open_delta_table(cfg, table)
-            sample = sample_parquet_metadata(s3, cfg, table, _largest_active_file(dt))
+            largest = _largest_active_file(dt)
+            if largest is None:
+                skipped.append(table)
+                results[table] = {"skipped": True, "reason": "no files", "version": dt.version()}
+                print(table.ljust(26), "SKIP no files")
+                continue
+            sample = sample_parquet_metadata(s3, cfg, table, largest)
             if sample["codecs"] == ["ZSTD"]:
                 skipped.append(table)
                 results[table] = {"skipped": True, "reason": "already ZSTD",
@@ -686,16 +695,18 @@ def cmd_verify(cfg: DeltaStorageConfig, tables: list[str]) -> None:
         if inv.row_count != base_rows:
             row_mismatches.append(table)
         dt = open_delta_table(cfg, table)
-        sample = sample_parquet_metadata(s3, cfg, table, _largest_active_file(dt))
+        largest = _largest_active_file(dt)
+        # A table without files has no file whose codec could be sampled.
+        sample = None if largest is None else sample_parquet_metadata(s3, cfg, table, largest)
         post[table]["sample_file"] = sample
-        if sample["codecs"] != ["ZSTD"]:
+        if sample is not None and sample["codecs"] != ["ZSTD"]:
             non_zstd.append(table)
         status = "OK" if inv.row_count == base_rows else "MISMATCH"
         print(table.ljust(26), "rows", format(inv.row_count, ","), status,
               "phys_n=" + str(inv.physical_file_count),
               "phys_GiB=" + format(inv.physical_bytes / 1024**3, ".3f"),
-              "codec=" + str(sample["codecs"]),
-              "max_rg=" + format(sample["max_row_group_rows"], ","))
+              "codec=" + ("n/a" if sample is None else str(sample["codecs"])),
+              "max_rg=" + ("n/a" if sample is None else format(sample["max_row_group_rows"], ",")))
 
     probe, secs = ac5_probe(con, cfg)
     _, secs2 = ac5_probe(con, cfg)

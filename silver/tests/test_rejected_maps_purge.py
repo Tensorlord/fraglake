@@ -521,8 +521,16 @@ def test_reference_ddl_declares_every_silver_table_of_the_pipeline():
     ddl = DDL_PATH.read_text(encoding="utf-8")
     declared = re.findall(r"^CREATE TABLE main\.silver\.(\w+) \(", ddl, re.MULTILINE)
 
+    # Besides the purged tables: the rejected maps themselves, the two records of deferred matches and the
+    # record of the dates of unfinished window runs, whose rows are no rows of a map.
     assert sorted(declared) == sorted(
-        (*PURGED_SILVER_TABLES, "dq_rejected_maps", "deferred_match_maps", "deferred_match_history")
+        (
+            *PURGED_SILVER_TABLES,
+            "dq_rejected_maps",
+            "deferred_match_maps",
+            "deferred_match_history",
+            "unfinished_window_dates",
+        )
     )
 
 

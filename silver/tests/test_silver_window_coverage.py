@@ -4,12 +4,18 @@ Expected outcomes come from the silver data integrity spec (section "Coverage
 and runs"): a date with a late demo is selected, a date without new data is
 not, backfill adds the dates silver lacks, a window run clears the dates it
 owns that now yield nothing, and a map whose date moved leaves no copy under
-the old date.
+the old date. The dates of a window run that did not finish (a process kill or
+an error at any stage) are selected by the next incremental run, whether silver
+had built them before or never, also when other windows succeeded since: the
+run records them in a table of their own under its output prefix.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -20,8 +26,11 @@ import pytest
 import yaml
 from deltalake import DeltaTable, write_deltalake
 
-from silver.pipeline import window_selection
+from silver.pipeline import delta_snapshots, window_selection
+from silver.pipeline import duckdb_runner as runner
+from silver.pipeline.config_loader import load_config
 from silver.pipeline.duckdb_runner import run_pipeline_duckdb
+from silver.pipeline.unfinished_windows import UNFINISHED_DATES_TABLE, UnfinishedWindow
 from silver.pipeline.window_selection import (
     MODE_BACKFILL,
     MODE_INCREMENTAL,
@@ -43,6 +52,7 @@ from silver.pipeline.window_selection import (
     read_latest_silver_build,
     read_silver_files,
     read_silver_state,
+    read_unfinished_dates,
     select_dates,
     to_ranges,
 )
@@ -894,3 +904,277 @@ def test_selection_entrypoint_runs_as_top_level_pipeline_package(tmp_path, local
     payload = json.loads(line.split("=", 1)[1])
     assert payload["mode"] == "backfill"
     assert payload["dates"] == [d(11).isoformat()]
+
+
+# ---------------------------------------------------------------------------
+# A window run that did not finish
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("mode", [MODE_INCREMENTAL, MODE_BACKFILL])
+def test_recorded_dates_are_selected_whatever_bronze_and_silver_hold(mode):
+    # 07-10 was built after its last ingest, neither table holds 07-11, 07-20 is current and not recorded.
+    bronze = {d(10): bronze_date(d(1), (1, 1)), d(20): bronze_date(d(19), (2, 1))}
+    silver = {d(10): silver_date(d(25), (1, 1)), d(20): silver_date(d(25), (2, 1))}
+
+    assert select_dates(bronze, silver, mode, unfinished=[d(11), d(10)]) == [d(10), d(11)]
+
+
+def test_recorded_dates_outside_the_date_limits_are_not_selected():
+    assert select_dates({}, {}, MODE_INCREMENTAL, d(10), d(11), unfinished=[d(9), d(10), d(12)]) == [d(10)]
+
+
+FULL_BUILD = ["match_metadata", "kill_events"]
+# Stops before the run commits anything.
+STOPS_BEFORE_ANY_COMMIT = ["killed while connecting", "killed before the first entity", "killed during an entity"]
+STOPS = [*STOPS_BEFORE_ANY_COMMIT, "an entity fails", "a commit fails", "a step after the commits fails"]
+
+
+@pytest.fixture
+def two_entity_config(local_config) -> str:
+    """``local_config`` with ``FULL_BUILD`` as the only enabled entities."""
+    path = Path(local_config)
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for name, entity in cfg["entities"].items():
+        entity["enabled"] = name in FULL_BUILD
+    path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    return local_config
+
+
+class _Killed(BaseException):
+    """Stands for a killed process: nothing in the run handles it."""
+
+
+def _kill(*_args, **_kwargs):
+    raise _Killed()
+
+
+class _KillEvents:
+    """A kill_events entity that writes no table and stops the run as ``how`` says (None: it succeeds)."""
+
+    output_table_names = ()
+    how: Optional[str] = None
+
+    @staticmethod
+    def bronze_source_entities(entity_name):
+        return []
+
+    def __init__(self, run_outputs=None, **kwargs):
+        self.run_outputs = run_outputs
+
+    def run(self, write_output, output_path):
+        if self.how == "killed during an entity":
+            raise _Killed()
+        if self.how == "an entity fails":
+            raise ValueError("entity failed")
+        if self.how == "a step after the commits fails":
+
+            def step() -> None:
+                raise ValueError("step failed")
+
+            self.run_outputs.after_commit("kill_events", step)
+        return pa.table({"match_id": [1]})
+
+    def get_statistics(self):
+        return {}
+
+
+def build_window(
+    config: str,
+    tmp_path: Path,
+    monkeypatch,
+    start: date,
+    end: Optional[date],
+    *,
+    how: Optional[str] = None,
+    entities: List[str] = FULL_BUILD,
+    output: str = "silver",
+) -> None:
+    """A window run of ``entities``: it finishes when ``how`` is None, else it is stopped as ``how`` says."""
+    with monkeypatch.context() as patch:
+        kill_events = type("KillEvents", (_KillEvents,), {"how": how})
+        patch.setattr(
+            runner, "DUCKDB_PIPELINE_REGISTRY", {**runner.DUCKDB_PIPELINE_REGISTRY, "kill_events": kill_events}
+        )
+        if how == "killed while connecting":
+            patch.setattr(runner, "create_duckdb_connection", _kill)
+        elif how == "killed before the first entity":
+            patch.setattr(runner, "initialize_duckdb_identity_resolution", _kill)
+        elif how == "a commit fails":
+            real_write = delta_snapshots.write_deltalake
+
+            def fail_match_metadata(path, data, **kwargs):
+                if str(path).rstrip("/").endswith("match_metadata"):
+                    raise ValueError("commit failed")
+                return real_write(path, data, **kwargs)
+
+            patch.setattr(delta_snapshots, "write_deltalake", fail_match_metadata)
+
+        statuses = None
+        with contextlib.suppress(_Killed):
+            results = run_pipeline_duckdb(
+                config_path=config,
+                settings=fake_lake_settings(),
+                entity_names=list(entities),
+                write_output=True,
+                output_path=(tmp_path / output).as_posix(),
+                match_date_from=start.isoformat(),
+                match_date_to=end.isoformat() if end else None,
+            )
+            statuses = {result["status"] for result in results.values()}
+    if how is None:
+        assert statuses == {"success"}
+    else:
+        assert statuses is None or "failed" in statuses
+
+
+def recorded(tmp_path: Path, output: str = "silver") -> List[date]:
+    return read_unfinished_dates(duckdb.connect(":memory:"), str(tmp_path / output / UNFINISHED_DATES_TABLE))
+
+
+@pytest.mark.parametrize("how", STOPS)
+def test_a_date_silver_never_built_is_selected_after_an_unfinished_run_though_other_windows_succeeded(
+    tmp_path, two_entity_config, capsys, monkeypatch, how
+):
+    ingested = INGESTED_BEFORE_THE_BUILD
+    land_bronze(tmp_path, [(1, 1, d(10), ingested), (2, 1, d(20), ingested)])
+
+    build_window(two_entity_config, tmp_path, monkeypatch, d(10), d(10), how=how)
+    # The latest silver build is now later than the day bronze ingested 07-10.
+    build_window(two_entity_config, tmp_path, monkeypatch, d(20), d(20))
+
+    assert select(two_entity_config, tmp_path, capsys, MODE_INCREMENTAL)["dates"] == iso(d(10))
+    assert select(two_entity_config, tmp_path, capsys, MODE_INCREMENTAL, "--full-read")["dates"] == iso(d(10))
+
+    build_window(two_entity_config, tmp_path, monkeypatch, d(10), d(10))
+
+    assert recorded(tmp_path) == []
+    assert select(two_entity_config, tmp_path, capsys, MODE_INCREMENTAL)["dates"] == []
+
+
+@pytest.mark.parametrize("how", STOPS)
+def test_a_date_silver_built_before_is_selected_after_an_unfinished_rebuild(
+    tmp_path, two_entity_config, capsys, monkeypatch, how
+):
+    # Bronze has nothing new: only the record of the unfinished run brings the date back.
+    land_bronze(tmp_path, [(1, 1, d(10), INGESTED_BEFORE_THE_BUILD)])
+    build_window(two_entity_config, tmp_path, monkeypatch, d(10), d(10))
+    assert select(two_entity_config, tmp_path, capsys, MODE_INCREMENTAL)["dates"] == []
+
+    build_window(two_entity_config, tmp_path, monkeypatch, d(10), d(10), how=how)
+
+    assert select(two_entity_config, tmp_path, capsys, MODE_INCREMENTAL)["dates"] == iso(d(10))
+
+
+@pytest.mark.parametrize("how", [*STOPS_BEFORE_ANY_COMMIT, "a commit fails"])
+def test_an_unfinished_run_puts_no_row_of_its_own_into_a_data_table(
+    tmp_path, two_entity_config, monkeypatch, how
+):
+    land_bronze(tmp_path, [(1, 1, d(10), d(11))])
+
+    build_window(two_entity_config, tmp_path, monkeypatch, d(10), d(10), how=how)
+
+    assert not DeltaTable.is_deltatable(str(tmp_path / "silver" / "match_metadata"))
+    assert recorded(tmp_path) == [d(10)]
+
+
+def test_a_run_of_fewer_entities_keeps_what_a_full_build_left_unfinished(
+    tmp_path, two_entity_config, monkeypatch
+):
+    land_bronze(tmp_path, [(1, 1, d(10), d(11)), (2, 1, d(11), d(12))])
+    build_window(two_entity_config, tmp_path, monkeypatch, d(10), d(10), how="an entity fails")
+
+    build_window(two_entity_config, tmp_path, monkeypatch, d(10), d(11), entities=["match_metadata"])
+
+    # Its own record is gone, also of 07-11; the one of the full build stays.
+    assert recorded(tmp_path) == [d(10)]
+
+    build_window(two_entity_config, tmp_path, monkeypatch, d(10), d(11))
+
+    assert recorded(tmp_path) == []
+
+
+def test_an_unfinished_run_of_fewer_entities_is_recorded(tmp_path, two_entity_config, monkeypatch):
+    land_bronze(tmp_path, [(1, 1, d(10), d(11))])
+
+    build_window(
+        two_entity_config, tmp_path, monkeypatch, d(10), d(10), how="a commit fails", entities=["match_metadata"]
+    )
+
+    assert recorded(tmp_path) == [d(10)]
+
+
+def test_the_record_holds_every_day_of_the_window(tmp_path, two_entity_config, monkeypatch):
+    build_window(two_entity_config, tmp_path, monkeypatch, d(10), d(12), how="killed while connecting")
+
+    assert recorded(tmp_path) == [d(10), d(11), d(12)]
+
+
+def test_a_run_with_an_open_window_records_the_bronze_dates_within_its_bound(
+    tmp_path, two_entity_config, monkeypatch
+):
+    land_bronze(tmp_path, [(1, 1, d(9), d(10)), (2, 1, d(10), d(11)), (3, 1, d(12), d(13))])
+
+    build_window(two_entity_config, tmp_path, monkeypatch, d(10), None, how="killed while connecting")
+
+    assert recorded(tmp_path) == [d(10), d(12)]
+
+
+def test_a_scratch_run_keeps_its_own_record(tmp_path, two_entity_config, capsys, monkeypatch):
+    land_bronze(tmp_path, [(1, 1, d(10), INGESTED_BEFORE_THE_BUILD)])
+    build_window(two_entity_config, tmp_path, monkeypatch, d(10), d(10))
+
+    build_window(
+        two_entity_config, tmp_path, monkeypatch, d(10), d(10), how="killed during an entity", output="scratch"
+    )
+
+    assert recorded(tmp_path, "scratch") == [d(10)]
+    assert recorded(tmp_path) == []
+    assert select(two_entity_config, tmp_path, capsys, MODE_INCREMENTAL)["dates"] == []
+
+
+def window_of(path: str, first: int, last: int) -> UnfinishedWindow:
+    return UnfinishedWindow(path, match_date_start=d(first).isoformat(), match_date_end=d(last).isoformat())
+
+
+def test_two_windows_that_create_and_empty_the_record_at_once_do_not_fail_each_other(tmp_path):
+    path = str(tmp_path / UNFINISHED_DATES_TABLE)
+    windows = [window_of(path, 1, 7), window_of(path, 8, 14)]
+    start = threading.Barrier(len(windows))
+
+    def run(window: UnfinishedWindow) -> None:
+        start.wait()
+        window.record(lambda: [])
+        window.clear(every_run=True)
+
+    with ThreadPoolExecutor(max_workers=len(windows)) as pool:
+        list(pool.map(run, windows))
+
+    assert read_unfinished_dates(duckdb.connect(":memory:"), path) == []
+
+
+def test_the_removal_of_a_window_keeps_what_another_run_records_meanwhile(tmp_path, monkeypatch):
+    path = str(tmp_path / UNFINISHED_DATES_TABLE)
+    first, second = window_of(path, 1, 7), window_of(path, 8, 14)
+    first.record(lambda: [])
+    real_open = delta_snapshots.open_table
+
+    def open_then_the_other_run_records(table_path, storage_options=None):
+        table = real_open(table_path, storage_options)
+        monkeypatch.setattr(delta_snapshots, "open_table", real_open)
+        second.record(lambda: [])
+        return table
+
+    monkeypatch.setattr(delta_snapshots, "open_table", open_then_the_other_run_records)
+    first.clear(every_run=True)
+
+    assert read_unfinished_dates(duckdb.connect(":memory:"), path) == [d(day) for day in range(8, 15)]
+
+
+def test_the_window_entrypoint_builds_every_enabled_entity():
+    # Only a run of every enabled entity removes what an earlier run recorded of its dates.
+    script = (PIPELINE_DIR.parent / "docker" / "run_silver_window.sh").read_text(encoding="utf-8")
+    listed = script.split('\nENTITIES="', 1)[1].split('"', 1)[0].replace("\\", " ").split()
+    config = load_config(str(PIPELINE_DIR / "config_local.yaml"))
+
+    # The runner adds match_metadata itself.
+    assert set(config.get_enabled_entities()) == set(listed) | {"match_metadata"}

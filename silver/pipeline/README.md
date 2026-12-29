@@ -128,8 +128,10 @@ Notes:
   DuckDB mode; if the config has it enabled, the DuckDB runner disables it with a warning.
   Identity resolution (`identity_resolution.py`) still runs for both engines.
 - Writes are **one commit per output table and run**, replacing the run window's `match_date`
-  partitions (`replaceWhere`), the tables concurrently, after the last entity (`run_outputs.py`) —
-  re-running a date window is idempotent.
+  partitions (`replaceWhere`), the tables concurrently, after the last entity (`run_outputs.py`), each written
+  as one stream to bound its memory (`limit_delta_writes_to_one_stream` in `delta_snapshots.py`) —
+  re-running a date window is idempotent. A window run records its dates in `unfinished_window_dates`
+  before anything else and removes them when it has finished (`unfinished_windows.py`).
 
 ---
 

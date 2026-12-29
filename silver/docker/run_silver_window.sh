@@ -2,7 +2,8 @@
 # run_silver_window.sh — cs-silver container entrypoint
 #
 # Runs the DuckDB silver build for a date window in one process, with bounded
-# resources and 8x idempotent retry of the whole run. The process builds
+# resources and 8x idempotent retry of the whole run (a process killed by the
+# memory limit is retried once). The process builds
 # economy_events first (SteamID authority: bronze) and then every other entity
 # (authority: the economy_events rows this run holds for the silver table), so
 # identity setup, match_metadata and the registries run once.
@@ -13,7 +14,8 @@
 #                            (both optional limits when SILVER_SELECT_MODE is set)
 #   DUCKDB_THREADS           Number of DuckDB threads, e.g. 2
 #   DUCKDB_MEMORY_LIMIT      DuckDB soft memory cap, e.g. 8GB
-#   DUCKDB_TEMP_DIRECTORY    Spill-to-disk directory, e.g. /opt/duckdb-tmp
+#   DUCKDB_TEMP_DIRECTORY    Spill-to-disk directory, e.g. /opt/duckdb-tmp; a build attempt
+#                            uses a directory of its own under it and removes it
 #   OVH_S3_ENDPOINT_URL / OVH_S3_ACCESS_KEY_ID / OVH_S3_SECRET_ACCESS_KEY /
 #   OVH_S3_BUCKET / OVH_S3_REGION
 #                            The object-storage contract
@@ -144,8 +146,6 @@ fi
 # ---------------------------------------------------------------------------
 KNOBS="--duckdb-threads ${DUCKDB_THREADS} \
     --duckdb-memory-limit ${DUCKDB_MEMORY_LIMIT} \
-    --duckdb-temp-directory ${DUCKDB_TEMP_DIRECTORY} \
-\
     --output ${SILVER_OUTPUT_PREFIX}"
 if [ -n "${SILVER_WINDOW_COPY_DIRECTORY:-}" ]; then
     KNOBS="${KNOBS} --window-copy-directory ${SILVER_WINDOW_COPY_DIRECTORY}"
@@ -179,13 +179,28 @@ ENTITIES="economy_events kill_events damage_events flash_events grenade_events w
 # ---------------------------------------------------------------------------
 # run_window
 #   One local_runner process for the whole window. Retries up to 8 times (the
-#   run is idempotent); returns 0 on first success, 1 after 8 failures.
+#   run is idempotent); returns 0 on first success, 1 after the last attempt.
+#   A process killed by the memory limit (exit 137) is retried once: the second
+#   such kill is the last attempt. Each attempt has its own directory under
+#   DUCKDB_TEMP_DIRECTORY for its spill files and held rows, removed when the
+#   attempt ends, as a killed process cannot remove them itself.
 # ---------------------------------------------------------------------------
-run_window() {
-    local attempt
+ATTEMPT_DIRECTORY=""
+remove_attempt_directory() {
+    if [ -n "${ATTEMPT_DIRECTORY}" ]; then
+        rm -rf -- "${ATTEMPT_DIRECTORY}"
+        ATTEMPT_DIRECTORY=""
+    fi
+}
+trap remove_attempt_directory EXIT
 
+run_window() {
+    local attempt rc memory_kills=0
+
+    mkdir -p -- "${DUCKDB_TEMP_DIRECTORY}" || return 1
     for attempt in 1 2 3 4 5 6 7 8; do
         echo "  [run ${MATCH_DATE_FROM}..${MATCH_DATE_TO}] attempt ${attempt}/8"
+        ATTEMPT_DIRECTORY="$(mktemp -d "${DUCKDB_TEMP_DIRECTORY%/}/attempt-XXXXXX")" || return 1
         # shellcheck disable=SC2086
         python -m pipeline.local_runner \
             --engine duckdb \
@@ -195,13 +210,22 @@ run_window() {
             --steam-id-authority-layer-for economy_events=bronze \
             --match-date-from "${MATCH_DATE_FROM}" \
             --match-date-to   "${MATCH_DATE_TO}" \
+            --duckdb-temp-directory "${ATTEMPT_DIRECTORY}" \
             ${KNOBS} \
             ${CONFIG_FLAG}
-        local rc=$?
+        rc=$?
+        remove_attempt_directory
         echo "    attempt ${attempt} -> exit ${rc}"
         if [ "${rc}" -eq 0 ]; then
             echo "  [run] SUCCEEDED on attempt ${attempt}"
             return 0
+        fi
+        if [ "${rc}" -eq 137 ]; then
+            memory_kills=$((memory_kills + 1))
+            if [ "${memory_kills}" -gt 1 ]; then
+                echo "    attempt ${attempt} FAILED: killed again (exit 137); giving up"
+                return 1
+            fi
         fi
         if [ "${attempt}" -lt 8 ]; then
             echo "    attempt ${attempt} FAILED; retrying (idempotent) after 8s"

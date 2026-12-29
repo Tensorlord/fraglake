@@ -96,10 +96,22 @@ Silver is partitioned by `match_date` and written once per run ([`run_outputs.py
   entity that failed commits nothing.
 - When the commit of one table fails, the other tables are still committed and the run fails. Re-running the
   window is safe and never produces duplicates.
+- A commit streams the held rows and writes them as one stream, so its memory does not grow with the rows of the
+  window. With one stream per CPU, delta-rs would queue without limit the rows it cannot encode as fast as they are
+  read. delta-rs fixes the number of streams once per process, so a run sets it before anything else
+  (`limit_delta_writes_to_one_stream` in [`delta_snapshots.py`](pipeline/delta_snapshots.py)).
+- A window run that does not finish (a failed entity or commit, a killed process) is built again. Before anything
+  else it records the dates of its window in `unfinished_window_dates`
+  ([`unfinished_windows.py`](pipeline/unfinished_windows.py)), under its output prefix, and it removes them only
+  after every commit and every step after the commits succeeded. Both date selections take the recorded dates,
+  whether silver had built them before or not. A run of fewer than all enabled entities removes only what it
+  recorded itself. Not recorded, so not brought back by this: the dates of a window that never started (the later
+  windows after a failed one, a refused start) and of a run that died before it wrote the record.
 - Dates to build are not picked by hand or by "yesterday". [`window_selection.py`](pipeline/window_selection.py)
   compares bronze ingestion dates with the silver build time and returns the dates that are new, changed or
-  never built, grouped into runs of consecutive days. `incremental` selects only what bronze changed and the
-  dates of [released matches](#deferred-matches); `backfill` also adds every bronze date silver has no rows for.
+  never built, grouped into runs of consecutive days. `incremental` selects only what bronze changed, the recorded
+  dates of unfinished runs and the dates of [released matches](#deferred-matches); `backfill` also adds every
+  bronze date silver has no rows for.
   It first lists the files of the two Delta logs (partition value, write time and the per-file statistics of
   `ingest_date` and `transformation_timestamp`; no data file is read) and compares by rows, with the
   `(match_id, map_partition)` sets, only the dates that could be selected; a date silver built from files that
@@ -302,7 +314,8 @@ silver/
 The silver tables, all partitioned by `match_date`: `match_metadata`, `round_events`, `kill_events`,
 `damage_events`, `flash_events`, `grenade_events`, `weapon_fire_events`, `economy_events`, `bomb_plant_events`,
 `bomb_defuses`, `bomb_pickup_drop_events`, `freeze_events`, `event_index`, `player_event_states`,
-`team_event_states`, `player_states`, `team_states`, `event_state_availability` and `dq_rejected_maps`.
+`team_event_states`, `player_states`, `team_states`, `event_state_availability`, `dq_rejected_maps` and
+`unfinished_window_dates` (the dates of window runs that have not finished, see above).
 `player_states` and `team_states` are per-tick snapshots and by far the largest; always filter by
 `match_date` first and prefer the event-state tables.
 

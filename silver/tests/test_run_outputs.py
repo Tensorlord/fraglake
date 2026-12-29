@@ -11,7 +11,9 @@ Why: a run used to commit a table once per date or batch. Rules under test:
 * a step of the run that reads a table the run writes reads the rows of this run, not the lake;
 * runs of other date windows write the same tables, so creating a table also replaces the window only;
 * a run that keeps a copy of its window has, per table, the lake table's columns and the window's rows:
-  rows left out of the commit are not in the copy, and neither are the rows of rejected maps.
+  rows left out of the commit are not in the copy, and neither are the rows of rejected maps;
+* in a window run the memory of a write does not grow with the rows it writes, also for dates that arrive one
+  after another, and delta-rs still has every CPU for its threads.
 
 Local Delta tables stand in for the lake. Expected rows and versions are worked out from the fixtures and the
 rules, not read from the code.
@@ -19,6 +21,9 @@ rules, not read from the code.
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Sequence
@@ -30,7 +35,7 @@ import pyarrow.compute as pc
 import pytest
 import yaml
 from deltalake import DeltaTable
-from fake_lake_settings import fake_lake_settings
+from fake_lake_settings import FAKE_LAKE_ENVIRONMENT, fake_lake_settings
 
 from silver.pipeline import delta_snapshots
 from silver.pipeline import duckdb_runner as runner
@@ -688,3 +693,111 @@ def test_the_window_copy_of_a_run_is_without_rejected_maps_like_the_lake(tmp_pat
     assert {row["match_id"] for row in _copy_rows(copies, "economy_events")} == {1}
     for table in ("match_metadata", "economy_events", "dq_rejected_maps"):
         assert _copy_rows(copies, table) == _window_rows(str(output / table)), table
+
+
+# ---------------------------------------------------------------------------
+# The memory of the writes of a window run
+# ---------------------------------------------------------------------------
+
+
+needs_thread_affinity = pytest.mark.skipif(
+    not hasattr(os, "sched_getaffinity") or len(os.sched_getaffinity(0)) < 2,
+    reason="needs a platform that sets the CPUs of a thread, and two CPUs",
+)
+
+# Run in its own process: delta-rs fixes its number of streams once per process, at its first use, and here that use
+# is the one of a real run. The window run is started through its command line, which records the window's dates,
+# opens the tables and commits them. The write measured afterwards is one more write of that process, made by
+# delta-rs directly: 120 batches of 65,536 rows of 16 int64 columns, 990 MiB of Arrow data, two dates one after the
+# other. The values repeat, so the files compress well and what can grow is what waits to be encoded, not what waits
+# to be uploaded. Prints the growth of the peak memory in MiB and the number of threads left with one CPU.
+_WRITE_AFTER_A_WINDOW_RUN = """
+import os
+from datetime import date
+
+import deltalake
+import pyarrow as pa
+
+from silver.pipeline import local_runner
+
+local_runner.main()
+
+ROWS = 65_536
+SCHEMA = pa.schema([("match_date", pa.date32())] + [(f"v{i}", pa.int64()) for i in range(16)])
+VALUES = [pa.array([(row * (column + 7)) % 1000 for row in range(ROWS)], pa.int64()) for column in range(16)]
+
+
+def rows():
+    for index in range(120):
+        yield pa.record_batch([pa.array([date(2026, 4, 11 + index // 60)] * ROWS, pa.date32()), *VALUES], schema=SCHEMA)
+
+
+def status_mib(field):
+    with open("/proc/self/status") as status:
+        return next(int(line.split()[1]) for line in status if line.startswith(field + ":")) / 1024
+
+
+# The peak starts again from what the process holds now, so what the run needed does not hide the write.
+with open("/proc/self/clear_refs", "w") as clear_refs:
+    clear_refs.write("5")
+before = status_mib("VmHWM")
+deltalake.write_deltalake("later-write", pa.RecordBatchReader.from_batches(SCHEMA, rows()), partition_by=["match_date"])
+pinned = sum(len(os.sched_getaffinity(int(thread))) == 1 for thread in os.listdir("/proc/self/task"))
+print(status_mib("VmHWM") - before, pinned)
+"""
+
+
+@needs_thread_affinity
+@pytest.mark.skipif(sys.platform != "linux", reason="reads the peak memory of the process from /proc")
+def test_after_the_start_of_a_window_run_the_memory_of_a_write_does_not_grow_with_its_rows(tmp_path):
+    _write_bronze(tmp_path / "bronze", TWO_DAYS)
+    output = tmp_path / "silver"
+    config = yaml.safe_load(PROPERTIES_MANIFEST.with_name("config_local.yaml").read_text(encoding="utf-8"))
+    config["bronze"]["base_path"] = (tmp_path / "bronze").as_posix()
+    config["delta"]["silver_base_path"] = output.as_posix()
+    config["identity_resolution"].update(enabled=False, defer_unresolved_matches=False)
+    config["map_name_repair"]["enabled"] = False
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    repository = Path(__file__).resolve().parents[2]
+    env = {
+        **os.environ,
+        **FAKE_LAKE_ENVIRONMENT,
+        "PYTHONPATH": os.pathsep.join([str(repository), str(repository / "common" / "src")]),
+    }
+    arguments = [
+        "--config", "config.yaml",
+        "--entities", *ENTITIES,
+        "--match-date-from", D1.isoformat(),
+        "--match-date-to", D2.isoformat(),
+        "--output", output.as_posix(),
+        "--window-copy-directory", "window-copy",
+    ]
+
+    probe = subprocess.run(
+        [sys.executable, "-c", _WRITE_AFTER_A_WINDOW_RUN, *arguments],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+    assert probe.returncode == 0, probe.stdout[-2000:] + probe.stderr[-2000:]
+    # The run committed, after it had recorded its dates.
+    assert {row["match_date"] for row in _silver_rows(output, "economy_events")} == {D1, D2}
+    growth, pinned = probe.stdout.split()[-2:]
+    # Of 990 MiB of rows: a write that queues what it has not encoded yet keeps about all of them.
+    assert float(growth) < 200
+    assert int(pinned) == 0
+
+
+@needs_thread_affinity
+def test_the_thread_has_its_cpus_back_after_limiting_the_writes(monkeypatch):
+    before = os.sched_getaffinity(0)
+    during = []
+    monkeypatch.setattr(deltalake, "QueryBuilder", lambda: during.append(len(os.sched_getaffinity(0))))
+
+    delta_snapshots.limit_delta_writes_to_one_stream()
+
+    assert during == [1]
+    assert os.sched_getaffinity(0) == before
