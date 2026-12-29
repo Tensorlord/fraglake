@@ -80,10 +80,6 @@ def _slot_sql(team: str, round_num: str) -> str:
     )
 
 
-def _has_label(column: str) -> str:
-    return f"{column} IS NOT NULL AND trim({column}) <> ''"
-
-
 def build_ctes(
     relation: str,
     columns: set,
@@ -114,7 +110,7 @@ def build_ctes(
         {clan_norm_sql("clan_name")} AS clan_norm,
         clan_name AS clan_raw
     FROM {relation}
-    WHERE team IN ({SIDE_T}, {SIDE_CT}) AND round_num >= 1 AND {_has_label("clan_name")}
+    WHERE team IN ({SIDE_T}, {SIDE_CT}) AND round_num >= 1 AND {clan_norm_sql("clan_name")} <> ''
 )"""
     )
     ctes.append(

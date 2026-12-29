@@ -204,6 +204,22 @@ def test_spelling_variants_of_the_majority_clan_are_not_relabeled(shared):
         assert pipeline.stats["clan_cleaning"]["rows_relabeled"] == 0
 
 
+@pytest.mark.parametrize("shared", [False, True], ids=["cte_only", "shared_state"])
+def test_whitespace_spellings_of_a_clan_vote_together(shared):
+    # Six rows of one clan in two spellings outvote four rows of the other clan;
+    # the rows that already carry either spelling keep it.
+    spaced = "Team Big\u00a0 A"
+    rows = (
+        [_row(t, "p", "Team Big A") for t in range(10, 13)]
+        + [_row(t, "p", spaced) for t in range(13, 16)]
+        + [_row(t, "p", "ClanB") for t in range(16, 20)]
+    )
+
+    result, _ = _run_damage(rows, shared=shared)
+
+    assert [row[2] for row in result] == ["Team Big A"] * 3 + [spaced] * 3 + ["Team Big A"] * 4
+
+
 def test_relabel_counts_are_reported_per_map():
     rows = (
         SLOT_CHANGER_ROWS  # map 1: 4 attacker rows relabeled

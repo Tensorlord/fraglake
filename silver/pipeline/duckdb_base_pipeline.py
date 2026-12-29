@@ -56,6 +56,7 @@ from .identity_resolution import (
     PLAYER_IDENTITY_MAP_TABLE,
     PLAYER_IDENTITY_ROLE_MAPPINGS,
     TEAM_IDENTITY_MAP_TABLE,
+    identity_clan_name_normalize_sql,
     identity_team_alias_normalize_sql,
 )
 from ..enum_mappings import (
@@ -2730,9 +2731,7 @@ WHERE {side_filter}
         return list(clan_cfg.get("scope_columns", []))
 
     def _normalize_clan_name_sql(self, expression: str) -> str:
-        return (
-            f"lower(trim(regexp_replace(CAST({expression} AS VARCHAR), '\\s+', ' ')))"
-        )
+        return identity_clan_name_normalize_sql(expression, self.config)
 
     def _get_steam_id_authority_spec(self) -> Dict[str, Any]:
         return STEAM_ID_AUTHORITY_SOURCE_SPECS[self._steam_id_authority_source]

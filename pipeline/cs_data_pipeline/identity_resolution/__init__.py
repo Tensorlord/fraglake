@@ -26,6 +26,8 @@ from .evidence import (
     dominant_clan_evidence,
     event_role_source_table_names,
     normalize_clan_evidence_key,
+    normalize_clan_evidence_key_sql,
+    normalize_clan_name_sql,
     select_dominant_clan_name,
 )
 from .models import (
@@ -112,6 +114,8 @@ __all__ = [
     "event_role_source_table_names",
     "normalize_alias",
     "normalize_clan_evidence_key",
+    "normalize_clan_evidence_key_sql",
+    "normalize_clan_name_sql",
     "normalize_team_alias",
     "normalize_team_alias_sql",
     "select_dominant_clan_name",

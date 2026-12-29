@@ -7,11 +7,40 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
+from .normalization import _python_class_body, _re2_class_body
+
 
 DOMINANT_CLAN_MIN_ROWS = 20
 DOMINANT_CLAN_MIN_SHARE = 0.80
 DOMINANT_CLAN_MIN_RATIO_TO_SECOND = 5.0
 DOMINANT_CLAN_MIN_ROUND_NUM = 1
+
+# --- Clan name rule (single source for Python and SQL) -----------------------
+# Outer whitespace is removed, every inner run of whitespace becomes one space,
+# then the name is lowercased.
+
+# The characters str.isspace() accepts, as inclusive code-point ranges. RE2's \s
+# and DuckDB's trim() cover only parts of this set, so both sides spell it out.
+_CLAN_WHITESPACE_RANGES = (
+    (0x09, 0x0D),
+    (0x1C, 0x20),
+    (0x85, 0x85),
+    (0xA0, 0xA0),
+    (0x1680, 0x1680),
+    (0x2000, 0x200A),
+    (0x2028, 0x2029),
+    (0x202F, 0x202F),
+    (0x205F, 0x205F),
+    (0x3000, 0x3000),
+)
+_CLAN_WHITESPACE_RUN_RE = re.compile(
+    "[" + _python_class_body(_CLAN_WHITESPACE_RANGES) + "]+"
+)
+# DuckDB's lower() maps one code point to one code point. Python does the same by
+# lowercasing one character at a time (no final sigma by context) with this map.
+_SIMPLE_LOWERCASE_EXCEPTIONS = str.maketrans({"\u0130": "i"})
+# Texts a missing clan turns into on its way through other tools.
+_CLAN_PLACEHOLDER_KEYS = ("nan", "none", "<na>", "null")
 
 
 @dataclass(frozen=True)
@@ -112,10 +141,31 @@ def normalize_clan_evidence_key(value: object) -> str:
 
     if value is None:
         return ""
-    text = str(value).strip().lower()
-    if not text or text in {"nan", "none", "<na>", "null"}:
-        return ""
-    return re.sub(r"\s+", " ", text)
+    collapsed = _CLAN_WHITESPACE_RUN_RE.sub(" ", str(value)).strip(" ")
+    key = "".join(ch.lower() for ch in collapsed.translate(_SIMPLE_LOWERCASE_EXCEPTIONS))
+    return "" if key in _CLAN_PLACEHOLDER_KEYS else key
+
+
+def normalize_clan_name_sql(column_sql: str) -> str:
+    """DuckDB expression that applies the clan name rule and nothing else.
+
+    NULL stays NULL and placeholder words such as "none" stay ordinary names.
+    """
+    whitespace_run = "[" + _re2_class_body(_CLAN_WHITESPACE_RANGES) + "]+"
+    collapsed = (
+        f"regexp_replace(CAST({column_sql} AS VARCHAR), '{whitespace_run}', ' ', 'g')"
+    )
+    return f"lower(trim({collapsed}, ' '))"
+
+
+def normalize_clan_evidence_key_sql(column_sql: str) -> str:
+    """DuckDB expression equal to ``normalize_clan_evidence_key(<column_sql>)``.
+
+    NULL and placeholder words give the empty key, as in Python.
+    """
+    key = normalize_clan_name_sql(column_sql)
+    placeholders = ", ".join(f"'{word}'" for word in _CLAN_PLACEHOLDER_KEYS)
+    return f"CASE WHEN {key} IN ({placeholders}) THEN '' ELSE COALESCE({key}, '') END"
 
 
 def select_dominant_clan_name(

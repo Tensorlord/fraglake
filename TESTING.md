@@ -188,7 +188,8 @@ python -m pytest -q -rs \
   silver/tests/test_team_stamping.py \
   silver/tests/test_local_runner_readiness.py \
   silver/tests/test_flash_events.py \
-  silver/tests/test_demo_team_names.py
+  silver/tests/test_demo_team_names.py \
+  silver/tests/test_clan_relabel.py
 ```
 
 ### 9. Pipeline unit tests (no workflow; image `apache/airflow:3.0.2`, working directory `pipeline`)
