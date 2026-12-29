@@ -29,6 +29,10 @@ These rules apply to any coding agent working in a checkout of this repository. 
   `.git/info/exclude`, and never `git add` them. Before every commit read `git status` and `git diff --stat`; every
   file in the commit is one you meant to change.
 
+## Deployments
+
+- Deployments of this code follow the deploying host owner's security policy.
+
 ## Tests and checks
 
 - Write tests for changed behavior; expected values come from the specification, not from the output of the code.
