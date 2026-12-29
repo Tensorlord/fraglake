@@ -244,6 +244,19 @@ def test_ids_stay_null_without_an_alias_map():
     assert all(r["clan_name"] == _expected_clan(r["team_id"], r["round_num"]) for r in out)
 
 
+def test_whitespace_only_clan_does_not_vote_for_a_slot():
+    """A clan of tabs and newlines is blank: it cannot outvote the clan the slot
+    carries in the other rounds, and its rows take that clan."""
+    labels = {
+        (round_num, team): "\t\n"
+        for round_num in range(1, 31)
+        for team in (CT, T)
+        if _expected_clan(team, round_num) == FIRST_SLOT
+    }
+    out, _ = _run(_rows(labels=labels))
+    assert all(r["clan_name"] == _expected_clan(r["team_id"], r["round_num"]) for r in out)
+
+
 def test_mid_map_rename_takes_the_majority_clan_and_one_id():
     """Alpha plays as "Alpha Esports" from round 30: the slot has one clan (the
     majority, "Alpha": 29 of 40 rounds) and one team id on every row."""

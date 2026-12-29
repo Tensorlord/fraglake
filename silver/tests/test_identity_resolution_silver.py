@@ -3,6 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import duckdb
+import pyarrow as pa
 import pytest
 
 from silver.pipeline import identity_resolution
@@ -26,6 +27,8 @@ from silver.pipeline.identity_resolution import (
     collect_observed_players,
     collect_observed_teams,
     ensure_shared_identity_package_path,
+    identity_clan_evidence_normalize_sql,
+    identity_clan_name_normalize_sql,
     import_shared_identity_api,
     initialize_duckdb_identity_resolution,
     register_identity_map_tables,
@@ -1140,3 +1143,100 @@ def test_silver_team_alias_map_gives_each_clan_its_own_team_id_when_alias_shares
         ).fetchall()
     )
     assert team_rows == {"arctic7xbet": 9100007, "fuzos": 9100012}
+
+
+# --- Clan name rule ----------------------------------------------------------
+# Outer whitespace goes, every inner run becomes one space, lower case. The
+# evidence key also maps NULL, blank and placeholder words to the empty key; the
+# relabel and stamping expression applies the rule and nothing else.
+
+_CLAN_NAME_CASES = [
+    # (raw, evidence key, relabel and stamping value)
+    ("Team A B", "team a b", "team a b"),
+    ("team   a  b", "team a b", "team a b"),
+    ("Team\tA", "team a", "team a"),
+    ("Team\nA", "team a", "team a"),
+    ("Team \r\n\t A", "team a", "team a"),
+    ("Team\u00a0A", "team a", "team a"),
+    ("Team\u3000\u2009A", "team a", "team a"),
+    ("  Team A  ", "team a", "team a"),
+    ("\t\nTeam A\u00a0\r", "team a", "team a"),
+    ("Team \\s A", "team \\s a", "team \\s a"),
+    ("\u0130stanbul Five", "istanbul five", "istanbul five"),
+    ("\u039f\u0394\u039f\u03a3", "\u03bf\u03b4\u03bf\u03c3", "\u03bf\u03b4\u03bf\u03c3"),
+    ("None", "", "none"),
+    ("nan", "", "nan"),
+    ("<NA>", "", "<na>"),
+    (" NULL ", "", "null"),
+    ("\tnone\n", "", "none"),
+    ("", "", ""),
+    ("   ", "", ""),
+    ("\t\n\u00a0", "", ""),
+    (None, "", None),
+]
+
+
+@pytest.mark.parametrize("raw, evidence_key, vote_name", _CLAN_NAME_CASES)
+def test_clan_name_rule_is_the_same_in_python_and_sql(raw, evidence_key, vote_name):
+    api = import_shared_identity_api()
+    con = duckdb.connect(":memory:")
+
+    row = con.execute(
+        f"SELECT {identity_clan_evidence_normalize_sql('raw')}, "
+        f"{identity_clan_name_normalize_sql('raw')} "
+        "FROM (SELECT CAST(? AS VARCHAR) AS raw)",
+        [raw],
+    ).fetchone()
+
+    assert api.normalize_clan_evidence_key(raw) == evidence_key
+    assert row == (evidence_key, vote_name)
+
+
+def test_clan_name_sql_matches_python_on_every_code_point():
+    """Each code point doubled inside a name and once after it: whitespace and
+    case mapping must agree between the two engines for all of them."""
+    api = import_shared_identity_api()
+    code_points = [cp for cp in range(1, 0x110000) if not 0xD800 <= cp <= 0xDFFF]
+    names = [f"A{chr(cp) * 2}B{chr(cp)}" for cp in code_points]
+    con = duckdb.connect(":memory:")
+    con.register("name_sweep", pa.table({"cp": code_points, "raw": names}))
+
+    rows = con.execute(
+        f"SELECT cp, raw, {identity_clan_evidence_normalize_sql('raw')}, "
+        f"{identity_clan_name_normalize_sql('raw')} FROM name_sweep"
+    ).fetchall()
+
+    mismatches = []
+    for cp, raw, evidence_key, vote_name in rows:
+        expected = api.normalize_clan_evidence_key(raw)
+        if (evidence_key, vote_name) != (expected, expected):
+            mismatches.append((hex(cp), evidence_key, vote_name, expected))
+    assert len(rows) == len(code_points)
+    assert mismatches == [], mismatches[:20]
+
+
+def test_dominant_clan_counts_whitespace_spellings_as_one_clan():
+    """Each spelling alone is below the row and share thresholds; together they
+    are the player's only clan."""
+    con = duckdb.connect(":memory:")
+    con.execute(
+        """
+CREATE TEMP TABLE spelled_kills AS
+SELECT
+    1::BIGINT AS match_id,
+    1::BIGINT AS map_partition,
+    2::BIGINT AS round_num,
+    111::BIGINT AS killer_steam_id,
+    'killer' AS killer_name,
+    CASE WHEN i <= 14 THEN 'Team Big A' ELSE ' Team  Big\tA ' END AS killer_clan_name,
+    0::BIGINT AS victim_steam_id,
+    '' AS victim_name,
+    '' AS victim_clan_name
+FROM range(1, 25) AS t(i)
+"""
+    )
+
+    grouped = collect_observed_players(con, {"kill_events": "spelled_kills"})
+
+    players = grouped[(1, 1)]
+    assert [player.clan_names for player in players] == [("Team Big A",)]

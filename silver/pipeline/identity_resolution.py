@@ -86,6 +86,8 @@ class SharedIdentityApi:
     PostgresIdentityRepository: Any
     event_role_source_table_names: Any
     normalize_clan_evidence_key: Any
+    normalize_clan_evidence_key_sql: Any
+    normalize_clan_name_sql: Any
     normalize_team_alias: Any
     normalize_team_alias_sql: Any
     select_dominant_clan_name: Any
@@ -139,6 +141,8 @@ def import_shared_identity_api(config: Optional[PipelineConfig] = None) -> Share
         PostgresIdentityRepository=module.PostgresIdentityRepository,
         event_role_source_table_names=module.event_role_source_table_names,
         normalize_clan_evidence_key=module.normalize_clan_evidence_key,
+        normalize_clan_evidence_key_sql=module.normalize_clan_evidence_key_sql,
+        normalize_clan_name_sql=module.normalize_clan_name_sql,
         normalize_team_alias=module.normalize_team_alias,
         normalize_team_alias_sql=module.normalize_team_alias_sql,
         select_dominant_clan_name=module.select_dominant_clan_name,
@@ -178,12 +182,17 @@ def identity_team_alias_normalize_sql(column_sql: str) -> str:
 def identity_clan_evidence_normalize_sql(column_sql: str) -> str:
     """DuckDB SQL equivalent of shared normalize_clan_evidence_key()."""
 
-    return (
-        "regexp_replace("
-        f"lower(trim(CAST({column_sql} AS VARCHAR))), "
-        "'\\\\s+', ' ', 'g'"
-        ")"
-    )
+    return import_shared_identity_api().normalize_clan_evidence_key_sql(column_sql)
+
+
+def identity_clan_name_normalize_sql(
+    column_sql: str, config: Optional[PipelineConfig] = None
+) -> str:
+    """DuckDB SQL of the shared clan name rule, for the relabel and stamping votes.
+
+    Unlike the evidence key, NULL stays NULL and placeholder words stay names.
+    """
+    return import_shared_identity_api(config).normalize_clan_name_sql(column_sql)
 
 
 def build_identity_repository(
