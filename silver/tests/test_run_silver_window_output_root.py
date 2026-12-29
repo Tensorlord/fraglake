@@ -1,7 +1,10 @@
-"""``docker/run_silver_window.sh``: the output prefix is the silver root of the whole run.
+"""``docker/run_silver_window.sh``: the output prefix is the silver root of the whole run, and its retries.
 
 The script runs under bash with a stub ``python`` that records every invocation and keeps a copy of
 the config it was given. The input config is the checked-in ``config_local.yaml``.
+
+Retries: a failed build is tried 8 times, a build killed by the memory limit (exit 137) is retried once, and
+no attempt leaves spill files for the next one. A stub ``sleep`` skips the wait between attempts.
 """
 
 from __future__ import annotations
@@ -24,12 +27,22 @@ SCRIPT = SILVER / "docker" / "run_silver_window.sh"
 CHECKED_IN_CONFIG = SILVER / "pipeline" / "config_local.yaml"
 SCRATCH = "s3a://test-bucket/scratch/lake-runs/smoke/silver"
 
+# With STUB_EXIT_CODES (one code per call) the stub also acts as a build: it lists what it finds under the
+# spill directory, leaves spill files in the directory it was given and ends with the call's code.
 STUB_PYTHON = """#!/bin/sh
 echo "$*" >> "$STUB_DIR/calls.txt"
+spill=""
 while [ $# -gt 0 ]; do
     if [ "$1" = "--config" ]; then cp "$2" "$STUB_DIR/config.yaml"; fi
+    if [ "$1" = "--duckdb-temp-directory" ]; then spill="$2"; fi
     shift
 done
+[ -n "${STUB_EXIT_CODES:-}" ] || exit 0
+find "$DUCKDB_TEMP_DIRECTORY" -type f >> "$STUB_DIR/found.txt"
+mkdir -p "$spill/window-sources-x"
+echo rows > "$spill/window-sources-x/rows.parquet"
+echo rows > "$spill/duckdb_temp_storage-0.tmp"
+exit "$(echo "$STUB_EXIT_CODES" | cut -d' ' -f"$(wc -l < "$STUB_DIR/calls.txt" | tr -d ' ')")"
 """
 
 
@@ -38,6 +51,9 @@ def run_script(tmp_path, config=CHECKED_IN_CONFIG, **overrides):
     stub.parent.mkdir()
     stub.write_text(STUB_PYTHON)
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    sleep = stub.parent / "sleep"
+    sleep.write_text("#!/bin/sh\n")
+    sleep.chmod(sleep.stat().st_mode | stat.S_IXUSR)
     config_copy = tmp_path / "input_config.yaml"
     shutil.copy(config, config_copy)
     env = {
@@ -150,3 +166,39 @@ def test_without_a_window_copy_directory_the_runner_keeps_none(tmp_path):
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "--window-copy-directory" not in calls[0]
+
+
+KILLED, FAILED, OK = "137", "1", "0"
+
+
+@pytest.mark.parametrize(
+    "codes, attempts, succeeds",
+    [
+        pytest.param([KILLED] * 8, 2, False, id="killed-twice"),
+        pytest.param([KILLED, OK], 2, True, id="killed-once-then-built"),
+        pytest.param([FAILED, KILLED, FAILED, KILLED, OK], 4, False, id="second-kill-after-other-failures"),
+        pytest.param([FAILED] * 8, 8, False, id="other-failures"),
+        pytest.param([FAILED] * 7 + [OK], 8, True, id="built-on-the-last-attempt"),
+    ],
+)
+def test_a_build_killed_by_the_memory_limit_is_retried_once(tmp_path, codes, attempts, succeeds):
+    result, calls = run_script(tmp_path, STUB_EXIT_CODES=" ".join(codes))
+
+    assert len(calls) == attempts
+    assert (result.returncode == 0) is succeeds, result.stdout + result.stderr
+    assert ("SILVER_RUN_FAILED" in result.stdout) is not succeeds
+
+
+def test_no_attempt_leaves_spill_files_and_other_files_stay(tmp_path):
+    # The spill directory of a lake run is shared with its gold step.
+    other = tmp_path / "spill" / "other.tmp"
+    other.parent.mkdir()
+    other.write_text("not this run's")
+
+    result, calls = run_script(tmp_path, STUB_EXIT_CODES=" ".join([KILLED, FAILED, OK]))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(calls) == 3
+    # What each attempt found under the spill directory before it wrote: never a file of an earlier one.
+    assert (tmp_path / "found.txt").read_text().splitlines() == [str(other)] * 3
+    assert sorted(path.name for path in other.parent.iterdir()) == ["other.tmp"]

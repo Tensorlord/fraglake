@@ -6,6 +6,7 @@ Two modes, both without any write to the lake:
 
 ``incremental`` (scheduled runs)
     A date is selected when
+      * a window run recorded it and did not finish (``unfinished_windows``), or
       * bronze holds a map for it that was ingested on or after the day silver
         last built that date (a late demo, a re-landed map), or
       * silver holds a map for the date that bronze no longer has under that
@@ -18,6 +19,12 @@ Two modes, both without any write to the lake:
 
 ``backfill`` (operator run)
     The incremental selection plus every bronze date silver has no rows for.
+
+Unfinished window runs: a window run records the dates of its window in ``unfinished_window_dates`` under its
+output prefix before anything else and removes them when every commit and every step after the commits
+succeeded. Both modes select the recorded dates of the compared prefix, whatever bronze and silver hold for
+them. Not recorded, and so not selected for that reason: the dates of a window that never started (the later
+windows after a failed one, a refused start) and of a run that died before it wrote its record.
 
 ``ingest_date`` is a calendar date, so "newer" means ``ingest_date >= the date
 of the last silver build``: a demo landed later on the build day cannot be
@@ -184,13 +191,15 @@ def select_dates(
     date_to: Optional[date] = None,
     latest_build_anywhere: Optional[Callable[[], Optional[date]]] = None,
     deferred: Sequence[DeferredMap] = (),
+    unfinished: Iterable[date] = (),
 ) -> List[date]:
     """Return the sorted match_dates to process (pure function).
 
     ``latest_build_anywhere`` returns the day of the latest silver build over the whole table. Pass it when
     ``silver`` holds only the requested date range; it is called at most once, and only when a bronze date silver
     never built has to be compared with it. Without it, the latest build is taken from ``silver`` and
-    ``deferred``. ``deferred`` are the judged maps of ``deferred_match_maps``.
+    ``deferred``. ``deferred`` are the judged maps of ``deferred_match_maps``. ``unfinished`` are the dates
+    recorded by window runs that did not finish.
     """
     if mode not in MODES:
         raise ValueError(f"Unknown selection mode {mode!r}; expected one of {MODES}")
@@ -207,6 +216,7 @@ def select_dates(
 
     silver = _with_deferred(silver, deferred)
     selected = {day for _, day in released_matches(bronze, deferred, date_from, date_to)}
+    selected.update(day for day in unfinished if not _outside(day, date_from, date_to))
 
     for day in set(bronze) | set(silver):
         if _outside(day, date_from, date_to):
@@ -600,6 +610,28 @@ def read_latest_deferral(
     return _day_of_epoch_us(row[0]) if row and row[0] is not None else None
 
 
+def read_unfinished_dates(
+    con,
+    table_path: str,
+    storage_options: Optional[Dict[str, str]] = None,
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = None,
+) -> List[date]:
+    """The sorted match_dates of ``unfinished_window_dates`` within the date range (empty for a missing table)."""
+    if not _table_exists(table_path, storage_options):
+        return []
+    rows = con.execute(
+        f"""
+        SELECT DISTINCT match_date
+        FROM delta_scan('{_sql_quote(table_path)}')
+        WHERE match_date IS NOT NULL
+        {_match_date_filter(date_from, date_to)}
+        ORDER BY 1
+        """
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
 def deferred_maps(rows: Sequence[Mapping[str, Any]], verdicts: Mapping[MapKey, Any]) -> List[DeferredMap]:
     """The rows of ``read_deferred_rows`` with their verdict of ``judge_stored_maps``."""
     return [
@@ -662,6 +694,7 @@ def _load_runtime_modules():
             "duckdb_runner",
             "identity_resolution",
             "match_deferral",
+            "unfinished_windows",
         )
     )
 
@@ -674,7 +707,9 @@ def main(argv: Optional[List[str]] = None, *, environ: Optional[Mapping[str, str
     args = build_argument_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
 
-    config_loader, base_pipeline, duckdb_runner, identity, match_deferral = _load_runtime_modules()
+    config_loader, base_pipeline, duckdb_runner, identity, match_deferral, unfinished_windows = (
+        _load_runtime_modules()
+    )
     load_config = config_loader.load_config
     _normalize_s3_path = base_pipeline._normalize_s3_path
     create_duckdb_connection = duckdb_runner.create_duckdb_connection
@@ -708,6 +743,9 @@ def main(argv: Optional[List[str]] = None, *, environ: Optional[Mapping[str, str
     deferred_path = _normalize_s3_path(
         silver_base.rstrip("/") + f"/{match_deferral.DEFERRED_MATCH_MAPS_TABLE}/"
     )
+    unfinished_path = _normalize_s3_path(
+        silver_base.rstrip("/") + f"/{unfinished_windows.UNFINISHED_DATES_TABLE}/"
+    )
 
     con = create_duckdb_connection(
         settings,
@@ -722,6 +760,7 @@ def main(argv: Optional[List[str]] = None, *, environ: Optional[Mapping[str, str
         rows = read_deferred_rows(con, deferred_path, storage_options, date_from, date_to)
         verdicts = match_deferral.judge_stored_maps(rows, repository, identity.import_shared_identity_api(config))
         deferred = deferred_maps(rows, verdicts)
+    unfinished = read_unfinished_dates(con, unfinished_path, storage_options, date_from, date_to)
 
     @functools.lru_cache(maxsize=None)
     def latest_deferral() -> Optional[date]:
@@ -772,12 +811,13 @@ def main(argv: Optional[List[str]] = None, *, environ: Optional[Mapping[str, str
         date_to,
         latest_build_anywhere=latest_build_of_the_table if bounded or from_metadata else None,
         deferred=deferred,
+        unfinished=unfinished,
     )
     ranges = to_ranges(days)
     logger.info(
-        "Window selection (%s): %d bronze dates, %d silver dates, %d deferred maps, %d released matches "
-        "-> %d dates in %d range(s)",
-        args.mode, len(bronze), len(silver), len(deferred), len(released), len(days), len(ranges),
+        "Window selection (%s): %d bronze dates, %d silver dates, %d deferred maps, %d released matches, "
+        "%d unfinished dates -> %d dates in %d range(s)",
+        args.mode, len(bronze), len(silver), len(deferred), len(released), len(unfinished), len(days), len(ranges),
     )
     payload = {
         "mode": args.mode,

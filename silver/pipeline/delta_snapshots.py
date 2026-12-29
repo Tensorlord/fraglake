@@ -17,12 +17,16 @@ In a window run ``write_deltalake`` also holds every overwrite of a ``match_date
 table to the dates of the run. Windows of other dates may run at the same time, so a table that
 did not exist when a writer looked can exist when it writes: without a predicate that write would
 replace the other run's dates.
+
+A run also makes every delta-rs write of its process one stream (``limit_delta_writes_to_one_stream``), so that
+the memory of a write does not grow with the rows of the window.
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Any, Dict, FrozenSet, Iterator, Optional, Sequence, Tuple
@@ -167,6 +171,34 @@ def table_exists(table_path: str, storage_options: Optional[Dict[str, str]] = No
     if registered_table(table_path) is not None:
         return True
     return DeltaTable.is_deltatable(table_path, storage_options=storage_options)
+
+
+def limit_delta_writes_to_one_stream() -> None:
+    """Have every delta-rs write of this process run as one stream. Call it before any other use of delta-rs.
+
+    delta-rs plans a write with one stream per CPU, and for a partitioned table it then hashes the rows by partition
+    value into that many writers. The queues between the two have no limit, and the producer is stopped only while
+    every one of them holds rows, which dates that arrive one after another never give: rows that are read faster
+    than they are encoded pile up in memory. With one stream there is no such step and the writer holds the reader
+    back.
+
+    The number of CPUs is read once per process, from the thread that creates the first query session of delta-rs (a
+    write does, opening or creating a table does not), and every later plan uses it. So this creates that session
+    while the calling thread is held to one CPU. Narrowing the CPUs around a later write changes nothing. No thread
+    is started here: delta-rs starts its threads later, with every CPU, and the writes of different tables still run
+    side by side. No effect where the CPUs of a thread cannot be set (Windows, macOS), or in a process whose delta-rs
+    has created a session already.
+    """
+    if not hasattr(os, "sched_setaffinity"):
+        return
+    from deltalake import QueryBuilder
+
+    cpus = os.sched_getaffinity(0)
+    os.sched_setaffinity(0, {min(cpus)})
+    try:
+        QueryBuilder()
+    finally:
+        os.sched_setaffinity(0, cpus)
 
 
 def write_deltalake(table_or_uri, data, **kwargs):

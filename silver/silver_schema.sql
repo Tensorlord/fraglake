@@ -803,3 +803,13 @@ CREATE TABLE main.silver.deferred_match_history (
   blocking_players ARRAY<STRUCT<steam_id_64: BIGINT, names: ARRAY<STRING>, reason: STRING>>)
 USING delta
 LOCATION 's3://example-legacy-lake-bucket/silver/deferred_match_history'
+
+-- Dates of window runs that have not finished (pipeline/unfinished_windows.py): a run records its dates before
+-- anything else and removes them when it has finished; the date selection takes what is left. run_id is the run
+-- that recorded the row.
+CREATE TABLE main.silver.unfinished_window_dates (
+  match_date DATE,
+  run_id STRING)
+USING delta
+PARTITIONED BY (match_date)
+LOCATION 's3://example-legacy-lake-bucket/silver/unfinished_window_dates'

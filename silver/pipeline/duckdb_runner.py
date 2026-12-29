@@ -12,7 +12,7 @@ Or directly:
 
 Dependencies:
     duckdb >= 0.10
-    deltalake >= 0.17
+    deltalake >= 1.5.1
     pyarrow >= 14
 """
 
@@ -39,12 +39,20 @@ from cs_platform_common.lake_access import connect as connect_lake
 from cs_platform_common.lake_access import storage_options as lake_storage_options
 
 from .config_loader import load_config
-from .duckdb_base_pipeline import STEAM_ID_AUTHORITY_LAYERS, STEAM_ID_AUTHORITY_SOURCE_SPECS
-from .delta_snapshots import run_with_open_tables
+from .duckdb_base_pipeline import (
+    STEAM_ID_AUTHORITY_LAYERS,
+    STEAM_ID_AUTHORITY_SOURCE_SPECS,
+    _normalize_s3_path,
+    _resolve_output_path,
+)
+from .delta_snapshots import limit_delta_writes_to_one_stream, run_with_open_tables
 from .demo_team_names import fill_demo_team_names
 from .duckdb_entity_pipelines import DUCKDB_PIPELINE_REGISTRY
 from .identity_resolution import initialize_duckdb_identity_resolution
+from .retry_utils import retry_with_backoff
 from .run_outputs import RunOutputs, open_run_outputs
+from .unfinished_windows import UNFINISHED_DATES_TABLE, UnfinishedWindow
+from .window_selection import BRONZE_TABLE, read_bronze_files
 from .window_sources import open_window_sources
 
 logger = logging.getLogger(__name__)
@@ -241,6 +249,12 @@ def _commit_outputs(outputs: RunOutputs, results: Dict[str, dict]) -> None:
             result.update(status="failed", error=str(failure.error))
 
 
+def _bronze_dates(config, storage_options: Optional[Dict[str, str]]) -> Iterable[date]:
+    """The match_dates of the bronze table the window selection reads, from its log (no data file is read)."""
+    path = _normalize_s3_path(config.get_bronze_table_path(BRONZE_TABLE))
+    return retry_with_backoff()(read_bronze_files)(path, storage_options) or {}
+
+
 def _parse_iso_date(value: Optional[str], field_name: str) -> Optional[str]:
     if value is None:
         return None
@@ -401,6 +415,9 @@ def run_pipeline_duckdb(
     Returns:
         Dict mapping entity name → ``{"status": "success"|"failed", "stats": ...}``.
     """
+    # First of all: the memory of the run's writes is bounded only if this precedes every other use of delta-rs.
+    limit_delta_writes_to_one_stream()
+
     logger.info("=" * 80)
     logger.info("CS2 BRONZE-TO-SILVER PIPELINE - DuckDB ENGINE")
     logger.info("=" * 80)
@@ -463,6 +480,20 @@ def run_pipeline_duckdb(
         if name in layer_of:
             logger.info("    %s reads the %s authority", name, layer)
 
+    storage_options = lake_storage_options(settings, allow_unsafe_rename=False)
+
+    # Before anything that can fail or get the process killed: a window run records its dates, so that the window
+    # selection takes them again unless the run finishes.
+    unfinished = None
+    if write_output and (start_date or end_date) and entity_names:
+        unfinished = UnfinishedWindow(
+            _resolve_output_path(config, UNFINISHED_DATES_TABLE, output_path=output_path),
+            match_date_start=start_date,
+            match_date_end=end_date,
+            storage_options=storage_options,
+        )
+        unfinished.record(lambda: _bronze_dates(config, storage_options))
+
     # Create DuckDB connection (shared across all entities)
     con = create_duckdb_connection(
         settings,
@@ -472,8 +503,6 @@ def run_pipeline_duckdb(
     )
 
     results: Dict[str, dict] = {}
-
-    storage_options = lake_storage_options(settings, allow_unsafe_rename=False)
 
     with contextlib.ExitStack() as run_stack:
         # The entities hand their rows to the run's outputs; the tables are committed after the last one.
@@ -639,6 +668,9 @@ def run_pipeline_duckdb(
 
         if write_output:
             _commit_outputs(outputs, results)
+            # Every commit and every step after them succeeded: the dates are built.
+            if unfinished is not None and all(result["status"] == "success" for result in results.values()):
+                unfinished.clear(every_run=set(enabled_entities) <= set(entity_names))
 
     # Summary
     logger.info("=" * 80)

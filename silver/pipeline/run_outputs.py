@@ -33,6 +33,10 @@ copies too (``window_copy_paths``).
 Every overwrite goes through ``delta_snapshots.write_deltalake`` with the window as its predicate, also for a
 table that does not exist yet: runs of other windows write the same tables and may create one in between. A commit
 that creates a table gives it the properties of ``delta_table_properties.yaml``.
+
+The rows of a commit, and of its local copy, are streamed from the held files. A run writes them as one stream
+(``delta_snapshots.limit_delta_writes_to_one_stream``): the memory of the commits does not grow with the rows of the
+window.
 """
 
 from __future__ import annotations
@@ -68,7 +72,8 @@ RowFilter = Callable[[pa.RecordBatch], pa.Array]
 # A commit is a chain of requests to the object store, so the commits of different tables overlap.
 _COMMIT_WORKERS = 8
 # Rows per batch streamed from the held files into a commit, and batches read ahead of the writer: together with
-# the number of concurrent commits they bound the memory of the commit phase.
+# the number of concurrent commits they bound what the readers of the commit phase hold. What is read and not yet
+# written is bounded by ``delta_snapshots.limit_delta_writes_to_one_stream``.
 _COMMIT_BATCH_ROWS = 65_536
 _COMMIT_BATCH_READAHEAD = 2
 
@@ -235,6 +240,8 @@ class OutputTable:
             batch_size=_COMMIT_BATCH_ROWS,
             batch_readahead=_COMMIT_BATCH_READAHEAD,
             fragment_readahead=1,
+            # Pre-buffering holds the compressed columns of a whole held file, which can be a whole day of a table.
+            fragment_scan_options=ds.ParquetFragmentScanOptions(pre_buffer=False),
         ).to_reader()
 
     def relation_sql(self) -> str:
