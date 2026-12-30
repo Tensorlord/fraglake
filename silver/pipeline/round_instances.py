@@ -120,6 +120,9 @@ _SOURCE_COLUMNS: Dict[str, Tuple[str, ...]] = {
 class RegistryStatus:
     ready: bool
     reason: Optional[str] = None
+    # Bronze sources a ready registry was built without (unreadable, or lacking a column it reads):
+    # its restore cuts, labels or round-1 repair are then weaker.
+    unread_sources: Tuple[str, ...] = ()
 
 
 def placement_for(entity_name: str) -> Optional[str]:
@@ -205,9 +208,9 @@ def ensure_registry(
     ``relation_for`` names the run's own copy of the window's rows of a bronze table (None: scan the lake).
     """
     if _relation_exists(con, INSTANCES_TABLE) and _relation_exists(con, _SIGNATURE_TABLE):
-        existing = con.execute(f"SELECT signature FROM {_SIGNATURE_TABLE}").fetchone()
+        existing = con.execute(f"SELECT signature, unread_sources FROM {_SIGNATURE_TABLE}").fetchone()
         if existing and existing[0] == signature:
-            return RegistryStatus(True)
+            return RegistryStatus(True, unread_sources=tuple(filter(None, existing[1].split(","))))
 
     round_events_path = bronze_paths["round_events"]
     if not scan_available(round_events_path):
@@ -220,6 +223,9 @@ def ensure_registry(
     re_cols = cols.get("round_events")
     if not re_cols or not set(_SOURCE_COLUMNS["round_events"]) <= re_cols:
         return RegistryStatus(False, "bronze_round_events_unavailable")
+    unread = tuple(
+        name for name, needed in _SOURCE_COLUMNS.items() if not set(needed) <= (cols.get(name) or set())
+    )
     has_scores = {"ct_score", "t_score"} <= re_cols
     for table in (INSTANCES_TABLE, MAPS_TABLE, _SIGNATURE_TABLE, EVENT_INDEX_TABLE, "_ri_rows", "_ri_relabelled", "_ri_empty_rows", "_ri_round_one"):
         con.execute(f"DROP TABLE IF EXISTS {table}")
@@ -517,8 +523,11 @@ FROM classified
     )
     for temp in ("_ri_decided", "_ri_labels", "_ri_cuts", "_ri_base", "_ri_rows", "_ri_relabelled", "_ri_empty_rows", "_ri_round_one"):
         con.execute(f"DROP TABLE IF EXISTS {temp}")
-    con.execute(f"CREATE TEMP TABLE {_SIGNATURE_TABLE} AS SELECT '{_quote(signature)}' AS signature")
-    return RegistryStatus(True)
+    con.execute(
+        f"CREATE TEMP TABLE {_SIGNATURE_TABLE} AS "
+        f"SELECT '{_quote(signature)}' AS signature, '{','.join(unread)}' AS unread_sources"
+    )
+    return RegistryStatus(True, unread_sources=unread)
 
 
 def ensure_event_index_map(

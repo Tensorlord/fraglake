@@ -154,7 +154,8 @@ released matches), the boundary-row guard with its accepted maps, the non-player
 bronze days, the per-entity SteamID authority layers of one window run (the authority source built first),
 the single read of the window's bronze tables into the run (`window_sources`), and the per-day computation of
 `player_states`, `economy_events` and `player_event_states`; also the lookup of the pipeline package from a
-checkout (team stamping, identity resolution, map name repair, local runner) and the flash events config.
+checkout (team stamping, identity resolution, map name repair, local runner) and the flash events config; also the
+run's registry preflight and the SteamID authority name lookups.
 Libraries: the `pip install` line of `silver/docker/Dockerfile` (the silver run image),
 plus pytest and `common`, which the image takes from the mounted source.
 
@@ -189,7 +190,9 @@ python -m pytest -q -rs \
   silver/tests/test_local_runner_readiness.py \
   silver/tests/test_flash_events.py \
   silver/tests/test_demo_team_names.py \
-  silver/tests/test_clan_relabel.py
+  silver/tests/test_clan_relabel.py \
+  silver/tests/test_run_registry_preflight.py \
+  silver/tests/test_steam_id_authority_lookups.py
 ```
 
 ### 9. Pipeline unit tests (no workflow; image `apache/airflow:3.0.2`, working directory `pipeline`)

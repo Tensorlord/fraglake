@@ -136,6 +136,16 @@ repairs every other entity from it. [`docker/run_silver_window.sh`](docker/run_s
 because the verdicts read the silver output of every event entity. If the authority source entity fails, the
 entities that read it are skipped and the run exits non-zero.
 
+### Registries before the first write
+
+A run that writes a date window builds its run-wide registries before its first entity and fails, writing no
+silver table, when one cannot be built in full: the round instances (from bronze `round_events`, `event_index`,
+`freeze_time_changed_events` and `kill_events`) with their event-index map, the round numbering and, with clan
+cleaning on, the clan majority over every table that votes and the team side evidence. Without this an entity
+goes on with a weaker rule and the dates count as built. The failed run's dates stay recorded, so the window
+selection takes them again. So a lake needs all these bronze tables to build silver windows. Runs that write
+nothing or have no date window keep the weaker rules.
+
 ## Identity: where a player is decided
 
 Identity resolution (`pipeline/identity_resolution.py` plus the shared resolver under the root `pipeline/`
