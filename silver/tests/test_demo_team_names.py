@@ -672,6 +672,8 @@ class _Run:
             identity_resolution, "build_identity_repository", lambda _config, **_: (repository, {})
         )
         monkeypatch.setattr(runner, "create_duckdb_connection", lambda *a, **k: duckdb.connect(":memory:"))
+        # The bronze of these maps lacks tables the run's registries read.
+        monkeypatch.setattr(runner, "_require_run_registries", lambda **kwargs: None)
 
     def __call__(self, window: Optional[str] = WINDOW) -> Dict[str, dict]:
         results = runner.run_pipeline_duckdb(

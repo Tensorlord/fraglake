@@ -752,6 +752,12 @@ def test_a_bronze_table_not_partitioned_by_match_date_is_compared_by_a_full_read
 # Window runs own their dates (seam 1: real runner on tiny local Delta tables)
 # ---------------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def _no_registry_preflight(monkeypatch):
+    """The window runs here land round_events only, too little bronze for the run's registries."""
+    monkeypatch.setattr(runner, "_require_run_registries", lambda **kwargs: None)
+
+
 @pytest.fixture
 def local_config(tmp_path) -> str:
     """config_local.yaml pointed at tmp bronze, with identity and name repair off."""

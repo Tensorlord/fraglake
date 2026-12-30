@@ -51,6 +51,7 @@ from .round_numbering import (
 from .run_options import RunOptions
 from .run_outputs import OutputTable, Replace, RunOutputs, open_run_outputs
 from .window_sources import WindowSourceTable
+from . import steam_id_authority_lookups
 from .steam_id_map_repair import register_map_steam_id_repair_lookup
 from .identity_resolution import (
     PLAYER_IDENTITY_MAP_TABLE,
@@ -294,6 +295,10 @@ def _resolve_output_path(
             f"No silver_base_path configured and no output_path given for {ename}"
         )
     return _normalize_s3_path(configured)
+
+
+class RunRegistryError(RuntimeError):
+    """A registry that the silver rows of a run depend on cannot be built in full."""
 
 
 # ---------------------------------------------------------------------------
@@ -810,100 +815,12 @@ LEFT JOIN {window_lookup_relation} AS window_repair
                     ),
                 }
             else:
-                unique_lookup_relation = self._shared_relation_name("authoritative_unique_lookup")
-                ambiguous_lookup_relation = self._shared_relation_name("authoritative_ambiguous_lookup")
-                unique_name_relation = self._shared_relation_name("authoritative_unique_name_steam")
-                ambiguous_name_relation = self._shared_relation_name("authoritative_ambiguous_name_steam")
-
-                self._replace_temp_table(
-                    unique_lookup_relation,
-                    f"""
-SELECT
-    match_id,
-    map_partition,
-    match_date,
-    player_name,
-    clan_name,
-    MAX(steam_id_64) AS steam_id_64
-FROM {authoritative_view}
-WHERE match_id IS NOT NULL
-  AND map_partition IS NOT NULL
-  AND match_date IS NOT NULL
-  AND player_name IS NOT NULL
-  AND clan_name IS NOT NULL
-  AND steam_id_64 IS NOT NULL
-  AND steam_id_64 > 0
-GROUP BY 1, 2, 3, 4, 5
-HAVING COUNT(DISTINCT steam_id_64) = 1
-""".strip(),
-                )
-                self._replace_temp_table(
-                    ambiguous_lookup_relation,
-                    f"""
-SELECT
-    match_id,
-    map_partition,
-    match_date,
-    player_name,
-    clan_name,
-    TRUE AS _authoritative_ambiguous
-FROM {authoritative_view}
-WHERE match_id IS NOT NULL
-  AND map_partition IS NOT NULL
-  AND match_date IS NOT NULL
-  AND player_name IS NOT NULL
-  AND clan_name IS NOT NULL
-  AND steam_id_64 IS NOT NULL
-  AND steam_id_64 > 0
-GROUP BY 1, 2, 3, 4, 5
-HAVING COUNT(DISTINCT steam_id_64) <> 1
-""".strip(),
-                )
-                self._replace_temp_table(
-                    unique_name_relation,
-                    f"""
-SELECT
-    match_id,
-    map_partition,
-    match_date,
-    player_name,
-    MAX(steam_id_64) AS steam_id_64
-FROM {authoritative_view}
-WHERE match_id IS NOT NULL
-  AND map_partition IS NOT NULL
-  AND match_date IS NOT NULL
-  AND player_name IS NOT NULL
-  AND steam_id_64 IS NOT NULL
-  AND steam_id_64 > 0
-GROUP BY 1, 2, 3, 4
-HAVING COUNT(DISTINCT steam_id_64) = 1
-""".strip(),
-                )
-                self._replace_temp_table(
-                    ambiguous_name_relation,
-                    f"""
-SELECT
-    match_id,
-    map_partition,
-    match_date,
-    player_name,
-    TRUE AS _name_steam_ambiguous
-FROM {authoritative_view}
-WHERE match_id IS NOT NULL
-  AND map_partition IS NOT NULL
-  AND match_date IS NOT NULL
-  AND player_name IS NOT NULL
-  AND steam_id_64 IS NOT NULL
-  AND steam_id_64 > 0
-GROUP BY 1, 2, 3, 4
-HAVING COUNT(DISTINCT steam_id_64) <> 1
-""".strip(),
-                )
+                lookup_relations: Dict[str, str] = {}
+                for lookup_name, lookup_sql in steam_id_authority_lookups.lookup_queries(authoritative_view).items():
+                    lookup_relations[lookup_name] = self._shared_relation_name(f"authoritative_{lookup_name}")
+                    self._replace_temp_table(lookup_relations[lookup_name], lookup_sql)
                 self._shared_authoritative_relations = {
-                    "unique_lookup": unique_lookup_relation,
-                    "ambiguous_lookup": ambiguous_lookup_relation,
-                    "unique_name_steam": unique_name_relation,
-                    "ambiguous_name_steam": ambiguous_name_relation,
+                    **lookup_relations,
                     **self._register_steam_id_map_repair_lookups(authoritative_view),
                 }
 
@@ -1569,6 +1486,52 @@ WHERE {side_filter}
             logger.warning("team side evidence could not be built: %s", exc)
             return team_side_evidence.EvidenceStatus(False, f"build_failed: {exc}")
 
+    def require_run_registries(self) -> None:
+        """Build the run-global registries now; raise ``RunRegistryError`` when one is missing or partial.
+
+        A transform that meets such a registry logs a warning and goes on with a weaker rule, so a run
+        that must not write such rows calls this before its first entity. The entities then reuse what
+        was built here. Built: the round instances from all their bronze sources, their event-index
+        map, the round numbering and, with clan cleaning on, the clan majority over every voting table
+        and the team side evidence. Call it on a pipeline whose table has round numbers.
+        """
+        instances = self._ensure_round_instance_registry()
+        if not instances.ready:
+            raise RunRegistryError(f"round instances: {instances.reason}")
+        if instances.unread_sources:
+            raise RunRegistryError(
+                "round instances: bronze unreadable or missing columns: " + ", ".join(instances.unread_sources)
+            )
+        event_index = self._ensure_event_index_map()
+        if not event_index.ready:
+            raise RunRegistryError(f"round instances: {event_index.reason}")
+
+        self._ensure_round_numbering_tables()
+        if self._round_numbering_status != "ready":
+            reason = self.stats.get("round_numbering", {}).get("reason", self._round_numbering_status)
+            raise RunRegistryError(f"round numbering: {reason}")
+
+        if not (self.config.data_quality.clan_name_cleaning or {}).get("enabled"):
+            return
+        clans = self._ensure_clan_majority_registry()
+        without_votes = sorted(set(CLAN_CLEANING_PLAYER_COLUMNS) - set(clans.entities))
+        if without_votes:
+            reasons = "; ".join(f"{name}: {why}" for name, why in sorted(clans.skipped.items()))
+            raise RunRegistryError(
+                f"clan majority: no votes of {', '.join(without_votes)} ({reasons or clans.reason})"
+            )
+        evidence = self._ensure_team_side_evidence()
+        if not evidence.ready:
+            raise RunRegistryError(f"team side evidence: {evidence.reason}")
+        logger.info(
+            "Run registries built: clan majority of %d players on %d maps (%.1fs), side evidence %d rows (%.1fs)",
+            clans.players,
+            clans.maps,
+            clans.build_seconds,
+            evidence.rows,
+            evidence.build_seconds,
+        )
+
     def _get_source_projection_exprs(self, source_columns: List[str]) -> Optional[List[str]]:
         return None
 
@@ -1862,13 +1825,7 @@ WHERE {side_filter}
                 relation_for=self._window_source_relation,
             )
             if status.ready and round_instances.placement_for(self.entity_name) == "event_index":
-                status = round_instances.ensure_event_index_map(
-                    self.con,
-                    event_index_path=bronze_paths["event_index"],
-                    date_where=date_where,
-                    signature=self._round_instance_signature(),
-                    relation_for=self._window_source_relation,
-                )
+                status = self._ensure_event_index_map()
         except Exception as exc:
             logger.warning("round-instance registry could not be built: %s", exc)
             status = round_instances.RegistryStatus(False, f"build_failed: {exc}")
@@ -1881,6 +1838,16 @@ WHERE {side_filter}
             )
             self.stats["round_instances"] = {"enabled": False, "reason": status.reason}
         return status
+
+    def _ensure_event_index_map(self) -> round_instances.RegistryStatus:
+        """The part of the round-instance registry that places rows by their event id."""
+        return round_instances.ensure_event_index_map(
+            self.con,
+            event_index_path=self._normalize_path(self.config.get_bronze_table_path("event_index")),
+            date_where=self._build_date_window_where_sql() if self._has_date_window() else "",
+            signature=self._round_instance_signature(),
+            relation_for=self._window_source_relation,
+        )
 
     def _record_round_instance_statistics(self, ctes: List[str], classified_relation: str) -> None:
         stats = self.stats.setdefault(
@@ -2871,99 +2838,16 @@ FROM {source_relation}
                 }
 
                 if shared_authoritative:
-                    map_repair_relations = {
-                        "map_lookup": self._shared_authoritative_relations["map_lookup"],
-                        "window_lookup": self._shared_authoritative_relations["window_lookup"],
-                    }
+                    lookup_relations = self._shared_authoritative_relations
                 else:
-                    map_repair_relations = self._register_steam_id_map_repair_lookups(
-                        authoritative_view
-                    )
+                    queries = steam_id_authority_lookups.lookup_queries(authoritative_view)
+                    lookup_relations = {
+                        **{lookup_name: f"_authoritative_{lookup_name}" for lookup_name in queries},
+                        **self._register_steam_id_map_repair_lookups(authoritative_view),
+                    }
                     ctes.extend(
-                        [
-                            f"""_authoritative_player_states AS (
-    SELECT DISTINCT
-        match_id,
-        map_partition,
-        match_date,
-        player_name,
-        clan_name,
-        steam_id_64
-    FROM {authoritative_view}
-    WHERE match_id IS NOT NULL
-      AND map_partition IS NOT NULL
-      AND match_date IS NOT NULL
-      AND player_name IS NOT NULL
-      AND clan_name IS NOT NULL
-      AND steam_id_64 IS NOT NULL
-      AND steam_id_64 > 0
-)""",
-                        """_authoritative_full_key_counts AS (
-    SELECT
-        match_id,
-        map_partition,
-        match_date,
-        player_name,
-        clan_name,
-        COUNT(DISTINCT steam_id_64) AS _steam_id_candidate_count,
-        MAX(steam_id_64) AS _authoritative_steam_id
-    FROM _authoritative_player_states
-    GROUP BY 1, 2, 3, 4, 5
-)""",
-                        """_authoritative_unique_lookup AS (
-    SELECT
-        match_id,
-        map_partition,
-        match_date,
-        player_name,
-        clan_name,
-        _authoritative_steam_id AS steam_id_64
-    FROM _authoritative_full_key_counts
-    WHERE _steam_id_candidate_count = 1
-)""",
-                        """_authoritative_ambiguous_lookup AS (
-    SELECT
-        match_id,
-        map_partition,
-        match_date,
-        player_name,
-        clan_name,
-        TRUE AS _authoritative_ambiguous
-    FROM _authoritative_full_key_counts
-    WHERE _steam_id_candidate_count <> 1
-)""",
-                        """_authoritative_name_steam_counts AS (
-    SELECT
-        match_id,
-        map_partition,
-        match_date,
-        player_name,
-        COUNT(DISTINCT steam_id_64) AS _steam_candidate_count,
-        MAX(steam_id_64) AS _resolved_steam_id
-    FROM _authoritative_player_states
-    GROUP BY 1, 2, 3, 4
-)""",
-                        """_authoritative_unique_name_steam AS (
-    SELECT
-        match_id,
-        map_partition,
-        match_date,
-        player_name,
-        _resolved_steam_id AS steam_id_64
-    FROM _authoritative_name_steam_counts
-    WHERE _steam_candidate_count = 1
-)""",
-                        """_authoritative_ambiguous_name_steam AS (
-    SELECT
-        match_id,
-        map_partition,
-        match_date,
-        player_name,
-        TRUE AS _name_steam_ambiguous
-    FROM _authoritative_name_steam_counts
-    WHERE _steam_candidate_count <> 1
-)""",
-                        ]
+                        f"{lookup_relations[lookup_name]} AS (\n{lookup_sql}\n)"
+                        for lookup_name, lookup_sql in queries.items()
                     )
 
                 for spec in STEAM_ID_REPAIR_SPECS.get(self.entity_name, []):
@@ -3012,14 +2896,14 @@ FROM {source_relation}
                     ambiguous_expr = "name_amb._name_steam_ambiguous = TRUE" if resolve_name_steam else "amb_lookup._authoritative_ambiguous = TRUE"
                     authoritative_select_expr = "lookup.steam_id_64"
                     lookup_join_sql = f"""
-    LEFT JOIN {self._shared_authoritative_relations.get('unique_lookup', '_authoritative_unique_lookup')} AS lookup
+    LEFT JOIN {lookup_relations['unique_lookup']} AS lookup
         ON src.match_id = lookup.match_id
        AND src.map_partition = lookup.map_partition
        AND src.match_date = lookup.match_date
        AND src.{name_col} = lookup.player_name
        AND src.{clan_col} = lookup.clan_name"""
                     ambiguous_lookup_join_sql = f"""
-    LEFT JOIN {self._shared_authoritative_relations.get('ambiguous_lookup', '_authoritative_ambiguous_lookup')} AS amb_lookup
+    LEFT JOIN {lookup_relations['ambiguous_lookup']} AS amb_lookup
         ON src.match_id = amb_lookup.match_id
        AND src.map_partition = amb_lookup.map_partition
        AND src.match_date = amb_lookup.match_date
@@ -3030,13 +2914,13 @@ FROM {source_relation}
                     name_amb_join = ""
                     if resolve_name_steam:
                         name_lookup_join = f"""
-    LEFT JOIN {self._shared_authoritative_relations.get('unique_name_steam', '_authoritative_unique_name_steam')} AS name_lookup
+    LEFT JOIN {lookup_relations['unique_name_steam']} AS name_lookup
         ON src.match_id = name_lookup.match_id
        AND src.map_partition = name_lookup.map_partition
        AND src.match_date = name_lookup.match_date
        AND src.{name_col} = name_lookup.player_name"""
                         name_amb_join = f"""
-    LEFT JOIN {self._shared_authoritative_relations.get('ambiguous_name_steam', '_authoritative_ambiguous_name_steam')} AS name_amb
+    LEFT JOIN {lookup_relations['ambiguous_name_steam']} AS name_amb
         ON src.match_id = name_amb.match_id
        AND src.map_partition = name_amb.map_partition
        AND src.match_date = name_amb.match_date
@@ -3049,8 +2933,8 @@ FROM {source_relation}
 
                     map_join_sql, map_expr = self._steam_id_map_repair_join_sql(
                         field_name,
-                        map_repair_relations["map_lookup"],
-                        map_repair_relations["window_lookup"],
+                        lookup_relations["map_lookup"],
+                        lookup_relations["window_lookup"],
                     )
 
                     ctes.append(

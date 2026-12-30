@@ -376,7 +376,8 @@ row of every table. A tie for the top pooled count has no majority and leaves th
 (stand-in safety); a stand-in tied in one table is relabelled only if the pooled count has a strict top clan. Rows
 with a null player or clan are unchanged. The pooled counts are a run-global registry (`clan_majority.py`, temp tables
 on the run connection) built once from bronze before any table is relabelled; both the per-chunk and the shared-state
-path join its `_clan_majority` keys. A table whose bronze cannot be read is relabelled from its own rows. Per-map relabel
+path join its `_clan_majority` keys. A table whose bronze cannot be read is relabelled from its own rows; a run that writes
+a date window fails instead, before its first entity (`../README.md`, "Registries before the first write"). Per-map relabel
 and drop counts are in `stats["clan_cleaning"]["maps"]`, the registry in `stats["clan_cleaning"]["registry"]`. The step
 drops no row (`rows_dropped` is 0); the former `round_num > 0` filter is replaced by the round-instance filter.
 

@@ -455,6 +455,8 @@ def _run_window(
     monkeypatch, bronze_root: Path, output: Path, entities: List[str], **options
 ) -> Dict[str, dict]:
     """The runner over D1..D2 with the real pipelines; match_metadata runs in every writing run."""
+    # The bronze here holds only the tables of these entities, too few for the run's registries.
+    monkeypatch.setattr(runner, "_require_run_registries", lambda **kwargs: None)
     monkeypatch.setattr(runner, "load_config", lambda _path: make_local_config(bronze_root))
     monkeypatch.setattr(runner, "create_duckdb_connection", lambda *a, **k: duckdb.connect(":memory:"))
     monkeypatch.setattr(runner, "initialize_duckdb_identity_resolution", lambda **kwargs: {"skipped": True})
@@ -718,8 +720,10 @@ from datetime import date
 import deltalake
 import pyarrow as pa
 
-from silver.pipeline import local_runner
+from silver.pipeline import duckdb_runner, local_runner
 
+# The bronze holds only the tables of the two entities, too few for the run's registries.
+duckdb_runner._require_run_registries = lambda **kwargs: None
 local_runner.main()
 
 ROWS = 65_536

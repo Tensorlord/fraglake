@@ -85,6 +85,7 @@ class Recorder:
 
         monkeypatch.setattr(runner, "create_duckdb_connection", lambda *a, **k: duckdb.connect(":memory:"))
         monkeypatch.setattr(runner, "initialize_duckdb_identity_resolution", initialize_identity)
+        monkeypatch.setattr(runner, "_require_run_registries", lambda **kwargs: None)
         monkeypatch.setattr(
             runner,
             "DUCKDB_PIPELINE_REGISTRY",
@@ -475,6 +476,7 @@ def test_the_runner_holds_the_writes_of_a_window_run_to_its_window(tmp_path, mon
     monkeypatch.setattr(runner, "create_duckdb_connection", lambda *a, **k: duckdb.connect(":memory:"))
     monkeypatch.setattr(runner, "initialize_duckdb_identity_resolution", lambda **kwargs: {"skipped": True})
     monkeypatch.setattr(runner, "DUCKDB_PIPELINE_REGISTRY", {"match_metadata": LateWriter})
+    monkeypatch.setattr(runner, "_require_run_registries", lambda **kwargs: None)
 
     results = runner.run_pipeline_duckdb(
         config_path=str(PIPELINE_DIR / "config_local.yaml"),

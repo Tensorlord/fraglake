@@ -231,6 +231,27 @@ def _window_source_paths_of(config, table_names: Iterable[str]) -> List[str]:
     return list(dict.fromkeys(config.get_bronze_table_path(name).replace("s3a://", "s3://") for name in table_names))
 
 
+def _require_run_registries(
+    *,
+    con,
+    config,
+    lake_settings: LakeSettings,
+    start_date: Optional[str],
+    end_date: Optional[str],
+) -> None:
+    """Build the identity and round registries of the window; raise when one cannot be built in full.
+
+    player_states asks for them: its bronze rows are the side evidence, and it is round numbered.
+    """
+    DUCKDB_PIPELINE_REGISTRY["player_states"](
+        con=con,
+        config=config,
+        lake_settings=lake_settings,
+        match_date_start=start_date,
+        match_date_end=end_date,
+    ).require_run_registries()
+
+
 def _commit_outputs(outputs: RunOutputs, results: Dict[str, dict]) -> None:
     """Commit what the entities handed over, once per table, and put the outcome into ``results``.
 
@@ -414,6 +435,10 @@ def run_pipeline_duckdb(
 
     Returns:
         Dict mapping entity name → ``{"status": "success"|"failed", "stats": ...}``.
+
+    Raises:
+        RunRegistryError: a run that writes a date window cannot build an identity or round registry
+            in full. No entity has run and no silver table is written.
     """
     # First of all: the memory of the run's writes is bounded only if this precedes every other use of delta-rs.
     limit_delta_writes_to_one_stream()
@@ -546,6 +571,16 @@ def run_pipeline_duckdb(
             demo_team_name_stats = fill_demo_team_names(
                 con, config, match_date_start=start_date, match_date_end=end_date
             )
+            # Before anything is written: an entity would go on with weaker rules where a registry is
+            # missing, and the run's dates would count as built.
+            if write_output and entity_names:
+                _require_run_registries(
+                    con=con,
+                    config=config,
+                    lake_settings=settings,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
 
         logger.info("Identity resolution:")
         identity_resolution_stats = initialize_duckdb_identity_resolution(
